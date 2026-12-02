@@ -26,6 +26,32 @@ const named = async (page, name) => {
 
 export const checks = [
   {
+    name: 'About and GitHub are reachable in both languages without crowding the mobile controls',
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 430, height: 844 } });
+      const source = 'https://github.com/sernote/drylay'; // rename: keep
+      for (const [lang, heading] of [['en', 'About drylay'], ['ru', 'О проекте drylay']]) {
+        if (lang === 'ru') await page.locator('#language').click();
+        assert.equal(await page.locator('html').getAttribute('lang'), lang);
+        assert.equal(await page.locator('#github').getAttribute('href'), source);
+        await page.locator('#about').click();
+        const dialog = page.getByRole('dialog', { name: heading });
+        assert.equal(await dialog.getByRole('link').getAttribute('href'), source);
+        await page.keyboard.press('Escape');
+        assert.equal(await page.locator('#about').evaluate((el) => el === document.activeElement), true);
+
+        const speedsFit = await page.locator('#top .seg').evaluate(el => el.clientWidth >= el.scrollWidth);
+        assert.ok(speedsFit, 'all speed controls fit without scrolling');
+        await page.locator('[data-sp="16"]').click();
+        assert.equal(await page.locator('[data-sp="16"]').getAttribute('aria-pressed'), 'true');
+        await page.locator('#menu summary').click();
+        const menu = await page.locator('#menu .pop').boundingBox();
+        assert.ok(menu && menu.x >= 0 && menu.x + menu.width <= 430, 'the Scenario menu fits the screen');
+        await page.locator('#menu summary').click();
+      }
+    },
+  },
+  {
     // The language is chosen before the node table is localized: the first render already uses the stored language.
     name: 'a stored language localizes the palette, the document and the template on the first render',
     async run({ open, repo }) {

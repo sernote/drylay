@@ -235,7 +235,7 @@ export const checks = [
     async run({ open, target }) {
       const { page } = await open();
       const shared = await shareDialog(page);
-      const base = target.name === 'file' ? 'https://notevskii.tech/drylay/' : new URL(target.href).href.replace(/[?#].*$/, '');
+      const base = target.name === 'file' ? 'https://drylay.tech/' : new URL(target.href).href.replace(/[?#].*$/, '');
       assert.ok(shared.link.startsWith(base + '#s=1'), `${shared.link} starts with ${base}`);
     },
   },

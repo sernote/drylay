@@ -1,4 +1,4 @@
-[**Open the live simulator →**](https://notevskii.tech/drylay/) · [npm](https://www.npmjs.com/package/@ser_no/drylay) · [Читать по-русски](README.ru.md)
+[**Open the live simulator →**](https://drylay.tech/) · [npm](https://www.npmjs.com/package/@ser_no/drylay) · [Читать по-русски](README.ru.md)
 
 # drylay
 
@@ -10,9 +10,9 @@ Compare time to first token with and without a timestamp in the prompt (Node.js 
 npx @ser_no/drylay case run timestamp-in-prompt
 ```
 
-[![drylay reroutes traffic after a node goes offline, then compares first-token latency with and without a shared prompt prefix](docs/showreel.avif)](https://notevskii.tech/drylay/showreel.mp4)
+[![drylay reroutes traffic after a node goes offline, then compares first-token latency with and without a shared prompt prefix](docs/showreel.avif)](https://drylay.tech/showreel.mp4)
 
-[Watch the original video with sound (720p60, 30 seconds)](https://notevskii.tech/drylay/showreel.mp4)
+[Watch the original video with sound (720p60, 30 seconds)](https://drylay.tech/showreel.mp4)
 
 ## Try a node failure
 
@@ -107,7 +107,7 @@ node build.js --edition acme --share-base https://tools.example/drylay/  # priva
 node build.js --edition acme                                         # private edition without one
 ```
 
-- **Links.** A page served over HTTP(S) links to its own origin and folder, for example `https://tools.example/one/#s=1g.…`. Opened from disk, the official page links to `https://notevskii.tech/drylay/`, and a private page links to its `--share-base`. A private page without that address offers the JSON export instead: send the file to a colleague with the same edition. <!-- rename: keep -->
+- **Links.** A page served over HTTP(S) links to its own origin and folder, for example `https://tools.example/one/#s=1g.…`. Opened from disk, the official page links to `https://drylay.tech/`, and a private page links to its `--share-base`. A private page without that address offers the JSON export instead: send the file to a colleague with the same edition. <!-- rename: keep -->
 - **Drafts.** The official edition keeps its draft under `drylay.v1`. A private edition keeps one draft per installation, keyed by its ID and the page folder (or the file when opened from disk). A mount without the trailing slash, such as `/one` behind a reverse proxy, is the same installation as `/one/` and `/one/index.html`. Two installations under one origin never open each other's draft. If the browser refuses storage, editing and export keep working. <!-- rename: keep -->
 - **Fonts and network.** A private page uses the system fonts and sends no request outside its own origin. The official page served over HTTP(S) may load its web font.
 - **Build ID.** The build ID is a SHA-256 of every released input: the CLI and engine sources, cases, scenarios, docs and other shipped files, the build step, the page sources, the skills and the edition configuration. The npm archive and the page of one build carry the same `edition.js`. Building the same sources in another folder, time zone or locale gives the same bytes.

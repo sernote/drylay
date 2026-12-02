@@ -11,7 +11,7 @@ const { OFFICIAL_EDITION } = require('./ui/storage.js');
 
 // The address the official page opened from disk puts in front of a scenario link. A renamed fork is another edition
 // and gets no address of its own until its builder names one: scripts/rename.js leaves this line as it is.
-const OFFICIAL_SHARE_BASE = 'https://notevskii.tech/drylay/'; // rename: keep
+const OFFICIAL_SHARE_BASE = 'https://drylay.tech/'; // rename: keep
 
 // The word require in a comment, string, template or regular expression is text. Only the require function itself
 // is an import, and it must be called with one quoted relative path. This tokenizer knows just enough JavaScript to

@@ -24,7 +24,9 @@ let changed = 0;
 // Строка с пометкой «rename: keep» называет официальную редакцию или её публичный адрес. Форк — другая редакция,
 // адрес ему сборщик задаёт явно: node build.js --edition <id> --share-base <адрес>.
 const KEEP = 'rename' + ': keep';
-const swap = (text) => text.split(from).join(to);
+// Shared links and package metadata may point to the upstream website even after a fork is renamed.
+const upstreamSite = 'https://drylay.tech/'; // rename: keep
+const swap = (text) => text.split(upstreamSite).map((part) => part.split(from).join(to)).join(upstreamSite);
 const renamed = (s) => s.split('\n').map((line) => (line.includes(KEEP) ? line : scope ? line.split(scope).map(swap).join(scope) : swap(line))).join('\n');
 for (const f of files) { const s = fs.readFileSync(f, 'utf8'), r = renamed(s); if (r !== s) { fs.writeFileSync(f, r); changed++; } }
 for (const p of named.sort((a, b) => b.length - a.length)) fs.renameSync(p, path.join(path.dirname(p), path.basename(p).split(from).join(to)));

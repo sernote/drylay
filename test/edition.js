@@ -12,7 +12,7 @@ const { spawnSync, execFileSync } = require('node:child_process');
 const { privateEdition, DEFINITION, INDEX, SPREAD_CLIENT } = require('./private-node.js');
 
 const repo = path.join(__dirname, '..');
-const OFFICIAL_BASE = 'https://notevskii.tech/drylay/';
+const OFFICIAL_BASE = 'https://drylay.tech/'; // rename: keep
 // The npm name of the official package. Its owner scope names the publisher, not the edition or the page file.
 const NPM_NAME = '@ser_no/drylay';
 const ACME = ['--edition', 'acme', '--share-base', 'https://tools.example/drylay/'];
@@ -260,7 +260,10 @@ test('a renamed fork keeps a matching pair, follows the new name and invents no 
   const pkg = JSON.parse(read(dir, 'package.json'));
   assert.equal(pkg.name, NPM_NAME.replace(/drylay$/, 'fork-sim'), 'the project name changes, its npm owner scope stays');
   assert.deepEqual(pkg.bin, { 'fork-sim': 'cli.js' });
-  for (const generated of [page, text]) assert.equal(generated.includes('notevskii.tech/fork-sim'), false);
+  assert.equal(pkg.homepage, OFFICIAL_BASE, 'renaming a fork does not invent a new website');
+  for (const generated of [page, text]) assert.equal(generated.includes('fork-sim.tech'), false);
+  assert.ok(page.includes('href="https://github.com/sernote/drylay"'), 'a fork links to the upstream source'); // rename: keep
+  assert.ok(!page.includes('https://github.com/sernote/fork-sim'), 'renaming does not invent a repository');
   const storage = require(path.join(dir, 'ui/storage.js')), share = require(path.join(dir, 'ui/share.js'));
   for (const href of ['https://tools.example/one/', 'file:///opt/fork-sim/fork-sim.html']) {
     assert.match(storage.draftKey(edition.editionId, href), /^fork-sim\.v1:/, href);
@@ -437,7 +440,7 @@ test('a private edition with its own types ships their catalog rules in its CLI 
 
 test('the official edition keeps drylay.v1 at every address, a private one keys its drafts by ID and installation', () => {
   const { draftKey } = require('../ui/storage.js');
-  for (const href of ['https://notevskii.tech/drylay/', 'http://127.0.0.1:8080/one/', 'http://127.0.0.1:8080/two/index.html?lang=ru#s=1j.e30', 'file:///Users/a/drylay.html']) {
+  for (const href of [OFFICIAL_BASE, 'https://notevskii.tech/drylay/', 'http://127.0.0.1:8080/one/', 'http://127.0.0.1:8080/two/index.html?lang=ru#s=1j.e30', 'file:///Users/a/drylay.html']) {
     assert.equal(draftKey('drylay', href), 'drylay.v1', href);
   }
   const key = (href) => draftKey('acme', href);
@@ -494,8 +497,8 @@ test('the draft store survives every way storage access can fail', () => {
 test('a link opens where the page runs; from a file only an edition with an address makes one', () => {
   const { linkBase } = require('../ui/share.js');
   assert.equal(linkBase('https://tools.example/one/index.html?lang=ru#s=1j.e30', ''), 'https://tools.example/one/index.html');
-  assert.equal(linkBase('http://127.0.0.1:8080/two/?x=1', 'https://notevskii.tech/drylay/'), 'http://127.0.0.1:8080/two/', 'a served page keeps its origin and installation path');
-  assert.equal(linkBase('file:///Users/a/drylay.html#s=1j.e30', 'https://notevskii.tech/drylay/'), 'https://notevskii.tech/drylay/');
+  assert.equal(linkBase('http://127.0.0.1:8080/two/?x=1', OFFICIAL_BASE), 'http://127.0.0.1:8080/two/', 'a served page keeps its origin and installation path');
+  assert.equal(linkBase('file:///Users/a/drylay.html#s=1j.e30', OFFICIAL_BASE), OFFICIAL_BASE);
   assert.equal(linkBase('file:///Users/a/acme.html', 'https://tools.example/drylay/'), 'https://tools.example/drylay/');
   assert.equal(linkBase('file:///Users/a/acme.html', ''), null);
 });

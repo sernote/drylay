@@ -222,6 +222,10 @@ $('#json-load').addEventListener('click', () => {
   }
 });
 $('#json-rejected').addEventListener('click', showRejected);
+// About: in the header on a wide screen, on the canvas on a narrow one. Escape or Close returns focus to the opener.
+let aboutOpener = null;
+document.querySelectorAll('[data-about]').forEach((b) => b.addEventListener('click', () => { menu.open = false; aboutOpener = b; $('#dlg-about').showModal(); }));
+$('#dlg-about').addEventListener('close', () => { if (aboutOpener && aboutOpener.offsetParent) aboutOpener.focus(); aboutOpener = null; });
 document.querySelectorAll('dialog [data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
 
 let toastT = 0, refreshToast = null;
@@ -259,7 +263,7 @@ document.addEventListener('keydown', (ev) => {
   const tag = (ev.target.tagName || '').toLowerCase(); if (tag === 'input' || tag === 'textarea' || tag === 'select' || document.querySelector('dialog[open]')) return;
   if (ev.key === 'Escape') { if (diagram.linking) diagram.setLink(null); else if (sel) select(null); }
   else if ((ev.key === 'Delete' || ev.key === 'Backspace') && sel) { ev.preventDefault(); diagram.removeSel(); }
-  else if (ev.key === ' ' && tag !== 'button' && tag !== 'summary') { ev.preventDefault(); setRunning(!session.running); }
+  else if (ev.key === ' ' && tag !== 'button' && tag !== 'summary' && tag !== 'a') { ev.preventDefault(); setRunning(!session.running); }
   else if ((ev.key === 'd' || ev.key === 'в') && (ev.ctrlKey || ev.metaKey) && sel) { ev.preventDefault(); diagram.duplicate(); }
 });
 
