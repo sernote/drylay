@@ -1,4 +1,4 @@
-[**Открыть симулятор →**](https://drylay.tech/?lang=ru) · [npm](https://www.npmjs.com/package/@ser_no/drylay) · [Read in English](README.md)
+[**Симулятор**](https://drylay.tech/?lang=ru) · [npm](https://www.npmjs.com/package/@ser_no/drylay) · [English](README.md)
 
 # drylay
 

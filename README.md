@@ -1,4 +1,4 @@
-[**Open the live simulator →**](https://drylay.tech/) · [npm](https://www.npmjs.com/package/@ser_no/drylay) · [Читать по-русски](README.ru.md)
+[**Simulator**](https://drylay.tech/) · [npm](https://www.npmjs.com/package/@ser_no/drylay) · [Русский](README.ru.md)
 
 # drylay
 
