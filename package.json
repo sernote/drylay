@@ -1,0 +1,46 @@
+{
+  "name": "@ser_no/drylay",
+  "version": "0.1.0",
+  "description": "A standalone browser simulator and zero-dependency CLI for LLM platform traffic, latency, capacity and cost.",
+  "bin": {
+    "drylay": "cli.js"
+  },
+  "scripts": {
+    "test": "node test/share.js && node test/edition.js && node test/schema-agent.js && node test/agent-format.js && node test/cli-regressions.js && node test/scenario-input.js && node test/editor-session.js && node test/editor-replay.js && node test/build-contract.js && node test/engine-contract.js && node test/metrics.js && node test/experiments.js && node test/evidence.js && node test/file-actions.js && node test/compat.js && node test/release-decision.js && node test/scale-contract.js && node test/scale-approval.js && node test/ci-evidence.js && node test/smoke.js && node test/replicas.js && node test/model.js && node cli.js case check",
+    "build": "node build.js",
+    "rename": "node scripts/rename.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "homepage": "https://notevskii.tech/drylay/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sernote/drylay.git"
+  },
+  "license": "MIT",
+  "files": [
+    "cli.js",
+    "cli/",
+    "cli.ru.json",
+    "sim.js",
+    "core/",
+    "nodes/",
+    "scenario/",
+    "types.js",
+    "replicas.js",
+    "metrics/",
+    "experiments/",
+    "evidence/",
+    "i18n.js",
+    "edition.js",
+    "drylay.html",
+    "cases/",
+    "scenarios/",
+    "examples/",
+    "docs/SCHEMA*.md",
+    "docs/MODEL*.md",
+    "README.ru.md",
+    ".claude/skills/drylay/SKILL.md"
+  ]
+}

@@ -1,0 +1,70 @@
+'use strict';
+// A measured run of a prepared graph: the window, the warmup, seeds and events in, the summary of each seed and the
+// fold across seeds out. The simulator computes every metric; the catalog says how a metric folds across seeds.
+const { Sim, STEP, DAY, kindOf } = require('../sim.js');
+const T = require('../types.js');
+const R = require('../replicas.js');
+const { METRICS, summarizeMetric } = require('../metrics/catalog.js');
+
+const KEYS = METRICS.map((m) => m.key);
+
+// A duration as written in a command or a file: seconds, or a number with s, m, h or d (one compressed day).
+// Returns null for no value and undefined for text that is not a duration.
+function parseDuration(s) {
+  if (s == null) return null;
+  const m = /^(\d+(?:\.\d+)?)(s|m|h|d)?$/.exec(String(s)); if (!m) return undefined;
+  const v = +m[1]; return m[2] === 'm' ? v * 60 : m[2] === 'h' ? v * 3600 : m[2] === 'd' ? v * DAY : v;
+}
+
+// The window of a graph. A recorded trace plays to its last request plus 30 s at its traffic multiplier, a daily
+// profile runs one compressed day, anything else 600 s. Only synthetic traffic without a daily profile warms up 60 s.
+function plan(g, o) {
+  const clients = g.nodes.filter((n) => kindOf(n.type) === 'source');
+  const hasTrace = clients.some((n) => n.trace), day = clients.some((n) => n.p.profile === 'day' && !n.trace);
+  let duration = o.duration;
+  if (duration == null) {
+    if (hasTrace) { let end = 0; for (const n of g.nodes) if (n.trace && n.trace.length) end = Math.max(end, n.trace[n.trace.length - 1].t / (n.traceRate || 1)); duration = Math.ceil(end) + 30; }
+    else duration = day ? DAY : 600;
+  }
+  const warmup = o.warmup != null ? o.warmup : hasTrace || day ? 0 : 60;
+  return { duration, warmup };
+}
+
+// One seed in an explicit window. Events count from the start of measurement. The warmup steps the same simulator and
+// then resets only its meters; queues, caches, timers and random numbers carry on.
+function runOnce(g, o) {
+  const sim = new Sim(g, o.seed);
+  sim.plan = T.planOf(g, o.events).map((a) => ({ ...a, t: a.t + o.warmup }));
+  const warm = Math.round(o.warmup / STEP), steps = Math.round(o.duration / STEP);
+  for (let i = 0; i < warm; i++) sim.step(STEP);
+  if (warm) sim.resetStats();
+  if (!o.replicas) {
+    for (let i = 0; i < steps; i++) sim.step(STEP);
+    return { s: sim.summary(g.cfg.thr, true), nodes: sim.nodeReport() };
+  }
+  // Replica windows follow one another in the same run: nothing resets between them, the meter takes a snapshot after each.
+  const rep = o.replicas, meter = R.windowMeter(rep.ids, rep.intervalSeconds, (id) => sim.busySlotSeconds(id));
+  for (let w = 0; w < rep.windows.length; w++) { for (let i = 0; i < rep.intervalSteps; i++) sim.step(STEP); meter.snap(); }
+  return { s: sim.summary(g.cfg.thr, true), nodes: sim.nodeReport(), replicas: meter.windows };
+}
+
+// Mean, min and max of each metric over the seeds that have it, errors summed, and whether any seed saturated its pool.
+function aggregate(runs) {
+  const mean = {}, min = {}, max = {};
+  for (const k of KEYS) ({ mean: mean[k], min: min[k], max: max[k] } = summarizeMetric(k, runs.map((r) => r.s[k])));
+  const errs = {}; for (const r of runs) for (const [k, n] of Object.entries(r.s.errs || {})) errs[k] = (errs[k] || 0) + n;
+  return { mean, min, max, errs, needAtLeast: runs.some((r) => r.s.needAtLeast) };
+}
+
+// Seeds seed, seed + 1, … in the window planned for this graph.
+function runSeeds(g, o) {
+  const p = plan(g, o), runs = [];
+  for (let i = 0; i < o.seeds; i++) runs.push(runOnce(g, { ...p, seed: o.seed + i, events: o.events, replicas: o.replicas }));
+  return { ...p, runs, ...aggregate(runs) };
+}
+
+// Conditions { k, op, v } that a summary breaks. A missing value breaks every condition, and so does a NaN bound.
+const holds = (c, x) => x != null && (c.op === '<=' ? x <= c.v : c.op === '>=' ? x >= c.v : c.op === '<' ? x < c.v : x > c.v);
+const violations = (conditions, summary) => conditions.filter((c) => !holds(c, summary[c.k])).map((c) => ({ k: c.k, op: c.op, v: c.v, value: summary[c.k] }));
+
+module.exports = { KEYS, parseDuration, plan, runOnce, aggregate, runSeeds, violations };

@@ -1,0 +1,16 @@
+{
+  "_comment": "Synthetic measurements for one LLM node. Decode measures time per output token at each concurrency level. Prefill measures TTFT at different uncached prompt lengths with one request in flight.",
+  "decode": [
+    { "concurrency": 1, "tpot_ms": 15.2 },
+    { "concurrency": 8, "tpot_ms": 17.9 },
+    { "concurrency": 16, "tpot_ms": 21.0 },
+    { "concurrency": 32, "tpot_ms": 27.4 }
+  ],
+  "prefill": [
+    { "uncached_tokens": 500, "ttft_ms": 62 },
+    { "uncached_tokens": 2000, "ttft_ms": 151 },
+    { "uncached_tokens": 6000, "ttft_ms": 392 }
+  ],
+  "maxSeqs": 32,
+  "costHour": 5
+}

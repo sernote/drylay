@@ -1,0 +1,180 @@
+{
+ "dir": "h",
+ "basis": "assumed",
+ "cfg": {
+  "thr": 75
+ },
+ "nodes": [
+  {
+   "id": "n1",
+   "type": "source",
+   "name": "Чат, пик днём",
+   "x": 40,
+   "y": 140,
+   "p": {
+    "rps": 10,
+    "prompt": 3000,
+    "sharedPct": 70,
+    "prefixes": 20,
+    "out": 300,
+    "profile": "day",
+    "nightPct": 10,
+    "klass": "interactive",
+    "timeout": 60,
+    "deadline": 1800
+   }
+  },
+  {
+   "id": "n2",
+   "type": "source",
+   "name": "Разметка, пакетная",
+   "x": 40,
+   "y": 310,
+   "p": {
+    "rps": 1.5,
+    "prompt": 3000,
+    "sharedPct": 70,
+    "prefixes": 20,
+    "out": 300,
+    "profile": "flat",
+    "nightPct": 15,
+    "klass": "batch",
+    "timeout": 60,
+    "deadline": 1500
+   }
+  },
+  {
+   "id": "n3",
+   "type": "gateway",
+   "name": "LLM-шлюз",
+   "x": 280,
+   "y": 220,
+   "p": {
+    "ms": 5,
+    "limit": 0,
+    "retries": 1
+   }
+  },
+  {
+   "id": "n4",
+   "type": "router",
+   "name": "Роутер",
+   "x": 520,
+   "y": 220,
+   "p": {
+    "strategy": "least",
+    "easyPct": 70,
+    "escalatePct": 10,
+    "spill": true,
+    "burst": true,
+    "failover": true
+   }
+  },
+  {
+   "id": "n5",
+   "type": "llm",
+   "name": "LLM-1",
+   "x": 760,
+   "y": 30,
+   "p": {
+    "maxSeqs": 32,
+    "queueMax": 64,
+    "prefillTps": 12000,
+    "decodeTps": 60,
+    "batchPenalty": 2,
+    "cacheK": 400,
+    "warmup": 30,
+    "costHour": 5,
+    "billing": "hour",
+    "sleepAfter": 60,
+    "batchCap": 50
+   }
+  },
+  {
+   "id": "n6",
+   "type": "llm",
+   "name": "LLM-2",
+   "x": 760,
+   "y": 170,
+   "p": {
+    "maxSeqs": 32,
+    "queueMax": 64,
+    "prefillTps": 12000,
+    "decodeTps": 60,
+    "batchPenalty": 2,
+    "cacheK": 400,
+    "warmup": 30,
+    "costHour": 5,
+    "billing": "hour",
+    "sleepAfter": 60,
+    "batchCap": 50
+   }
+  },
+  {
+   "id": "n7",
+   "type": "llm",
+   "name": "LLM-3",
+   "x": 760,
+   "y": 310,
+   "p": {
+    "maxSeqs": 32,
+    "queueMax": 64,
+    "prefillTps": 12000,
+    "decodeTps": 60,
+    "batchPenalty": 2,
+    "cacheK": 400,
+    "warmup": 30,
+    "costHour": 5,
+    "billing": "hour",
+    "sleepAfter": 60,
+    "batchCap": 50
+   }
+  },
+  {
+   "id": "n8",
+   "type": "api",
+   "name": "Внешний API",
+   "x": 760,
+   "y": 500,
+   "p": {
+    "ttftMs": 600,
+    "tps": 80,
+    "limit": 0,
+    "priceIn": 0.5,
+    "priceCached": 0.05,
+    "priceOut": 1.5,
+    "cacheTtl": 300
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "n1",
+   "to": "n3"
+  },
+  {
+   "from": "n2",
+   "to": "n3"
+  },
+  {
+   "from": "n3",
+   "to": "n4"
+  },
+  {
+   "from": "n4",
+   "to": "n5"
+  },
+  {
+   "from": "n4",
+   "to": "n6"
+  },
+  {
+   "from": "n4",
+   "to": "n7"
+  },
+  {
+   "from": "n4",
+   "to": "n8"
+  }
+ ]
+}

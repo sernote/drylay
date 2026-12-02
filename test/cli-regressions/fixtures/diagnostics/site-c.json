@@ -1,0 +1,137 @@
+{
+ "dir": "h",
+ "basis": "assumed",
+ "cfg": {
+  "thr": 75
+ },
+ "nodes": [
+  {
+   "id": "n1",
+   "type": "source",
+   "name": "Product teams",
+   "x": 40,
+   "y": 200,
+   "p": {
+    "rps": 8,
+    "prompt": 3000,
+    "sharedPct": 70,
+    "prefixes": 20,
+    "out": 300,
+    "profile": "flat",
+    "nightPct": 15,
+    "klass": "interactive",
+    "timeout": 60,
+    "deadline": 1800
+   }
+  },
+  {
+   "id": "n2",
+   "type": "gateway",
+   "name": "LLM gateway",
+   "x": 280,
+   "y": 200,
+   "p": {
+    "ms": 5,
+    "limit": 0,
+    "retries": 1
+   }
+  },
+  {
+   "id": "n3",
+   "type": "router",
+   "name": "Router",
+   "x": 520,
+   "y": 200,
+   "p": {
+    "strategy": "affinity",
+    "easyPct": 70,
+    "escalatePct": 10,
+    "spill": true,
+    "burst": true,
+    "failover": true
+   }
+  },
+  {
+   "id": "n4",
+   "type": "llm",
+   "name": "LLM-1",
+   "x": 760,
+   "y": 30,
+   "p": {
+    "maxSeqs": 32,
+    "queueMax": 64,
+    "prefillTps": 12000,
+    "decodeTps": 60,
+    "batchPenalty": 2,
+    "cacheK": 400,
+    "warmup": 30,
+    "costHour": 5,
+    "billing": "hour",
+    "sleepAfter": 0,
+    "batchCap": 50
+   }
+  },
+  {
+   "id": "n5",
+   "type": "tpu-pool",
+   "name": "LLM-2",
+   "x": 760,
+   "y": 170,
+   "p": {
+    "maxSeqs": 32,
+    "queueMax": 64,
+    "prefillTps": 12000,
+    "decodeTps": 60,
+    "batchPenalty": 2,
+    "cacheK": 400,
+    "warmup": 30,
+    "costHour": 5,
+    "billing": "hour",
+    "sleepAfter": 0,
+    "batchCap": 50
+   }
+  },
+  {
+   "id": "n6",
+   "type": "llm",
+   "name": "LLM-3",
+   "x": 760,
+   "y": 310,
+   "p": {
+    "maxSeqs": 32,
+    "queueMax": 64,
+    "prefillTps": 12000,
+    "decodeTps": 60,
+    "batchPenalty": 2,
+    "cacheK": 400,
+    "warmup": 30,
+    "costHour": 5,
+    "billing": "hour",
+    "sleepAfter": 0,
+    "batchCap": 50
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "n1",
+   "to": "n2"
+  },
+  {
+   "from": "n2",
+   "to": "n3"
+  },
+  {
+   "from": "n3",
+   "to": "n4"
+  },
+  {
+   "from": "n3",
+   "to": "n5"
+  },
+  {
+   "from": "n3",
+   "to": "n6"
+  }
+ ]
+}

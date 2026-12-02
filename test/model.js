@@ -1,0 +1,815 @@
+/* Проверки расчёта на мини-схемах с заранее посчитанным ответом: node test/model.js */
+// These regressions assert the original Russian diagnostics verbatim.
+process.env.DRYLAY_LANG = 'ru';
+const assert = require('assert'), path = require('path');
+const { Sim, STEP } = require('../sim.js');
+const T = require('../types.js');
+const { main } = require('../cli.js');
+const S = (f) => path.join(__dirname, '..', 'scenarios', f);
+
+let y = 0;
+const N = (id, type, p = {}, extra = {}) => ({ id, type, name: id, x: 0, y: (y += 10), p: { ...T.defaults(type), ...p }, ...extra });
+const G = (nodes, edges) => ({ dir: 'h', cfg: { thr: 75 }, nodes, edges: edges.map(([a, b], i) => ({ id: 'e' + i, from: a, to: b })) });
+const tr = (rows) => rows.map((r) => ({ prefix: 0, shared: 0, ...r }));
+function sim(g, o = {}) { const s = new Sim(g, o.seed || 7); if (o.plan) s.plan = o.plan; return s; }
+const steps = (s, sec) => { for (let i = 0; i < Math.round(sec / STEP); i++) s.step(STEP); return s; };
+const near = (a, b, eps, msg) => assert(Math.abs(a - b) <= eps, `${msg}: ${a}, ждали ${b} ± ${eps}`);
+
+let n = 0; const ok = (name, f) => { f(); n++; console.log('ok  ' + name); };
+
+ok('scenario import preserves Unicode names, finite coordinates and known actions', () => {
+  for (const registry of [T.TYPES, T.EVENTS, T.BASIS]) assert.strictEqual(Object.getPrototypeOf(registry), null);
+  const raw = { basis: 'unknown', nodes: [
+    { id: 'блок-１', type: 'source', name: 'Модель 東京', x: -140.5, y: '85' },
+    { id: '出口', type: 'llm', name: 'Ответ', x: 'Infinity' },
+    { id: 'skip', type: 'unknown' },
+  ], edges: [{ from: 'блок-１', to: '出口' }], events: [
+    { t: 1, node: 'Модель 東京', do: 'spike' }, { t: 2, node: '出口', do: 'unknown' },
+  ] };
+  const g = T.sanitize(raw);
+  assert.strictEqual(g.basis, 'assumed');
+  assert.deepStrictEqual(g.nodes.map(({ id, name, x, y }) => [id, name, x, y]), [
+    ['блок-１', 'Модель 東京', -140.5, 85], ['出口', 'Ответ', 0, 0],
+  ]);
+  assert.deepStrictEqual(T.exportScenario(g).edges, raw.edges);
+  assert.deepStrictEqual(g.events, [raw.events[0]]);
+  assert.deepStrictEqual(T.planOf(g), [{ t: 1, m: 'spike', id: 'блок-１', a: 30 }]);
+});
+
+/* ---------- агент ---------- */
+for (const toolsFirst of [false, true]) {
+  ok(`агент: инструмент вызывается между шагами, не на финальном (инструменты ${toolsFirst ? 'выше' : 'ниже'} модели)`, () => {
+    y = 0;
+    const src = N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 1000, out: 60 }]) }), a = N('a', 'agent', { steps: 3, stepOut: 10, toolTokens: 100, ms: 0 });
+    const l = N('l', 'llm', { cacheK: 0 }), tl = N('tl', 'tools', { ms: 400, conc: 100 });
+    const g = G(toolsFirst ? [src, a, tl, l] : [src, a, l, tl], [['s', 'a'], ['a', 'l'], ['a', 'tl']]);
+    const s = steps(sim(g), 10), L = s.R('l');
+    assert.strictEqual(L.nCalls, 3); assert.strictEqual(s.R('tl').nIn, 2);
+    assert.strictEqual(L.tIn + L.tCached, 1000 + 1110 + 1220);   // контекст растёт на ответ модели и инструмента
+    near(L.tOut, 10 + 10 + 60, 1e-6, 'токены ответа');
+    assert.strictEqual(s.summary(75, true).ok, 1);
+  });
+}
+ok('агент: при steps=3 две работы инструмента и три модели; TPOT — у финального ответа', () => {
+  y = 0;
+  const g = G([N('a', 'agent', { steps: 3, stepOut: 10, toolTokens: 100, ms: 0 }), N('tl', 'tools', { ms: 50, conc: 100 }), N('l', 'llm', { decodeTps: 100, cacheK: 0 })], [['a', 'tl'], ['a', 'l']]);
+  const s = sim(g), req = { id: 1, src: 's', prefix: 0, prompt: 1000, shared: 0, out: 41, tpot: 3 }, fin = [];
+  s.call('a', req, (ok, err) => fin.push([ok, err])); steps(s, 10);
+  assert.deepStrictEqual(fin, [[true, undefined]]);
+  assert.deepStrictEqual([s.R('tl').nIn, s.R('l').nCalls], [2, 3]);
+  near(s.R('l').tOut, 10 + 10 + 41, 1e-6, 'токены ответа: два шага по stepOut и финальный ответ');
+  near(req.tpot, 10, 1e-9, 'TPOT финального ответа при 100 ток/с');
+  assert.deepStrictEqual([req.out, req.prompt, req.session], [41, 1220, 1]);
+});
+ok('агент: шаблон делает steps−1 вызовов инструмента на запрос', () => {
+  const g = T.template('agent', 'h'), s = steps(sim(g), 300), ag = g.nodes.find((x) => x.type === 'agent'), tl = g.nodes.find((x) => x.type === 'tools');
+  const okAgent = s.R(ag.id).nIn - s.R(ag.id).nErr, toolCalls = s.R(tl.id).nIn, k = ag.p.steps;
+  assert(okAgent > 100, 'мало запросов');
+  near(toolCalls / s.R(ag.id).nIn, (k - 1), 0.25, 'вызовов инструмента на запрос агента');
+});
+
+/* ---------- токены ответа и деньги по факту генерации ---------- */
+ok('LLM: при таймауте учтены только сгенерированные токены', () => {
+  for (const out of [1000, 5000]) {
+    const g = G([N('s', 'source', { timeout: 1 }, { trace: tr([{ t: 0, prompt: 1, out }]) }), N('l', 'llm', { prefillTps: 100, decodeTps: 1 })], [['s', 'l']]);
+    const r = steps(sim(g), 3).summary(75, true);
+    assert.strictEqual(r.errs.timeout, 1);
+    near(r.tokOut, 0.98, 0.02, `out=${out}: токенов ответа`);   // 1 мс сети, 10 мс prefill, дальше 1 ток/с до таймаута на 1 с
+  }
+});
+const apiG = (p, src = {}) => G([N('s', 'source', { timeout: 1, ...src }, { trace: tr([{ t: 0, prompt: 10, out: 1000 }]) }),
+  N('a', 'api', { ttftMs: 0, tps: 10, priceIn: 0, priceCached: 0, priceOut: 1e6, ...p })], [['s', 'a']]);
+ok('API: отмена учитывается в момент таймаута, а не по исходной длине ответа', () => {
+  const s = steps(sim(apiG({})), 1.05), r = s.R('a'), sm = s.summary(75, true);   // полный ответ шёл бы 100 с
+  near(r.tOut, 9.99, 1e-6, 'токенов к отмене'); near(r.cost, 9.99, 1e-6, '$ за выход');
+  assert.strictEqual(r.busy, 0); assert.strictEqual(r.gen.length, 0); assert.strictEqual(r.inflight, 0);
+  near(sm.tokOut, 9.99, 1e-6, 'tokOut в итогах'); assert.strictEqual(sm.errs.timeout, 1);
+});
+ok('API: идущая генерация видна в итогах по окну, до конца ответа', () => {
+  const s = steps(sim(apiG({}, { timeout: 600 })), 3);
+  near(s.summary(75, true).tokOut, 29.89, 1e-6, 'tokOut через 3 с');   // запрос рождается на первом шаге (0,01 с), генерация с 0,011 с
+  assert.strictEqual(s.R('a').gen.length, 1);
+});
+ok('API: отмена до первого токена освобождает вызов и не берёт плату за выход', () => {
+  const s = steps(sim(apiG({ ttftMs: 3000 })), 1.2), r = s.R('a');
+  assert.strictEqual(r.tOut, 0); assert.strictEqual(r.cost, 0); assert.strictEqual(r.busy, 0); assert.strictEqual(r.gen.length, 0);
+  steps(s, 3); assert.strictEqual(r.tOut, 0); assert.strictEqual(s.summary(75, true).errs.timeout, 1);
+});
+ok('API: kill останавливает учёт на моменте падения; повторный kill работу не списывает', () => {
+  const s = sim(apiG({}, { timeout: 600 }), { plan: [{ t: 2, m: 'kill', id: 'a' }, { t: 2.5, m: 'restore', id: 'a' }, { t: 3, m: 'kill', id: 'a' }] });
+  steps(s, 2.005); const r = s.R('a'); near(r.tOut, 19.89, 1e-6, 'токенов к падению');
+  steps(s, 5); near(r.tOut, 19.89, 1e-6, 'после второго kill'); assert.strictEqual(r.gen.length, 0);
+  assert.strictEqual(s.summary(75, true).errs.down, 1);
+});
+ok('API: после отмены kill не списывает токены повторно', () => {
+  const s = sim(apiG({}), { plan: [{ t: 2, m: 'kill', id: 'a' }] }); steps(s, 4);
+  near(s.R('a').tOut, 9.99, 1e-6, 'токенов');
+});
+ok('API и LLM: граница разогрева делит генерацию, а не переносит её целиком', () => {
+  const s = steps(sim(apiG({}, { timeout: 600 })), 2); s.resetStats(); steps(s, 1);
+  near(s.summary(75, true).tokOut, 10, 0.011, 'API: токенов после сброса');
+  const g = G([N('s', 'source', { timeout: 600 }, { trace: tr([{ t: 0, prompt: 1, out: 600 }]) }), N('l', 'llm', { decodeTps: 60 })], [['s', 'l']]);
+  const s2 = steps(sim(g), 2); s2.resetStats(); steps(s2, 1);
+  near(s2.summary(75, true).tokOut, 60, 1, 'LLM: токенов после сброса');
+});
+
+/* ---------- источник и внешний API: значения записаны на 61c079d, до переноса в nodes/source.js и nodes/api.js ---------- */
+// Числа с плавающей точкой сверяем с допуском: важны значения, а не последний бит суммы.
+const close = (a, b, msg) => {
+  if (typeof b === 'number' && !Number.isInteger(b)) return near(a, b, 1e-9 * Math.max(1, Math.abs(b)), msg);
+  if (b && typeof b === 'object') {
+    assert.deepStrictEqual(Object.keys(a).sort(), Object.keys(b).sort(), msg);
+    for (const k of Object.keys(b)) close(a[k], b[k], msg + '.' + k);
+    return;
+  }
+  assert.strictEqual(a, b, msg);
+};
+// Каждый источник вызывает свой API с мгновенным первым токеном: время ответа зависит только от трафика своего источника.
+const FAST_API = { ttftMs: 0, tps: 1e6, priceIn: 1, priceCached: 0.1, priceOut: 2 };
+const SRC_S = { rps: 5, prompt: 200, out: 20, sharedPct: 50, prefixes: 5 };
+const SRC_B = { rps: 7, prompt: 900, out: 60, sharedPct: 20, prefixes: 3, profile: 'day', nightPct: 40 };
+function timeline(sources) {
+  const nodes = [], edges = [];
+  for (const [id, p] of sources) { nodes.push(N(id, 'source', p)); nodes.push(N('api-' + id, 'api', FAST_API)); edges.push([id, 'api-' + id]); }
+  const s = sim(G(nodes, edges)), out = {};
+  for (const [id] of sources) out[id] = [];
+  for (let k = 0; k < 20; k++) { steps(s, 1); for (const [id] of sources) out[id].push(s.R(id).nIn); }
+  for (const [id] of sources) { const a = s.R('api-' + id); out[id] = { nIn: out[id], prompt: a.tIn + a.tCached, tOut: a.tOut, cost: a.cost }; }
+  return out;
+}
+const STREAM_S = { nIn: [4, 8, 14, 21, 30, 34, 39, 46, 51, 57, 63, 66, 71, 76, 81, 86, 94, 101, 108, 115], prompt: 22559, tOut: 2037.9999999765168, cost: 0.016734999999953037 };
+const STREAM_B = { nIn: [4, 4, 7, 9, 11, 14, 19, 20, 26, 31, 31, 34, 38, 41, 42, 44, 46, 47, 53, 54], prompt: 47970, tOut: 4078.9999999884208, cost: 0.047865999999976844 };
+ok('источник: у каждого свой поток трафика от seed и id — второй источник не сдвигает первый, тот же id повторяет поток', () => {
+  close(timeline([['s', SRC_S]]), { s: STREAM_S }, 'один источник');
+  close(timeline([['s', SRC_S], ['b', SRC_B]]), { s: STREAM_S, b: STREAM_B }, 'два источника');
+  close(timeline([['b', SRC_B]]), { b: STREAM_B }, 'второй в одиночку');
+});
+ok('источник: запись трафика P0 на seed 1, 2, 3 за 120 с без прогрева — по 313 запросов', () => {
+  const arr = [1, 2, 3].map((seed) => JSON.parse(main(['run', S('replay.json'), '--seed', String(seed), '--seeds', '1', '--duration', '120', '--warmup', '0', '--json'])).mean.arr);
+  assert.deepStrictEqual(arr, [313, 313, 313]);
+});
+// Один запрос записи к медленному API: 100 токенов ответа по 10 ток/с, первый токен через 20 мс × lognormal общего потока.
+const ONE_ROW = [{ t: 0, prompt: 100, out: 100, prefix: 'p', shared: 80, session: 's' }];
+const SLOW_API = { ttftMs: 20, tps: 10, priceIn: 72, priceCached: 5, priceOut: 1000 };
+function oneCall(src, seed, plan) {
+  const g = T.sanitize({ nodes: [{ id: 's', type: 'source', name: 's', p: src, trace: ONE_ROW }, { id: 'a', type: 'api', name: 'a', p: SLOW_API }], edges: [{ from: 's', to: 'a' }] });
+  return sim(g, { seed, plan });
+}
+const flowOf = (m) => ({ arr: m.arr, ok: m.ok, fail: m.fail, errs: m.errs, bArr: m.bArr, bOk: m.bOk, bFail: m.bFail, bWait: m.bWait, ttft50: m.ttft50, e2e50: m.e2e50, tokOut: m.tokOut, cost: m.cost });
+// Таймаут 1,005 с истекает посреди шага: выход учитывается по момент таймаута, а не по конец шага.
+const GEN_1S = { tokOut: 9.634528825261306, cost: 0.016834528825261295 }, CUT = { tokOut: 9.7845288252613, cost: 0.01698452882526129 };
+const NONE = { ok: 0, fail: 0, errs: {}, bOk: 0, bFail: 0, bWait: null, ttft50: null, e2e50: null };
+ok('источник: срочный запрос уходит по таймауту, пакетный по сроку посреди шага; с запасом времени оба завершаются один раз', () => {
+  const flow = (src) => { const s = oneCall(src, 1), r = []; for (const t of [1, 0.05, 14.95]) { steps(s, t); r.push(flowOf(s.summary(75, true))); } return r; };
+  const failed = (b) => ({ arr: 1, ...NONE, fail: 1, errs: { timeout: 1 }, bArr: b, bFail: b, ...CUT });
+  close(flow({ timeout: 1.005 }), [{ arr: 1, ...NONE, bArr: 0, ...GEN_1S }, failed(0), failed(0)], 'срочный, таймаут 1,005 с');
+  close(flow({ klass: 'batch', deadline: 1.005 }), [{ arr: 1, ...NONE, bArr: 1, ...GEN_1S }, failed(1), failed(1)], 'пакетный, срок 1,005 с');
+  const running = (b) => ({ arr: 1, ...NONE, bArr: b, tokOut: 10.134528825261306, cost: 0.017334528825261295 });
+  const done = { tokOut: 100, cost: 0.10719999999999852 }, e2e = 10.02654711747387;
+  close(flow({ timeout: 60 }), [{ arr: 1, ...NONE, bArr: 0, ...GEN_1S }, running(0), { arr: 1, ...NONE, ok: 1, bArr: 0, ttft50: 0.026547117473870126, e2e50: e2e, ...done }], 'срочный, ответ');
+  close(flow({ klass: 'batch', deadline: 60 }), [{ arr: 1, ...NONE, bArr: 1, ...GEN_1S }, running(1), { arr: 1, ...NONE, ok: 1, bArr: 1, bOk: 1, bWait: e2e, ...done }], 'пакетный, ответ');
+});
+// Генерацию API прерывают kill в 0,6 с (подъём в 3 с) и таймаут клиента в 1 с. Токены и деньги — по момент прерывания, дальше не растут.
+const STOPPED = {
+  1: { kill: [5.634528825261302, 0.012834528825261286], timeout: [9.734528825261298, 0.016934528825261287] },
+  2: { kill: [5.71821093407527, 0.012918210934075252], timeout: [9.818210934075267, 0.017018210934075257] },
+  3: { kill: [5.647928593693372, 0.012847928593693353], timeout: [9.74792859369337, 0.01694792859369336] },
+};
+ok('API: kill и таймаут клиента останавливают учёт токенов и стоимости; после нового хода времени они не растут', () => {
+  for (const seed of [1, 2, 3]) {
+    for (const mode of ['kill', 'timeout']) {
+      const s = mode === 'kill' ? oneCall({ timeout: 60 }, seed, [{ m: 'kill', id: 'a', t: 0.6 }, { m: 'restore', id: 'a', t: 3 }]) : oneCall({ timeout: 1 }, seed);
+      const at = () => { const r = s.R('a'), m = s.summary(75, true); return [r.tOut, r.cost, r.gen.length, r.busy, m.errs, m.fail]; };
+      const [tOut, cost] = STOPPED[seed][mode], expected = [tOut, cost, 0, 0, { [mode === 'kill' ? 'down' : mode]: 1 }, 1];
+      steps(s, 1.2); close(at(), expected, `seed ${seed}, ${mode}, сразу`);
+      steps(s, 14.8); close(at(), expected, `seed ${seed}, ${mode}, через 16 с`);
+    }
+  }
+});
+
+/* ---------- деньги: $ за успешный запрос и точка безубыточности ---------- */
+ok('$ за успешный запрос: расходы окна / успешные завершения окна; запрос в работе переживает сброс разогрева', () => {
+  const g = G([N('s', 'source', { timeout: 600 }, { trace: tr([{ t: 0, prompt: 2e6, out: 1 }]) }), N('a', 'api', { ttftMs: 3000, priceIn: 0.5, priceOut: 0 })], [['s', 'a']]);
+  const s = steps(sim(g), 1); near(s.summary(75, true).cost, 1, 1e-9, '$1 за вход списан до сброса');
+  s.resetStats(); steps(s, 20); const sm = s.summary(75, true);
+  assert.strictEqual(sm.arr, 0); assert.strictEqual(sm.ok, 1);   // пришёл до окна, завершился в окне
+  assert.strictEqual(sm.cost, 0); assert.strictEqual(sm.perReq, 0);   // вход оплачен до окна: в расходы окна не попал
+});
+ok('точка безубыточности: оценка по пулу, цены первого внешнего API на схеме, его имя в итогах', () => {
+  const rows = Array.from({ length: 20 }, (_, i) => ({ t: i * 0.5, prompt: 1000, out: 50, shared: 800, prefix: 'sys' }));   // общий префикс: со второго вызова он из кэша
+  const g = G([N('s', 'source', {}, { trace: rows }), N('r', 'router', { strategy: 'least', burst: true }), N('l', 'llm'),
+    N('a1', 'api', { priceIn: 2, priceCached: 0.2, priceOut: 8 }, { name: 'Провайдер <A>' }), N('a2', 'api', { priceIn: 100 }, { name: 'Провайдер B' })], [['s', 'r'], ['r', 'l'], ['r', 'a1'], ['r', 'a2']]);
+  const s = steps(sim(g), 30), r = s.R('l'), sm = s.summary(75, true), L = sm.even;
+  assert(L, 'точка безубыточности посчитана'); assert(r.tCached > 0, 'часть промпта из кэша своей ноды');
+  assert.strictEqual(L.apiName, 'Провайдер <A>'); assert.strictEqual(L.nApi, 2);
+  near(L.apiCall, (r.tIn * 2 + r.tCached * 0.2 + r.tOut * 8) / 1e6 / r.nCalls, 1e-12, 'вызов через API: те же токены своих нод, та же доля из кэша');
+  near(L.u, sm.util * r.cost / (r.nCalls * L.apiCall), 1e-9, 'u = загрузка × расходы на свои LLM / цена тех же токенов через API');
+});
+
+/* ---------- кэш префиксов: засчитывается сохранённая длина ---------- */
+for (const type of ['llm', 'api']) {
+  ok(`${type}: префикс с тем же id засчитывается на сохранённую длину, потом на более длинную`, () => {
+    const rows = [{ t: 0, prompt: 10, out: 1, shared: 10, prefix: 'p' }, { t: 3, prompt: 1000, out: 1, shared: 1000, prefix: 'p' }, { t: 6, prompt: 1000, out: 1, shared: 1000, prefix: 'p' }];
+    const g = G([N('s', 'source', {}, { trace: rows }), N('x', type, {})], [['s', 'x']]);
+    const r = steps(sim(g), 9).R('x');
+    assert.strictEqual(r.tCached, 10 + 1000);
+    assert.strictEqual(r.tIn + r.tCached, 2010);
+  });
+}
+
+/* ---------- кэш сессии: засчитывается только то, что физически лежит в кэше непрерывно от начала ---------- */
+const sess = (rows, cacheK) => {   // запросы одной ноде по записи, по умолчанию раз в 5 с; got — токены из кэша за каждое 5-секундное окно, snap — кэш в конце окна
+  const g = G([N('s', 'source', { timeout: 600 }, { trace: rows.map((r, i) => ({ t: i * 5, prefix: 'p', shared: 0, ...r })) }), N('l', 'llm', { cacheK, decodeTps: 1000 })], [['s', 'l']]);
+  const s = sim(g), r = s.R('l'), got = [], snap = [];   // snap — что лежит в кэше в конце каждого окна: ключ → размер
+  for (let i = 0; i < rows.length; i++) { const c0 = r.tCached; steps(s, 5); got.push(r.tCached - c0); snap.push(Object.fromEntries([...r.cache].map(([k, e]) => [k, e.size]))); }
+  assert.strictEqual(s.summary(75, true).ok, rows.length); return { got, snap };
+};
+ok('LLM, сессия: общий префикс не влез в кэш — сессия не отдаёт токены, которых нет', () => {
+  // cacheK=1: префикс 1500 не помещается в 1000, вся сессия 1700 тоже; хвост 200 сам по себе не продолжает начало промпта
+  const { got } = sess([{ session: 'x', prompt: 1600, shared: 1500, out: 100 }, { session: 'x', prompt: 1800, shared: 1500, out: 100 }], 1);
+  assert.deepStrictEqual(got, [0, 0]);
+});
+ok('LLM, сессия: общий префикс вытеснен, хвост сессии остался — сессия не засчитывается', () => {
+  const { got, snap } = sess([{ session: 'x', prompt: 1600, shared: 1500, out: 100 }, { prefix: 'q', prompt: 2500, shared: 2500, out: 1 },
+    { session: 'x', prompt: 1800, shared: 1500, out: 100 }], 3);
+  assert(!('Ps:p' in snap[1]) && snap[1].STx === 200, 'перед третьим запросом общий префикс вытеснен, хвост сессии на месте');
+  assert.deepStrictEqual(got, [0, 0, 0]);
+});
+ok('LLM, сессия: префикс вытеснен до конца ответа — сессия пишется целиком; при смене длины префикса засчитывается общее начало', () => {
+  // cacheK=3: чужой префикс 2000 (запрос в том же первом окне) вытесняет общий 1500, пока сессия ещё генерирует.
+  // Сессия 2600 ложится целиком; следующий шаг сессии во втором окне берёт из неё столько, сколько совпадает с началом его промпта
+  const run = (next) => sess([{ t: 0, session: 'x', prompt: 1600, shared: 1500, out: 1000 }, { t: 0.3, prefix: 'q', prompt: 2000, shared: 2000, out: 1 },
+    { t: 5, session: 'x', prompt: 2800, out: 100, ...next }], 3);
+  const same = run({ shared: 1500 });
+  assert.deepStrictEqual(same.got, [0, 2600, 0]);   // окна: [0, 5) — первые два запроса, [5, 10) — третий
+  assert.strictEqual(same.snap[0].STx, 2600, 'сессия без префикса в кэше занимает место целиком');
+  assert.deepStrictEqual(run({ shared: 1000 }).got, [0, 1000, 0], 'префикс короче: совпадают первые 1000');
+  assert.deepStrictEqual(run({ shared: 1800 }).got, [0, 1500, 0], 'префикс длиннее: совпадают первые 1500');
+  assert.deepStrictEqual(run({ shared: 1500, prefix: 'p2' }).got, [0, 0, 0], 'другой префикс: начало не совпадает');
+});
+ok('LLM, сессия: без общего префикса и при обычном кэше сессия засчитывается целиком', () => {
+  assert.deepStrictEqual(sess([{ session: 'x', prompt: 500, out: 100 }, { session: 'x', prompt: 700, out: 100 }], 1).got, [0, 600]);
+  assert.deepStrictEqual(sess([{ session: 'x', prompt: 1600, shared: 1500, out: 100 }, { session: 'x', prompt: 1800, shared: 1500, out: 100 }], 400).got, [0, 1700]);
+});
+ok('LLM, сессия: сменился префикс или его длина — засчитывается только совпадающее начало', () => {
+  assert.deepStrictEqual(sess([{ session: 'x', prompt: 1600, shared: 1500, out: 100 }, { session: 'x', prefix: 'p2', prompt: 1800, shared: 1500, out: 100 }], 400).got, [0, 0]);
+  assert.deepStrictEqual(sess([{ session: 'x', prompt: 1600, shared: 1500, out: 100 }, { session: 'x', prompt: 1800, shared: 1000, out: 100 }], 400).got, [0, 1000]);
+});
+ok('LLM: неудачная запись большего префикса не стирает лежащий меньший', () => {
+  const { got } = sess([{ prompt: 800, shared: 800, out: 1 }, { prompt: 1200, shared: 1200, out: 1 }, { prompt: 800, shared: 800, out: 1 }], 1);
+  assert.deepStrictEqual(got, [0, 800, 800]);
+});
+
+/* ---------- перцентили: сбор выборки не двигает генератор модели ---------- */
+ok('перцентили: 50 000 выборок не сдвигают генератор модели', () => {
+  const g = G([N('s', 'source')], []), a = new Sim(g, 7), b = new Sim(g, 7), res = { a: [], n: 0 };
+  for (let i = 0; i < 50000; i++) a.sample(res, i);
+  assert.strictEqual(res.a.length, 40000); assert.strictEqual(res.n, 50000);
+  for (let i = 0; i < 5; i++) assert.strictEqual(a.rand(), b.rand());
+  const c = new Sim(g, 7), rc = { a: [], n: 0 }; for (let i = 0; i < 50000; i++) c.sample(rc, i);
+  assert.deepStrictEqual(rc.a, res.a, 'та же выборка при том же seed');
+});
+ok('перцентили: после 40 000 успешных ответов исходы те же, что без сбора перцентилей', () => {
+  // кэш ответов тянет генератор модели на каждый запрос; 400 rps × 50 % попаданий дают за 300 с около 60 000 успешных
+  const g = () => G([N('s', 'source', { rps: 400, timeout: 600 }), N('c', 'cache', { hitPct: 50, ms: 1 })], [['s', 'c']]);
+  const run = (noStats) => { const s = sim(g()); if (noStats) s.sample = (res) => { res.n++; }; steps(s, 300); const sm = s.summary(75, false); return [sm.arr, sm.ok, sm.errs.no_upstream, s.R('c').cHit, s.rand()]; };
+  const withStats = run(false), without = run(true);
+  assert(withStats[1] > 45000, 'успешных должно быть больше 40 000: ' + withStats[1]);
+  assert.deepStrictEqual(withStats, without);
+});
+
+/* ---------- TPOT: среднее время на токен ответа, мс; меряет сам генератор ---------- */
+const tp = (s) => { const sm = s.summary(75, true); return { p50: sm.tpot50, p95: sm.tpot95, n: s.resP.n, ok: sm.ok }; };
+ok('TPOT, LLM: один запрос — 1000 / decodeTps, хотя prefill кончается посреди шага', () => {
+  const g = G([N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 37, out: 5 }]) }), N('l', 'llm', { prefillTps: 1000, decodeTps: 30, cacheK: 0 })], [['s', 'l']]);
+  const r = tp(steps(sim(g), 3));
+  assert.strictEqual(r.ok, 1); assert.strictEqual(r.n, 1);
+  near(r.p50, 1000 / 30, 1e-9, 'TPOT p50'); near(r.p95, 1000 / 30, 1e-9, 'TPOT p95');
+});
+ok('TPOT, LLM: скорость decode меняется посреди ответа — считается по фактическим первому и последнему токену', () => {
+  // оба запроса в батче: 100 / 1,1 ток/с; короткий уходит после 100 токенов, длинный дальше один: 100 ток/с
+  const g = G([N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 1, out: 1000 }, { t: 0, prompt: 1, out: 100 }]) }), N('l', 'llm', { decodeTps: 100, batchPenalty: 10, cacheK: 0 })], [['s', 'l']]);
+  const r = tp(steps(sim(g), 15));
+  assert.strictEqual(r.ok, 2); assert.strictEqual(r.n, 2);
+  near(r.p95, 11, 1e-9, 'короткий: весь ответ в батче из двух');
+  near(r.p50, (99 * 11 + 900 * 10) / 999, 0.005, 'длинный: 99 интервалов по 11 мс и 900 по 10 мс');
+});
+ok('TPOT, LLM: первый токен выходит внутри шага, скорость меняется со сменой батча — точный расчёт', () => {
+  // decode 5000 ток/с, просадка 100 %: вдвоём по 25 токенов за шаг (0,4 мс на токен), одному — 50 (0,2 мс).
+  // В первом шаге prefill по одному токену на 6000 ток/с, decode идёт f = (0,01 − 1/6000) × 2500 токенов.
+  // Короткий (100 токенов) кончается в пятом шаге; длинный (200) до конца этого шага идёт по 0,4 мс, дальше по 0,2 мс
+  const g = G([N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 1, out: 200 }, { t: 0, prompt: 1, out: 100 }]) }), N('l', 'llm', { decodeTps: 5000, batchPenalty: 100, prefillTps: 12000, cacheK: 0 })], [['s', 'l']]);
+  const s = steps(sim(g), 1), f = (0.01 - 1 / 6000) * 2500, v = s.resP.a.slice().sort((a, b) => a - b);
+  assert.strictEqual(v.length, 2);
+  near(v[0], ((f + 99) * 0.4 + (100 - f) * 0.2) / 199, 1e-9, 'длинный: токены после первого по скорости своего шага');
+  assert.strictEqual(v[1], 0.4, 'короткий: весь ответ вдвоём');
+});
+ok('TPOT, внешний API: делитель — все токены ответа, время до первого токена не входит', () => {
+  const g = G([N('s', 'source', { timeout: 600 }, { trace: tr([{ t: 0, prompt: 10, out: 1000 }]) }), N('a', 'api', { ttftMs: 300, tps: 50 })], [['s', 'a']]);
+  const r = tp(steps(sim(g), 30));
+  assert.strictEqual(r.n, 1); near(r.p50, 20, 1e-9, 'TPOT API');
+});
+ok('TPOT на постоянной скорости 40 ток/с — ровно 25 мс у каждого ответа, без погрешности вычитания времён', () => {
+  const rows = Array.from({ length: 150 }, (_, i) => ({ t: i * 2 + 0.003 * i, prompt: 20 + i, out: 2 + (i * 7) % 300 }));
+  const api = steps(sim(G([N('s', 'source', { timeout: 600 }, { trace: tr(rows) }), N('a', 'api', { tps: 40, ttftMs: 15 })], [['s', 'a']])), 320);
+  const llm = steps(sim(G([N('s', 'source', { timeout: 600 }, { trace: tr(rows) }), N('l', 'llm', { decodeTps: 40, batchPenalty: 0, cacheK: 0 })], [['s', 'l']])), 320);
+  for (const [name, s] of [['API', api], ['LLM', llm]]) {
+    assert.strictEqual(s.resP.n, 150, name);
+    const off = s.resP.a.filter((v) => v !== 25); assert.deepStrictEqual(off, [], name + ': не ровно 25 мс');
+    const sm = s.summary(75, true); assert.strictEqual(sm.tpot50, 25, name); assert.strictEqual(sm.tpot95, 25, name);
+  }
+  const slow = steps(sim(G([N('s', 'source', { timeout: 600 }, { trace: tr(rows.slice(0, 20)) }), N('a', 'api', { tps: 40 })], [['s', 'a']]), { plan: [{ t: 0, m: 'setSlow', id: 'a', a: true }] }), 60);
+  assert(slow.resP.a.every((v) => v === 75), 'API замедлен ×3: ровно 75 мс');
+});
+ok('TPOT: попадание в кэш префиксов с генерацией после него учитывается', () => {
+  const rows = [{ t: 0, prompt: 1000, out: 20, shared: 800, prefix: 'p' }, { t: 3, prompt: 1000, out: 20, shared: 800, prefix: 'p' }];
+  const s = steps(sim(G([N('s', 'source', {}, { trace: rows }), N('l', 'llm', { decodeTps: 50 })], [['s', 'l']])), 6);
+  assert.strictEqual(s.R('l').tCached, 800); const r = tp(s);
+  assert.strictEqual(r.n, 2); near(r.p95, 20, 1e-9, 'TPOT');
+});
+ok('TPOT: пустая выборка — null; не берём ответы в один токен, пакетные, ошибки, готовые ответы кэша и классификатора', () => {
+  const cases = [
+    G([N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 10, out: 1 }]) }), N('l', 'llm')], [['s', 'l']]),
+    G([N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 10, out: 1 }]) }), N('a', 'api', { ttftMs: 10 })], [['s', 'a']]),
+    G([N('s', 'source', { klass: 'batch' }, { trace: tr([{ t: 0, prompt: 10, out: 50 }]) }), N('l', 'llm')], [['s', 'l']]),
+    G([N('s', 'source', { timeout: 1 }, { trace: tr([{ t: 0, prompt: 10, out: 500 }]) }), N('l', 'llm', { decodeTps: 50 })], [['s', 'l']]),
+    G([N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 10, out: 50 }]) }), N('c', 'cache', { hitPct: 100 }), N('l', 'llm')], [['s', 'c'], ['c', 'l']]),
+    G([N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 10, out: 50 }]) }), N('c', 'classifier', { resolvePct: 100 }), N('l', 'llm')], [['s', 'c'], ['c', 'l']]),
+  ];
+  for (const [i, g] of cases.entries()) {
+    const r = tp(steps(sim(g), 5));
+    assert.strictEqual(r.n, 0, `случай ${i}: в выборке ничего`); assert.strictEqual(r.p50, null, `случай ${i}`); assert.strictEqual(r.p95, null, `случай ${i}`);
+  }
+});
+ok('TPOT: время сервисов после генерации не входит — ни у шлюза, ни у агента; агент даёт одно число на запрос', () => {
+  const gw = G([N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 10, out: 40 }]) }), N('g', 'gateway', { ms: 0 }), N('l', 'llm', { decodeTps: 50, cacheK: 0 }), N('post', 'service', { ms: 500 })],
+    [['s', 'g'], ['g', 'l'], ['g', 'post']]);
+  const a = tp(steps(sim(gw), 5)); assert.strictEqual(a.ok, 1); assert.strictEqual(a.n, 1); near(a.p50, 20, 1e-9, 'шлюз');
+  const ag = G([N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 100, out: 60 }]) }), N('a', 'agent', { steps: 3, stepOut: 10, toolTokens: 50, ms: 0 }),
+    N('l', 'llm', { decodeTps: 50, cacheK: 0 }), N('post', 'service', { ms: 500 }), N('tl', 'tools', { ms: 100 })], [['s', 'a'], ['a', 'l'], ['a', 'post'], ['a', 'tl']]);
+  const b = tp(steps(sim(ag), 10)); assert.strictEqual(b.ok, 1); assert.strictEqual(b.n, 1, 'одно число на запрос агента'); near(b.p50, 20, 1e-9, 'агент');
+});
+ok('TPOT: генерация неудачной попытки, промежуточного шага или до ответа из кэша не попадает в выборку', () => {
+  // каскад: малая модель ответила, запрос ушёл «большой», а там готовый ответ кэша или классификатора
+  for (const [type, p] of [['cache', { hitPct: 100 }], ['classifier', { resolvePct: 100 }]]) {   // y растёт по порядку создания: малая — l, большая — b
+    const g = G([N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 10, out: 50 }]) }), N('r', 'router', { strategy: 'cascade', easyPct: 100, escalatePct: 100 }), N('l', 'llm', { cacheK: 0 }), N('b', type, p), N('l2', 'llm')],
+      [['s', 'r'], ['r', 'l'], ['r', 'b'], ['b', 'l2']]);
+    const s = steps(sim(g), 5), r = tp(s); assert.strictEqual(s.R('l').nCalls, 1, 'малая отработала'); assert.strictEqual(r.ok, 1, type); assert.strictEqual(r.n, 0, 'каскад → ' + type);
+  }
+  {   // «большая» — сервис без генерации: ответ малой модели всё равно не в счёт
+    const g = G([N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 10, out: 50 }]) }), N('r', 'router', { strategy: 'cascade', easyPct: 100, escalatePct: 100 }), N('l', 'llm', { cacheK: 0 }), N('noGen', 'service', { ms: 0 })],
+      [['s', 'r'], ['r', 'l'], ['r', 'noGen']]);
+    const s = steps(sim(g), 5), r = tp(s); assert.strictEqual(s.R('l').nCalls, 1); assert.strictEqual(r.ok, 1); assert.strictEqual(r.n, 0, 'каскад → сервис');
+  }
+  // готовый ответ кэша или классификатора после генерации в той же цепочке — ответ без генерации, как и для TTFT
+  for (const [type, p] of [['cache', { hitPct: 100 }], ['classifier', { resolvePct: 100 }]]) {
+    const g = G([N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 10, out: 50 }]) }), N('g', 'gateway', { ms: 0 }), N('l', 'llm', { cacheK: 0 }), N('c', type, p), N('l2', 'llm')],
+      [['s', 'g'], ['g', 'l'], ['g', 'c'], ['c', 'l2']]);
+    const s = steps(sim(g), 5), r = tp(s); assert.strictEqual(s.R('l').nCalls, 1); assert.strictEqual(r.ok, 1); assert.strictEqual(r.n, 0, 'модель → ' + type);
+  }
+  // ветка: модель ответила, следующий сервис лежит; ответ дала ветка без генерации — через failover роутера и через повтор шлюза
+  const branch = (gwRetry) => {
+    const nodes = [N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 10, out: 50 }]) })], edges = [];
+    if (gwRetry) { nodes.push(N('g', 'gateway', { ms: 0, retries: 1 })); edges.push(['s', 'g'], ['g', 'r']); } else edges.push(['s', 'r']);
+    nodes.push(N('r', 'router', { strategy: 'rr', failover: !gwRetry, burst: false }), N('sa', 'service', { ms: 0 }), N('noGen', 'service', { ms: 0 }), N('l', 'llm', { cacheK: 0 }), N('sb', 'service', { ms: 0 }));
+    edges.push(['r', 'sa'], ['r', 'noGen'], ['sa', 'l'], ['sa', 'sb']);
+    const s = steps(sim(G(nodes, edges), { plan: [{ t: 0, m: 'kill', id: 'sb' }] }), 5);
+    assert.strictEqual(s.R('l').nCalls, 1, 'модель отработала'); if (gwRetry) assert.strictEqual(s.R('g').nIn, 1);
+    return tp(s);
+  };
+  for (const gwRetry of [false, true]) { const r = branch(gwRetry); assert.strictEqual(r.ok, 1); assert.strictEqual(r.n, 0, gwRetry ? 'повтор шлюза' : 'failover роутера'); }
+  // агент: промежуточный шаг шёл через модель, финальный ответ — без генерации
+  const g = G([N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 10, out: 50 }]) }), N('a', 'agent', { steps: 2, stepOut: 10, ms: 0 }), N('r', 'router', { strategy: 'rr', failover: false, burst: false }),
+    N('l', 'llm', { cacheK: 0 }), N('noGen', 'service', { ms: 0 })], [['s', 'a'], ['a', 'r'], ['r', 'l'], ['r', 'noGen']]);
+  const s = steps(sim(g), 5), r = tp(s); assert.strictEqual(s.R('l').nCalls, 1); assert.strictEqual(r.ok, 1); assert.strictEqual(r.n, 0, 'агент');
+});
+ok('TPOT: агент — только генерация финального ответа; генерация до агента не подставляется, если финальный шаг без модели', () => {
+  // шлюз по очереди: модель до агента (25 ток/с → 40 мс), затем агент; агент: шаг 1 — API 50 ток/с, финальный шаг — сервис без генерации
+  const g = G([N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 10, out: 50 }]) }), N('g', 'gateway', { ms: 0 }), N('pre', 'llm', { decodeTps: 25, cacheK: 0 }),
+    N('a', 'agent', { steps: 2, stepOut: 10, ms: 0 }), N('r', 'router', { strategy: 'rr', failover: false, burst: false }), N('mid', 'api', { tps: 50 }), N('noGen', 'service', { ms: 0 })],
+    [['s', 'g'], ['g', 'pre'], ['g', 'a'], ['a', 'r'], ['r', 'mid'], ['r', 'noGen']]);
+  const s = steps(sim(g), 10), r = tp(s);
+  assert.strictEqual(s.R('pre').nCalls, 1, 'модель до агента отработала'); assert.strictEqual(s.R('mid').nCalls, 1, 'промежуточный шаг через API');
+  assert.strictEqual(r.ok, 1); assert.deepStrictEqual(s.resP.a, [], 'в выборке нет ни 40 мс до агента, ни 20 мс промежуточного шага');
+  // тот же агент, финальный шаг через модель: в выборке только финальный ответ
+  const g2 = G([N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 10, out: 50 }]) }), N('g', 'gateway', { ms: 0 }), N('pre', 'llm', { decodeTps: 25, cacheK: 0 }),
+    N('a', 'agent', { steps: 2, stepOut: 10, ms: 0 }), N('mid', 'api', { tps: 50 })], [['s', 'g'], ['g', 'pre'], ['g', 'a'], ['a', 'mid']]);
+  const s2 = steps(sim(g2), 10); assert.strictEqual(tp(s2).ok, 1); assert.deepStrictEqual(s2.resP.a, [20]);
+});
+ok('TPOT: повтор и failover ниже по цепочке отбрасывают только свою попытку, генерацию до точки ветвления сохраняют', () => {
+  // модель ответила, дальше ветка, где первая попытка падает, а повтор проходит через сервис без генерации
+  for (const via of ['router', 'gateway']) {
+    const nodes = [N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 10, out: 40 }]) }), N('g0', 'gateway', { ms: 0, retries: 0 }), N('l', 'llm', { decodeTps: 50, cacheK: 0 })];
+    const edges = [['s', 'g0'], ['g0', 'l']];
+    if (via === 'gateway') { nodes.push(N('g2', 'gateway', { ms: 0, retries: 1 })); edges.push(['g0', 'g2'], ['g2', 'r']); } else edges.push(['g0', 'r']);
+    nodes.push(N('r', 'router', { strategy: 'rr', failover: via === 'router', burst: false }), N('sa', 'service', { ms: 0 }), N('noGen', 'service', { ms: 0 }), N('sb', 'service', { ms: 0 }));
+    edges.push(['r', 'sa'], ['r', 'noGen'], ['sa', 'sb']);
+    const s = steps(sim(G(nodes, edges), { plan: [{ t: 0, m: 'kill', id: 'sb' }] }), 5), r = tp(s);
+    assert.strictEqual(r.ok, 1, via); assert.strictEqual(s.R('sa').nErr, 1, via + ': первая попытка упала');
+    assert.strictEqual(r.n, 1, via + ': генерация до ветвления осталась'); near(r.p50, 20, 1e-9, via);
+  }
+});
+ok('TPOT: после сброса разогрева — только завершённые в окне, генерация через границу считается целиком', () => {
+  const g = G([N('s', 'source', { timeout: 600 }, { trace: tr([{ t: 0, prompt: 1, out: 11 }, { t: 1.5, prompt: 1, out: 31 }]) }), N('l', 'llm', { decodeTps: 10, cacheK: 0 })], [['s', 'l']]);
+  const s = steps(sim(g), 2.5); assert.strictEqual(tp(s).n, 1, 'до сброса: первый запрос');
+  s.resetStats(); assert.strictEqual(tp(s).p95, null, 'сразу после сброса выборка пуста');
+  steps(s, 4); const r = tp(s); assert.strictEqual(r.ok, 1); assert.strictEqual(r.n, 1); near(r.p50, 100, 1e-9, 'второй запрос целиком');
+});
+ok('TPOT: пауза ноды посреди ответа входит во время между первым и последним токеном', () => {
+  // restore на работающей ноде ставит прогрев 2 с: шаги пропускаются, запрос остаётся в батче.
+  // Без паузы 10 интервалов по 100 мс; пауза идёт целыми пропущенными шагами — ровно их длительность
+  const g = G([N('s', 'source', { timeout: 600 }, { trace: tr([{ t: 0, prompt: 1, out: 11 }]) }), N('l', 'llm', { decodeTps: 10, prefillTps: 10000, warmup: 2, cacheK: 0 })], [['s', 'l']]);
+  const s = sim(g, { plan: [{ t: 0.35, m: 'restore', id: 'l' }] }); let skipped = 0;
+  for (let i = 0; i < Math.round(5 / STEP); i++) { s.step(STEP); if (s.R('l').loadingUntil > s.t) skipped++; }
+  const r = tp(s); assert.strictEqual(r.ok, 1); assert.strictEqual(r.n, 1); assert(skipped >= 200, 'пауза ' + skipped + ' шагов');
+  near(r.p50, 100 + skipped * STEP * 1000 / 10, 1e-6, 'TPOT с паузой');
+});
+ok('TPOT: пауза до первого токена не входит, пауза на постоянных 40 ток/с после ответа ничего не сдвигает', () => {
+  const g = G([N('s', 'source', { timeout: 600 }, { trace: tr([{ t: 0, prompt: 20000, out: 11 }]) }), N('l', 'llm', { decodeTps: 10, prefillTps: 10000, warmup: 2, cacheK: 0 })], [['s', 'l']]);
+  const s = steps(sim(g, { plan: [{ t: 0.5, m: 'restore', id: 'l' }] }), 6); let r = tp(s);
+  assert.strictEqual(r.n, 1); assert(s.R('l').pausedT >= 2, 'пауза была'); assert.strictEqual(r.p50, 100, 'пауза во время prefill — до первого токена');
+  const g2 = G([N('s', 'source', { timeout: 600 }, { trace: tr([{ t: 0, prompt: 1, out: 41 }, { t: 4, prompt: 1, out: 41 }]) }), N('l', 'llm', { decodeTps: 40, prefillTps: 1e6, warmup: 1, cacheK: 0 })], [['s', 'l']]);
+  r = tp(steps(sim(g2, { plan: [{ t: 2, m: 'restore', id: 'l' }] }), 8));
+  assert.strictEqual(r.n, 2); assert.strictEqual(r.p50, 25); assert.strictEqual(r.p95, 25);
+});
+ok('TPOT: своя выборка — TTFT и e2e после 40 000 ответов те же, что без неё; выборка TPOT воспроизводима', () => {
+  const g = () => G([N('s', 'source', { rps: 200, prompt: 10, out: 4, timeout: 600 }), N('l', 'llm', { maxSeqs: 1024, prefillTps: 1e6, decodeTps: 1000, cacheK: 0 })], [['s', 'l']]);
+  const run = (noTpot) => {
+    const s = sim(g());
+    if (noTpot) { const orig = s.sample.bind(s); s.sample = (res, ...a) => (res === s.resP ? undefined : orig(res, ...a)); }
+    steps(s, 230); return s;
+  };
+  const a = run(false), b = run(true), c = run(false);
+  assert(a.resT.n > 40000, 'ответов больше 40 000: ' + a.resT.n); assert.strictEqual(a.resP.n, a.resT.n); assert.strictEqual(a.resP.a.length, 40000);
+  assert.deepStrictEqual(a.resT.a, b.resT.a); assert.deepStrictEqual(a.resE.a, b.resE.a); assert.strictEqual(a.rand(), b.rand()); assert.strictEqual(a.statRand(), b.statRand());
+  assert.deepStrictEqual(a.resP.a, c.resP.a, 'тот же seed — та же выборка TPOT');
+});
+
+/* ---------- очереди: брошенные клиентом запросы не держат место ---------- */
+ok('LLM: мёртвый запрос в очереди не даёт «очередь полна» живому', () => {
+  const g = G([N('a', 'source', { timeout: 60 }, { trace: tr([{ t: 0, prompt: 100, out: 600 }, { t: 3, prompt: 100, out: 5 }]) }),
+    N('b', 'source', { timeout: 1 }, { trace: tr([{ t: 0.5, prompt: 100, out: 5 }]) }), N('l', 'llm', { maxSeqs: 1, queueMax: 1 })], [['a', 'l'], ['b', 'l']]);
+  const s = steps(sim(g), 20), sm = s.summary(75, true);
+  assert.strictEqual(sm.ok, 2); assert.deepStrictEqual(sm.errs, { timeout: 1 });
+});
+ok('LLM: просроченные пакетные уходят из пакетной очереди, даже если мест нет', () => {
+  const g = G([N('s', 'source', { klass: 'batch', deadline: 1 }, { trace: tr(Array.from({ length: 12 }, (_, i) => ({ t: i, prompt: 10, out: 10 }))) }), N('l', 'llm', { maxSeqs: 1, batchCap: 50 })], [['s', 'l']]);
+  const s = steps(sim(g), 15), r = s.R('l');
+  assert.strictEqual(s.summary(75, true).errs.timeout, 12); assert.strictEqual(r.bq.length, 0);
+});
+ok('Сервис: мёртвый запрос в очереди не даёт «очередь полна» живому', () => {
+  const g = G([N('a', 'source', { timeout: 60 }, { trace: tr([{ t: 0, prompt: 1, out: 1 }, { t: 3, prompt: 1, out: 1 }]) }),
+    N('b', 'source', { timeout: 1 }, { trace: tr([{ t: 0.5, prompt: 1, out: 1 }]) }), N('x', 'service', { conc: 1, queueMax: 1, ms: 5000 })], [['a', 'x'], ['b', 'x']]);
+  const sm = steps(sim(g), 30).summary(75, true);
+  assert.strictEqual(sm.errs.queue_full, undefined); assert.strictEqual(sm.ok, 2);
+});
+
+/* ---------- роутер видит запросы в сетевом переходе ---------- */
+const pool = (rp, rows, lp, sec = 6) => {
+  const g = G([N('s', 'source', {}, { trace: tr(rows) }), N('r', 'router', rp), N('l1', 'llm', lp), N('l2', 'llm', lp)], [['s', 'r'], ['r', 'l1'], ['r', 'l2']]);
+  const s = steps(sim(g), sec); return [s.R('l1').nCalls, s.R('l2').nCalls];
+};
+ok('роутер: перелив и «наименее загруженный» работают на одновременных запросах', () => {
+  const same = Array.from({ length: 4 }, () => ({ t: 0, prompt: 100, out: 60, prefix: 1 }));
+  assert.deepStrictEqual(pool({ strategy: 'affinity', spill: true }, same, { maxSeqs: 1, queueMax: 10 }).sort(), [2, 2]);
+  assert.deepStrictEqual(pool({ strategy: 'affinity', spill: false }, same, { maxSeqs: 1, queueMax: 10 }).sort(), [0, 4]);
+  assert.deepStrictEqual(pool({ strategy: 'least' }, same, { maxSeqs: 4 }), [2, 2]);
+});
+
+/* ---------- ранний перелив при affinity: решение роутера на заданной нагрузке реплик ---------- */
+// Пул LLM по 16 слотов за роутером affinity. busy задаёт занятость: активные, обычная очередь, запросы в пути, пакетная очередь.
+// route отправляет один запрос через роутер и возвращает id ноды, на которую он ушёл. Модель не шагает, нагрузка не меняется.
+const early = (rp, lps = [{}, {}], burstApi = false) => {
+  y = 0;
+  const ls = lps.map((lp, i) => N('l' + (i + 1), 'llm', { maxSeqs: 16, queueMax: 64, ...lp }));
+  const extra = burstApi ? [N('a', 'api')] : [];
+  const g = G([N('s', 'source'), N('r', 'router', { strategy: 'affinity', spill: true, ...rp }), ...ls, ...extra],
+    [['s', 'r'], ...ls.map((l) => ['r', l.id]), ...extra.map((x) => ['r', x.id])]);
+  return sim(g);
+};
+const busy = (s, id, a, q = 0, h = 0, b = 0) => {
+  const r = s.R(id), fill = (k) => Array.from({ length: k }, () => ({}));
+  r.active = fill(a); r.queue = fill(q); r.hop = h; r.bq = fill(b);
+};
+const route = (s, prefix = 1) => {
+  const ids = s.g.nodes.filter((x) => x.type === 'llm' || x.type === 'api').map((x) => x.id), before = ids.map((id) => s.R(id).nIn);
+  s.registry.get('router').onRequest(s.ctx, s.node('r'), s.R('r'), { src: 's', prefix }, () => {});   // обработчик роутера из каталога
+  const got = ids.filter((id, i) => s.R(id).nIn > before[i]); assert.strictEqual(got.length, 1, 'запрос ушёл ровно на одну ноду'); return got[0];
+};
+const pinnedOf = (rp, lps) => route(early(rp, lps));   // на пустом пуле запрос идёт на закреплённую ноду
+const ON = { spillGap: 4, spillRatio: 1.2 };
+// закреплённая нода с нагрузкой a и сосед с нагрузкой b; нагрузка набирается из активных, очереди и запросов в пути
+const twoAt = (rp, a, b, lps) => {
+  const s = early(rp, lps), p = pinnedOf(rp, lps), o = p === 'l1' ? 'l2' : 'l1';
+  const part = (k) => { const act = Math.min(k, 6), h = Math.min(k - act, 3); return [act, k - act - h, h]; };   // до 6 активных, до 3 в пути, остальное в очереди: без насыщения
+  busy(s, p, ...part(a)); busy(s, o, ...part(b));
+  return { s, p, o, to: route(s) };
+};
+ok('ранний перелив: при 7/2 и порогах 4 и 1,2× запрос уходит на соседа, при 6/2 остаётся', () => {
+  let x = twoAt(ON, 7, 2); assert.strictEqual(x.to, x.o, '7/2: разрыв 5 > 4 и 7 > 2,4');
+  x = twoAt(ON, 6, 2); assert.strictEqual(x.to, x.p, '6/2: разрыв 4 не больше 4');
+});
+ok('ранний перелив: нагрузка — активные, обычная очередь и запросы в пути; пакетная очередь не считается', () => {
+  for (const [a, q, h] of [[7, 0, 0], [0, 7, 0], [0, 0, 7], [3, 2, 2]]) {
+    const s = early(ON), p = pinnedOf(ON), o = p === 'l1' ? 'l2' : 'l1';
+    busy(s, p, a, q, h); busy(s, o, 2);
+    assert.strictEqual(route(s), o, `${a}+${q}+${h} против 2`);
+  }
+  const s = early(ON), p = pinnedOf(ON), o = p === 'l1' ? 'l2' : 'l1';
+  busy(s, p, 6, 0, 0, 10); busy(s, o, 2);
+  assert.strictEqual(route(s), p, 'пакетная очередь не входит в счёт: 6/2');
+});
+// Перелив и автоскейлер смотрят на разную занятость: перелив — на активные, обычную очередь и запросы в пути,
+// спрос автоскейлера добавляет пакетную очередь (не больше числа слотов). Пакетная работа будит соседа, но не переливает.
+ok('автоскейлер: 12 пакетных работ на готовой ноде будят спящего соседа, пустая пакетная очередь — нет; занятость для перелива 0', () => {
+  for (const [b, wakes] of [[0, false], [12, true]]) {
+    const s = early(ON); s.R('l2').asleep = true; busy(s, 'l1', 0, 0, 0, b);
+    const spillBusy = s.ctx.routeInfo('l1').busy;   // то, что видит решение о переливе до маршрутизации
+    assert.equal(spillBusy, 0, `${b} пакетных: пакетная очередь не входит в занятость для перелива`);
+    assert.strictEqual(route(s), 'l1', `${b} пакетных: запрос идёт на готовую ноду`);
+    assert.deepStrictEqual([s.R('l2').asleep, s.R('l2').waking], [!wakes, wakes], `${b} пакетных: ${wakes ? 'сосед просыпается' : 'сосед спит'}`);
+  }
+});
+ok('ранний перелив: при равенстве относительному порогу закрепление сохраняется', () => {
+  let x = twoAt(ON, 30, 25); assert.strictEqual(x.to, x.p, '30 = 1,2 × 25');
+  x = twoAt(ON, 31, 25); assert.strictEqual(x.to, x.o, '31 > 1,2 × 25');
+  const R2 = { spillGap: 4, spillRatio: 2 };
+  x = twoAt(R2, 12, 6); assert.strictEqual(x.to, x.p, '12 = 2 × 6');
+  x = twoAt(R2, 13, 6); assert.strictEqual(x.to, x.o, '13 > 2 × 6');
+});
+ok('ранний перелив: при нулевой нагрузке соседа решает абсолютный порог', () => {
+  let x = twoAt(ON, 5, 0); assert.strictEqual(x.to, x.o, '5/0: 1,2 × 0 = 0, разрыв 5 > 4');
+  x = twoAt(ON, 4, 0); assert.strictEqual(x.to, x.p, '4/0: разрыв 4 не больше 4');
+});
+ok('ранний перелив выключен: без spill, без параметров или с одним порогом закрепление держится до насыщения', () => {
+  for (const rp of [{ ...ON, spill: false }, {}, { spillGap: 4 }, { spillRatio: 1.2 }]) {
+    const x = twoAt(rp, 12, 0); assert.strictEqual(x.to, x.p, JSON.stringify(rp));
+  }
+});
+ok('ранний перелив: насыщенная закреплённая нода переливается штатно, без порогов', () => {
+  const s = early({}), p = pinnedOf({}), o = p === 'l1' ? 'l2' : 'l1';
+  busy(s, p, 16); busy(s, o, 15);
+  assert.strictEqual(route(s), o, 'штатный перелив при насыщении');
+  const s2 = early(ON); busy(s2, p, 16); busy(s2, o, 15);
+  assert.strictEqual(route(s2), o, 'с порогами то же самое');
+});
+ok('ранний перелив: недоступный сосед не считается, выбирается наименее загруженный из доступных', () => {
+  const lps = [{}, {}, {}], p = pinnedOf(ON, lps), others = ['l1', 'l2', 'l3'].filter((id) => id !== p);
+  for (const how of ['down', 'loading']) {
+    const s = early(ON, lps); busy(s, p, 7); busy(s, others[0], 0); busy(s, others[1], 9);
+    if (how === 'down') s.R(others[0]).down = true; else s.R(others[0]).loadingUntil = 100;
+    assert.strictEqual(route(s), p, `${how}: доступный сосед 9, 7/9 — остаёмся`);
+    busy(s, others[1], 2);
+    assert.strictEqual(route(s), others[1], `${how}: доступный сосед 2, 7/2 — уходим`);
+  }
+  const p2 = pinnedOf(ON), o2 = p2 === 'l1' ? 'l2' : 'l1', s = early(ON);
+  busy(s, p2, 7); s.R(o2).down = true; assert.strictEqual(route(s), p2, 'единственный сосед недоступен');
+});
+// префикс, который на пустом пуле закреплён за нодой id: фикстура с известной закреплённой нодой вместо условных проверок
+const prefixFor = (rp, lps, id, burstApi = false) => {
+  for (let k = 1; k <= 200; k++) if (route(early(rp, lps, burstApi), k) === id) return k;
+  throw new Error(`нет префикса, закреплённого за ${id}`);
+};
+ok('ранний перелив: реплики с другим числом слотов и внешний API в сравнение не входят', () => {
+  for (const big of ['l1', 'l2']) {
+    const lps = [{ maxSeqs: big === 'l1' ? 32 : 16 }, { maxSeqs: big === 'l2' ? 32 : 16 }];
+    const x = twoAt(ON, 7, 0, lps);
+    assert.strictEqual(x.to, x.p, `${big} на 32 слота: пул неоднородный, сравнения нет`);
+  }
+  const lps = [{}, {}, { maxSeqs: 32 }], pre = prefixFor(ON, lps, 'l1');
+  let s = early(ON, lps); busy(s, 'l1', 7); busy(s, 'l2', 2); busy(s, 'l3', 0);
+  assert.strictEqual(route(s, pre), 'l2', 'из соседей берётся реплика с тем же числом слотов, а не пустая на 32');
+  s = early(ON, lps); busy(s, 'l1', 7); busy(s, 'l2', 3); busy(s, 'l3', 0);
+  assert.strictEqual(route(s, pre), 'l1', 'сосед с тем же числом слотов 3: разрыв 4, остаёмся');
+  const rp = { ...ON, burst: false }, preApi = prefixFor(rp, [{}], 'l1', true);
+  s = early(rp, [{}], true); busy(s, 'l1', 7);
+  assert.strictEqual(route(s, preApi), 'l1', 'внешний API не сосед для раннего перелива');
+});
+ok('ранний перелив: из равных соседей берётся первый выход по порядку, без случайных чисел', () => {
+  const lps = [{}, {}, {}], pre = prefixFor(ON, lps, 'l3');
+  for (const seed of [1, 7, 42]) {
+    const g = early(ON, lps).g, s = new Sim(g, seed); busy(s, 'l3', 7); busy(s, 'l1', 2); busy(s, 'l2', 2);
+    const probe = new Sim(g, seed).rand();
+    assert.strictEqual(route(s, pre), 'l1', `seed ${seed}: первый из равных`);
+    assert.strictEqual(s.rand(), probe, `seed ${seed}: случайные числа не тратились`);
+  }
+  const s = early(ON, lps); busy(s, 'l3', 7); busy(s, 'l1', 2); busy(s, 'l2', 1);
+  assert.strictEqual(route(s, pre), 'l2', 'наименее загруженный, даже если он не первый');
+});
+ok('ранний перелив выключен по умолчанию: прогоны старых сценариев на seed не меняются', () => {
+  const run = (...set) => JSON.parse(main(['run', S('gateway.json'), '--duration', '120', '--seeds', '2', '--json', ...set.flatMap((x) => ['--set', x])]));
+  const base = run();
+  for (const set of [['@router.spillGap=4'], ['@router.spillRatio=1.2'], ['@router.spill=false'], ['@router.spillGap=0', '@router.spillRatio=0']]) {
+    const r = run(...set), b = set[0] === '@router.spill=false' ? run('@router.spill=false') : base;
+    if (set[0] === '@router.spill=false') {
+      assert.deepStrictEqual(run('@router.spill=false', '@router.spillGap=4', '@router.spillRatio=1.2').runs, b.runs, 'spill=false: пороги не действуют');
+      continue;
+    }
+    assert.deepStrictEqual(r.runs, base.runs, set.join(' '));
+  }
+  // недостижимые пороги: в gateway.json три LLM, у закреплённой два соседа. Маршруты те же, значит, и прогон тот же: выбор соседа не тратит случайных чисел
+  assert.deepStrictEqual(run('@router.spillGap=100000', '@router.spillRatio=1000').runs, base.runs, 'недостижимые пороги');
+  assert.deepStrictEqual(T.defaults('router').spillGap, 0); assert.deepStrictEqual(T.defaults('router').spillRatio, 0);
+});
+ok('ранний перелив: пороги видны в редакторе при affinity со spill и описаны в schema', () => {
+  const f = (k) => T.TYPES.router.fields.find((x) => x.k === k);
+  for (const k of ['spillGap', 'spillRatio']) {
+    assert(f(k), k);
+    assert(f(k).showIf({ strategy: 'affinity', spill: true }), k + ': виден при affinity со spill');
+    assert(!f(k).showIf({ strategy: 'affinity', spill: false }), k + ': скрыт без spill');
+    assert(!f(k).showIf({ strategy: 'least', spill: true }), k + ': скрыт без affinity');
+  }
+  assert(/запрос/.test(f('spillGap').label) && /0 — выкл/.test(f('spillGap').label), f('spillGap').label);
+  assert(/раз/.test(f('spillRatio').label) && /0 — выкл/.test(f('spillRatio').label), f('spillRatio').label);
+  const sch = main(['schema']);
+  assert(/## Ранний перелив/.test(sch), 'раздел в schema');
+  assert(/compare scenarios\/gateway\.json --set-b "@router\.spillGap=4" --set-b "@router\.spillRatio=1\.2"/.test(sch), 'команда сравнения');
+  assert(/TTFT/.test(sch) && /кэш/.test(sch), 'про TTFT и кэш');
+});
+
+/* ---------- 429: лимит шлюза и лимит внешнего API — разные ошибки ---------- */
+ok('API ответил 429: роутер с failover уходит на свою ноду', () => {
+  const rows = Array.from({ length: 4 }, (_, i) => ({ t: i * 0.02, prompt: 100, out: 60 }));
+  const g = G([N('s', 'source', {}, { trace: tr(rows) }), N('r', 'router', { strategy: 'least', burst: true, failover: true }), N('l', 'llm', { maxSeqs: 1, queueMax: 10 }), N('a', 'api', { limit: 1 })], [['s', 'r'], ['r', 'l'], ['r', 'a']]);
+  const s = steps(sim(g), 10), sm = s.summary(75, true);
+  assert.strictEqual(sm.ok, 4); assert.deepStrictEqual(sm.errs, {}); assert(s.R('a').nErr >= 1, 'API должен был отказать');
+});
+ok('API ответил 429 без failover: клиент видит api_429', () => {
+  const rows = Array.from({ length: 3 }, () => ({ t: 0, prompt: 100, out: 5 }));
+  const sm = steps(sim(G([N('s', 'source', {}, { trace: tr(rows) }), N('a', 'api', { limit: 1 })], [['s', 'a']])), 3).summary(75, true);
+  assert.deepStrictEqual(sm.errs, { api_429: 2 });
+});
+ok('шлюз повторяет 429 от API, но свой лимит не повторяет', () => {
+  const rows = Array.from({ length: 2 }, () => ({ t: 0, prompt: 100, out: 5 }));
+  let s = steps(sim(G([N('s', 'source', {}, { trace: tr(rows) }), N('g', 'gateway', { retries: 5, ms: 0 }), N('a', 'api', { limit: 1 })], [['s', 'g'], ['g', 'a']])), 5);
+  assert.strictEqual(s.summary(75, true).ok, 2);
+  const many = Array.from({ length: 10 }, () => ({ t: 0, prompt: 100, out: 5 }));
+  s = steps(sim(G([N('s', 'source', {}, { trace: tr(many) }), N('g', 'gateway', { limit: 2, retries: 3 }), N('l', 'llm')], [['s', 'g'], ['g', 'l']])), 3);
+  assert.deepStrictEqual(s.summary(75, true).errs, { 429: 8 }); assert.strictEqual(s.R('g').cRetry, 0);
+});
+
+/* ---------- промах без апстрима — не ответ ---------- */
+ok('кэш ответов и классификатор без вызовов дальше: промах — ошибка', () => {
+  const rows = Array.from({ length: 3 }, () => ({ t: 0, prompt: 100, out: 5 }));
+  for (const [type, p] of [['cache', { hitPct: 0 }], ['classifier', { resolvePct: 0 }]]) {
+    const sm = steps(sim(G([N('s', 'source', {}, { trace: tr(rows) }), N('x', type, p)], [['s', 'x']])), 2).summary(75, true);
+    assert.deepStrictEqual(sm.errs, { no_upstream: 3 }, type);
+  }
+  const hit = steps(sim(G([N('s', 'source', {}, { trace: tr(rows) }), N('x', 'cache', { hitPct: 100 })], [['s', 'x']])), 2).summary(75, true);
+  assert.strictEqual(hit.ok, 3);
+});
+
+ok('шлюз без выходов и агент без модельной ветки: ошибка, а не успех; промежуточный узел и конечный сервис работают', () => {
+  const rows = Array.from({ length: 3 }, () => ({ t: 0, prompt: 100, out: 5 }));
+  const run = (nodes, edges) => { const s = steps(sim(G([N('s', 'source', {}, { trace: tr(rows) }), ...nodes], [['s', nodes[0].id], ...edges])), 5); return [s, s.summary(75, true)]; };
+  for (const [name, nodes, edges] of [
+    ['шлюз без выходов', [N('g', 'gateway', { retries: 3 })], []],
+    ['агент без выходов', [N('a', 'agent')], []],
+    ['агент только с инструментами', [N('a', 'agent'), N('tl', 'tools')], [['a', 'tl']]],
+    ['шлюз → агент только с инструментами', [N('g', 'gateway', { retries: 3 }), N('a', 'agent'), N('tl', 'tools')], [['g', 'a'], ['a', 'tl']]],
+  ]) {
+    const [s, sm] = run(nodes, edges);
+    assert.strictEqual(sm.ok, 0, name); assert.deepStrictEqual(sm.errs, { no_upstream: 3 }, name);
+    if (s.g.nodes.some((x) => x.id === 'tl')) assert.strictEqual(s.R('tl').nIn, 0, name + ': инструменты не вызывались');
+  }
+  const [s1, viaSvc] = run([N('a', 'agent', { steps: 2 }), N('x', 'service'), N('l', 'llm'), N('tl', 'tools')], [['a', 'x'], ['x', 'l'], ['a', 'tl']]);
+  assert.strictEqual(viaSvc.ok, 3); assert.strictEqual(s1.R('l').nCalls, 6); assert.strictEqual(s1.R('tl').nIn, 3);
+  assert.strictEqual(run([N('g', 'gateway'), N('a', 'agent', { steps: 2 }), N('r', 'router'), N('l', 'llm')], [['g', 'a'], ['a', 'r'], ['r', 'l']])[1].ok, 3);
+  assert.strictEqual(run([N('x', 'service')], [])[1].ok, 3);   // обычный сервис без вызовов дальше — конечный узел
+  assert.strictEqual(run([N('g', 'gateway'), N('x', 'service')], [['g', 'x']])[1].ok, 3);
+});
+ok('check: шлюз без выходов и агент только с инструментами', () => {
+  const fs = require('fs'), os = require('os'), f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'drylay-')), 'dangling.json');
+  fs.writeFileSync(f, JSON.stringify({ nodes: [{ id: 's', type: 'source' }, { id: 'g', type: 'gateway' }, { id: 's2', type: 'source' }, { id: 'a', type: 'agent' }, { id: 't', type: 'tools' }],
+    edges: [{ from: 's', to: 'g' }, { from: 's2', to: 'a' }, { from: 'a', to: 't' }] }));
+  const out = main(['check', f]);
+  assert(/«Шлюз» никого не вызывает\. Запросы будут ошибкой «некуда слать»/.test(out), out);
+  assert(/У агента «Агент» нет вызова модели/.test(out), out);
+});
+
+/* ---------- каскад: роли выходов по порядку на схеме и по доступности ---------- */
+const casc = (ys, plan) => {   // каскад на три ноды; ys — координаты по вертикали (порядок вызовов при dir: h)
+  const g = G([N('s', 'source', {}, { trace: tr(Array.from({ length: 40 }, (_, i) => ({ t: i * 0.25, prompt: 100, out: 5 }))) }), N('r', 'router', { strategy: 'cascade', easyPct: 70, escalatePct: 10 }),
+    N('a', 'llm', {}, { y: ys[0] }), N('b', 'llm', {}, { y: ys[1] }), N('c', 'llm', {}, { y: ys[2] })], [['s', 'r'], ['r', 'a'], ['r', 'b'], ['r', 'c']]);
+  return sim(g, { plan });
+};
+const roles = (s) => { const x = s.cascadeRoles('r'); return x && [x.small.to, x.big.to]; };
+ok('каскад: малая — первый здоровый выход по порядку на схеме, большая — последний; средний трафика не получает', () => {
+  const s = casc([100, 200, 300]); assert.deepStrictEqual(roles(s), ['a', 'c']);
+  steps(s, 12); assert.strictEqual(s.R('b').nIn, 0); assert(s.R('a').nIn > 0 && s.R('c').nIn > 0);
+  assert.deepStrictEqual(roles(casc([300, 200, 100])), ['c', 'a'], 'порядок задают координаты, не цена и не порядок в файле');
+});
+ok('каскад: роли сдвигаются на здоровые узлы; единственный здоровый выход получает всё', () => {
+  const s = casc([100, 200, 300], [{ t: 0, m: 'kill', id: 'a' }]); steps(s, 0.02);
+  assert.deepStrictEqual(roles(s), ['b', 'c']);
+  const one = casc([100, 200, 300], [{ t: 0, m: 'kill', id: 'a' }, { t: 0, m: 'kill', id: 'c' }]); steps(one, 0.02);
+  assert.deepStrictEqual(roles(one), ['b', 'b']);
+  steps(one, 12); const sm = one.summary(75, true);
+  assert.strictEqual(sm.ok, 40); assert.strictEqual(one.R('b').nCalls, 40, 'по вызову на запрос: эскалировать некуда');
+  const none = casc([100, 200, 300], ['a', 'b', 'c'].map((id) => ({ t: 0, m: 'kill', id }))); steps(none, 0.02);
+  assert.strictEqual(none.cascadeRoles('r'), null);
+});
+// Роли каскада задают координаты выходов: при dir h порядок сверху вниз, при dir v — слева направо. Перестановка
+// координат на живой схеме меняет роли после перестроения рёбер. Малая модель отвечает 5 мс на токен, большая — 100.
+for (const dir of ['h', 'v']) {
+  ok(`каскад (${dir}): перестановка выходов на живой схеме меняет малую и большую модель и TPOT ответа`, () => {
+    const at = (k) => (dir === 'h' ? { x: 0, y: k } : { x: k, y: 0 });
+    const g = { ...G([N('r', 'router', { strategy: 'cascade', easyPct: 100, escalatePct: 0 }), N('fast', 'llm', { decodeTps: 200, cacheK: 0 }), N('slow', 'llm', { decodeTps: 10, cacheK: 0 })],
+      [['r', 'fast'], ['r', 'slow']]), dir };
+    Object.assign(g.nodes[1], at(100)); Object.assign(g.nodes[2], at(200));
+    const s = sim(g), ask = () => { const req = { id: s.nextId++, src: 's', prefix: 0, prompt: 10, shared: 0, out: 11, tpot: null }; s.call('r', req, () => {}); steps(s, 3); return req; };
+    assert.deepStrictEqual(roles(s), ['fast', 'slow']);
+    near(ask().tpot, 5, 1e-9, 'малая — быстрая');
+    Object.assign(g.nodes[1], at(200)); Object.assign(g.nodes[2], at(100)); s.touch();
+    assert.deepStrictEqual(roles(s), ['slow', 'fast']);
+    near(ask().tpot, 100, 1e-9, 'после перестановки малая — медленная');
+    assert.deepStrictEqual([s.R('fast').nCalls, s.R('slow').nCalls], [1, 1]);
+  });
+}
+ok('check: каскад с тремя выходами — предупреждение про средние узлы', () => {
+  const fs = require('fs'), os = require('os'), f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'drylay-')), 'casc.json');
+  const g = T.template('gateway', 'h'); g.nodes.find((x) => x.type === 'router').p.strategy = 'cascade'; fs.writeFileSync(f, JSON.stringify(g));
+  const out = main(['check', f]);
+  assert(/Каскад «Роутер»: выходов 3\. Малая модель — «LLM-1», большая — «LLM-3»/.test(out), out);
+  assert(/Средние выходы \(«LLM-2»\) получают трафик, только если/.test(out), out);
+  g.nodes.find((x) => x.type === 'router').p.strategy = 'least'; fs.writeFileSync(f, JSON.stringify(g));
+  assert(!/Каскад/.test(main(['check', f])));
+});
+
+/* ---------- события ---------- */
+ok('событие без годного времени не блокирует следующие', () => {
+  const g = T.template('gateway', 'h'), llm = g.nodes.filter((x) => x.type === 'llm');
+  const s = sim(g, { plan: [{ t: NaN, m: 'kill', id: llm[0].id }, { t: 1, m: 'kill', id: llm[1].id }] }); steps(s, 2);
+  assert(s.R(llm[1].id).down && !s.R(llm[0].id).down);
+  assert.throws(() => main(['run', S('gateway.json'), '--event', 'abc:kill:LLM-1', '--seeds', '1', '--duration', '5']), /не число секунд/);
+});
+
+/* ---------- нужно нод: у упёршегося пула только нижняя граница ---------- */
+ok('нужно нод: при перегрузке — нижняя граница и подсказка capacity; в норме — точное число', () => {
+  const hot = JSON.parse(main(['run', S('gateway.json'), '--set', 'traffic=4', '--seeds', '1', '--duration', '120', '--json']));
+  assert.strictEqual(hot.needAtLeast, true); assert(hot.mean.need >= 4);
+  const txt = main(['run', S('gateway.json'), '--set', 'traffic=4', '--seeds', '1', '--duration', '120']);
+  assert(/\| Нужно нод при пороге \| ≥ \d+/.test(txt) && /capacity .* --traffic 4/.test(txt));
+  const calm = JSON.parse(main(['run', S('gateway.json'), '--seeds', '2', '--json']));
+  assert.strictEqual(calm.needAtLeast, false); assert.strictEqual(calm.mean.need, 3);
+});
+ok('нужно нод: ровно на пороге нет лишней ноды из-за округления', () => {
+  const rows = Array.from({ length: 3 }, () => ({ t: 0, prompt: 10, out: 6000 }));
+  const g = G([N('s', 'source', { timeout: 1000 }, { trace: tr(rows) }), N('l', 'llm', { maxSeqs: 4, decodeTps: 60, batchPenalty: 0 })], [['s', 'l']]);
+  const sm = steps(sim(g), 90).summary(75, true);
+  near(sm.peak, 0.75, 1e-6, 'пик'); assert.strictEqual(sm.need, 1); assert.strictEqual(sm.needAtLeast, false);
+});
+
+/* ---------- LLM: деньги, прогрев и сон; записано на 1292c47 ---------- */
+ok('gateway на seed 1–3: поступления 891/932/1013 и те же итоги каждого прогона', () => {
+  const r = JSON.parse(main(['run', S('gateway.json'), '--seed', '1', '--seeds', '3', '--duration', '120', '--warmup', '0', '--json']));
+  const arrivals = r.runs.map((x) => x.arr);
+  assert.deepStrictEqual(arrivals, [891, 932, 1013]);
+  assert.deepStrictEqual(r.runs.map((x) => [x.ok, x.cost, x.util, x.peak, x.ttft95, x.tpot95, x.hit, x.tokOut]), [
+    [840, 0.49999999999999545, 0.531118923611041, 0.5971741722781091, 0.3043333333332754, 26.437097722317827, 0.6694089494345997, 260835.0994592448],
+    [881, 0.49999999999999545, 0.5488767361110221, 0.5868724948883125, 0.3035833333333784, 26.38522514868389, 0.6731791642865242, 269107.81337750633],
+    [942, 0.49999999999999545, 0.5956050347221463, 0.6230286896742313, 0.27683333333347093, 26.64105287545216, 0.674674636530455, 286338.81720470724],
+  ]);
+});
+ok('LLM: своя нода платит и в простое, и во сне; арендованная — только пока не спит', () => {
+  const one = [{ t: 0, prompt: 100, out: 20, prefix: 0, shared: 0 }];
+  const g = G([N('s', 'source', {}, { trace: one }), N('o', 'llm', { billing: 'own', costHour: 3600, sleepAfter: 2 }), N('u', 'source', {}, { trace: one }), N('h', 'llm', { billing: 'hour', costHour: 3600, sleepAfter: 2 })], [['s', 'o'], ['u', 'h']]);
+  const s = sim(g, { seed: 1 }), seen = [];
+  for (const sec of [1, 3, 10]) { steps(s, sec - s.t); seen.push(['o', 'h'].map((id) => [s.R(id).cost, s.R(id).paidT, s.R(id).asleep])); }
+  const sm = s.summary(75, true), rep = s.nodeReport();
+  assert.deepStrictEqual({ seen, cost: sm.cost, nOwn: sm.nOwn, ownIdleDay: sm.ownIdleDay, awake: rep.map((x) => x.awake), load: rep.map((x) => x.load) }, {
+    seen: [[[1.0000000000000007, 1.0000000000000007, false], [1.0000000000000007, 1.0000000000000007, false]], [[2.99999999999998, 2.99999999999998, true], [2.349999999999994, 2.349999999999994, true]], [[9.999999999999831, 9.999999999999831, true], [2.349999999999994, 2.349999999999994, true]]],
+    cost: 12.349999999999826, nOwn: 1, ownIdleDay: 23.97375, awake: [null, null, null, 0.23500000000000335], load: [null, 0.001093750000000019, null, 0.00465425531914895],
+  });
+});
+ok('LLM: очередь стоит весь прогрев и разбирается после; спящую будит запрос и ждёт её загрузки', () => {
+  // l: один слот и три в очереди, restore в 0,5 с ставит прогрев 2 с; запрос в 1 с получает down. z спит с 2 с, запрос в 4 с будит её на 1,5 с.
+  const rows = [0, 0, 0, 0, 1].map((t) => ({ t, prompt: 100, out: 20, prefix: 0, shared: 0 }));
+  const g = G([N('s', 'source', { timeout: 60 }, { trace: rows }), N('l', 'llm', { warmup: 2, maxSeqs: 1, queueMax: 5, decodeTps: 20, prefillTps: 1e5 }),
+    N('u', 'source', { timeout: 60 }, { trace: [{ t: 4, prompt: 100, out: 20, prefix: 0, shared: 0 }] }), N('z', 'llm', { warmup: 1.5, sleepAfter: 1, decodeTps: 20, prefillTps: 1e5 })], [['s', 'l'], ['u', 'z']]);
+  const s = sim(g, { seed: 1, plan: [{ t: 0.5, m: 'restore', id: 'l' }] }), at = (id) => { const r = s.R(id); return [r.active.length, r.queue.length, r.loadingUntil > s.t, r.asleep, r.waking]; };
+  const tl = [];
+  for (let i = 1; i <= 100; i++) { s.step(STEP * 10); if (i % 5 === 0) tl.push([at('l'), at('z')]); }
+  const sm = s.summary(75, true), L = (a, q, load) => [a, q, load, false, false], Z = (a, q, load, asleep, waking) => [a, q, load, asleep, waking];
+  assert.deepStrictEqual(tl, [
+    [L(1, 3, true), Z(0, 0, false, false, false)], [L(1, 3, true), Z(0, 0, false, false, false)], [L(1, 3, true), Z(0, 0, false, true, false)], [L(1, 3, true), Z(0, 0, false, true, false)],
+    [L(1, 3, false), Z(0, 0, false, true, false)], [L(1, 3, false), Z(0, 0, false, true, false)], [L(1, 2, false), Z(0, 0, false, true, false)], [L(1, 2, false), Z(0, 0, false, true, false)],
+    [L(1, 1, false), Z(0, 1, true, false, true)], [L(1, 1, false), Z(0, 1, true, false, true)], [L(1, 0, false), Z(0, 1, true, false, true)], [L(1, 0, false), Z(1, 0, false, false, false)],
+    [L(0, 0, false), Z(1, 0, false, false, false)], [L(0, 0, false), Z(0, 0, false, false, false)], [L(0, 0, false), Z(0, 0, false, false, false)], [L(0, 0, false), Z(0, 0, false, true, false)],
+    [L(0, 0, false), Z(0, 0, false, true, false)], [L(0, 0, false), Z(0, 0, false, true, false)], [L(0, 0, false), Z(0, 0, false, true, false)], [L(0, 0, false), Z(0, 0, false, true, false)],
+  ]);
+  assert.deepStrictEqual({ ok: sm.ok, errs: sm.errs, ttft: [sm.ttft50, sm.ttft95], e2e: [sm.e2e50, sm.e2e95], tpot: [sm.tpot50, sm.tpot95], paused: [s.R('l').pausedT, s.R('z').pausedT], cost: [s.R('l').cost, s.R('z').cost] }, {
+    ok: 5, errs: { down: 1 }, ttft: [3.151000000000001, 5.350999999999996], e2e: [4.200000000000001, 6.399999999999993], tpot: [50, 155.26315789473688], paused: [2.0000000000000004, 1.5000000000000002], cost: [0.013888888888888853, 0.006666666666666667],
+  });
+});
+
+/* ---------- check: замечания к некорректному сценарию ---------- */
+ok('check: числа строкой, неизвестные ключи, диапазон, неприменимые события, кэш без вызовов', () => {
+  const fs = require('fs'), os = require('os'), f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'drylay-')), 'bad.json');
+  fs.writeFileSync(f, JSON.stringify({ nodes: [{ id: 's', type: 'source', p: { rps: '100', foo: 1, timeout: 0 } }, { id: 'c', type: 'cache', p: { hitPct: 0 } }, { id: 'l', type: 'llm', p: {} }],
+    edges: [{ from: 's', to: 'c' }], events: [{ t: 5, do: 'spike', node: 'l' }] }));
+  const out = main(['check', f]);
+  for (const re of [/rps: нужно число/, /неизвестный параметр foo/, /timeout: 0 вне допустимого диапазона/, /spike .* ничего не меняет/, /Кэш ответов» никого не вызывает\. Промахи/]) assert(re.test(out), re);
+});
+
+console.log(`\nВсё в порядке, проверок модели: ${n}.`);

@@ -1,0 +1,367 @@
+'use strict';
+// The diagram on the canvas: cards and calls drawn from the session's diagram, their geometry in both orientations,
+// pan, zoom, drag and connecting nodes, the diagram edits made there, and the live state drawn on cards and calls.
+// Live numbers come from the session's readings; each card's text follows its family.
+const { TYPES, SVC, TERMINAL, defaults, edgeProblem, newId } = require('../types.js');
+const { kindOf } = require('../sim.js');
+const { tr, message, esc, num, rate, pct, percent, usd, setText } = require('./format.js');
+
+const W = 180;
+const nodeH = (n) => (kindOf(n.type) === 'llm' ? 104 : SVC(n.type) ? 62 : 54);
+const icon = (type) => `<svg class="i" viewBox="0 0 18 18" aria-hidden="true"><path d="${esc(TYPES[type].icon)}"/></svg>`;
+const traceFileStatus = () => tr('Local trace · replay in CLI', 'Локальный файл · запуск в CLI');
+
+// A cascade role: [label on the call, its tooltip].
+function roleLabel(role) {
+  switch (role) {
+    case 'small': return [tr('small', 'малая'), tr('Small model receives its configured share of requests', 'Малая модель: сюда идёт доля запросов «на малую»')];
+    case 'big': return [tr('large', 'большая'), tr('Large model handles the remaining requests and escalations from the small model', 'Большая модель: остальные запросы и эскалации с малой')];
+    case 'spare': return [tr('spare', 'резерв'), tr('Standby receives traffic when the first or last destination fails', 'Резерв: трафик пойдёт сюда, только если упадёт крайний выход')];
+    case 'off': return [tr('off', 'нет'), tr('Unavailable. The cascade skips this destination', 'Недоступна: каскад её пропускает')];
+    default: return [percent(100), tr('Only available destination. All requests go here without escalation', 'Единственный доступный выход: сюда идут все запросы, без эскалации')];
+  }
+}
+
+// The status line of a card before the run starts: what the node is set to do.
+function idleText(n) {
+  if (typeof n.trace === 'string') return traceFileStatus();
+  const p = n.p;
+  switch (kindOf(n.type)) {
+    case 'source': return (p.klass === 'batch' ? tr('batch, ', 'пакетные, ') : '') + `${rate(p.rps)} rps` + (p.profile === 'day' ? tr(' at peak', ' в пике') : '') + message(', {0} → {1} tok', ', {0} → {1} ток.', num(p.prompt), num(p.out));
+    case 'gateway': return p.limit > 0 ? message('{0} rps limit', 'лимит {0} rps', num(p.limit)) : tr('no rate limit', 'без лимита');
+    case 'router': return { rr: tr('round robin', 'по кругу'), least: tr('least loaded', 'наименее загруженный'), affinity: tr('prefix and session affinity', 'по префиксу и сессии'), cascade: message('cascade, {0}% to small', 'каскад, {0} % на малую', num(p.easyPct)) }[p.strategy];
+    case 'agent': return message('{0} steps/request', '{0} шагов на запрос', num(p.steps));
+    case 'llm': return message('{0} slots, {1}/hour', '{0} запросов, {1} в час', num(p.maxSeqs), usd(p.costHour));
+    case 'api': return message('{0} in, {1} out / 1M tok', '{0} и {1} за млн ток.', usd(p.priceIn), usd(p.priceOut));
+    case 'classifier': return p.resolvePct > 0 ? message('resolves {0}%', 'сам решает {0} %', num(p.resolvePct)) : p.trimPct < 100 ? message('keeps {0}% of prefix', 'режет префикс до {0} %', num(p.trimPct)) : tr('forwards all requests', 'пропускает всё дальше');
+    case 'cache': return message('{0}% hit rate', 'попаданий {0} %', num(p.hitPct));
+    default: return message('{0} workers, {1} ms', '{0} потоков, {1} мс', num(p.conc), num(p.ms));
+  }
+}
+// The status line of a card during the run, from the node's reading r at model time t.
+function liveText(n, r, t) {
+  if (typeof n.trace === 'string') return traceFileStatus();
+  const k = kindOf(n.type);
+  if (r.down) return k === 'source' ? tr('traffic off', 'трафик выключен') : tr('down', 'лежит');
+  if (r.asleep) return n.p.billing === 'own' ? tr('asleep', 'спит') : tr('asleep, unbilled', 'спит, не оплачивается');
+  if (r.loadingUntil > t) return (r.waking ? tr('waking up', 'просыпается') : tr('loading model', 'грузит модель')) + message(', {0} s left', ', ещё {0} с', num(Math.ceil(r.loadingUntil - t)));
+  const slow = r.slow ? tr(', slowed', ', замедлен') : '';
+  switch (k) {
+    case 'source': return `${rate(r.rateIn)} rps` + (r.spikeUntil > t ? tr(', 3× spike', ', всплеск ×3') : '') + (r.bust ? tr(', cache busted', ', кэш сломан') : '') + (r.bloat ? tr(', +20k tokens', ', +20 тыс. ток.') : '');
+    case 'gateway': return `${rate(r.rateIn)} rps` + (r.rateRetry >= 0.1 ? message(', {0} retries/s', ', повторов {0}/с', rate(r.rateRetry)) : '') + slow;
+    case 'router': return `${rate(r.rateIn)} rps` + (r.rateEsc >= 0.05 ? message(', {0} escalations/s', ', эскалаций {0}/с', rate(r.rateEsc)) : '');
+    case 'agent': return message('{0} in flight, {1} rps', '{0} в работе, {1} rps', num(r.inflight), rate(r.rateIn)) + slow;
+    case 'llm': return message('{0} rps, {1} queued', '{0} rps, очередь {1}', rate(r.rateIn), num(r.queued)) + (r.batchQueued ? message(' + {0} batch', ' + {0} пак.', num(r.batchQueued)) : '') + slow;
+    case 'api': return message('{0} rps, {1} in flight', '{0} rps, в работе {1}', rate(r.rateIn), num(r.busy)) + slow;
+    case 'classifier': return `${rate(r.rateIn)} rps` + (n.p.resolvePct > 0 ? message(', resolved {0}', ', сам решил {0}', pct(r.sLook > 0 ? r.sHit / r.sLook : null)) : '') + slow;
+    case 'cache': return message('{0} rps, {1} hit rate', '{0} rps, попаданий {1}', rate(r.rateIn), pct(r.sLook > 0 ? r.sHit / r.sLook : null)) + slow;
+    default: return message('{0} rps, {1} queued', '{0} rps, очередь {1}', rate(r.rateIn), num(r.queued)) + slow;
+  }
+}
+
+// ctx: session; selected() → {kind:'node'|'edge', id} | {kind:'stand'} | null; select(s); forget(): drop the selection
+// without redrawing; renderInspector(); renderLive(force); save(); toast(text).
+function createGraphView(ctx) {
+  const { session } = ctx;
+  const $ = (s) => document.querySelector(s);
+  const svg = $('#cv'), world = $('#world'), gNodes = $('#nodes'), gEdges = $('#edges'), draft = $('#draft');
+  let view = { x: 0, y: 0, k: 1 }, linkFrom = null;
+  const graph = () => session.graph;
+  const nodeById = (id) => graph().nodes.find((n) => n.id === id);
+  const V = () => graph().dir === 'v';
+  const outPt = (n) => (V() ? { x: n.x + W / 2, y: n.y + nodeH(n) } : { x: n.x + W, y: n.y + nodeH(n) / 2 });
+  const inPt = (n) => (V() ? { x: n.x + W / 2, y: n.y } : { x: n.x, y: n.y + nodeH(n) / 2 });
+
+  /* ---------- cards ---------- */
+  function nodeInner(n) {
+    const H = nodeH(n); let extra = '';
+    if (kindOf(n.type) === 'llm') {
+      const cells = Math.min(32, Math.max(1, Math.round(n.p.maxSeqs))); let c = '';
+      for (let i = 0; i < cells; i++) c += `<rect class="cell" x="${(i % 16) * 10}" y="${Math.floor(i / 16) * 10}" width="8" height="8" rx="1"/>`;
+      extra = `<g class="slots" transform="translate(11,49)">${c}</g>
+      <rect class="bar-bg" x="11" y="77" width="96" height="5" rx="2.5"/><rect class="bar cachebar" x="11" y="77" width="0" height="5" rx="2.5"/>
+      <text class="st cachetx" x="113" y="83"></text><text class="st" x="11" y="96">${tr('cache', 'кэш')}</text><text class="st bindtx" x="${W - 11}" y="96" text-anchor="end"></text>`;
+    } else if (SVC(n.type)) {
+      extra = `<rect class="bar-bg" x="11" y="49" width="${W - 22}" height="4" rx="2"/><rect class="bar loadbar" x="11" y="49" width="0" height="4" rx="2"/>`;
+    }
+    const px = V() ? W / 2 : W, py = V() ? H : H / 2;
+    const port = TERMINAL(n.type) ? '' : `<circle class="port-out" cx="${px}" cy="${py}" r="16"/><circle class="port-dot" cx="${px}" cy="${py}" r="5"/>`;
+    return `<rect class="halo" x="-5" y="-5" width="${W + 10}" height="${H + 10}" rx="9"/>
+    <rect class="body" width="${W}" height="${H}" rx="5"/>
+    <g class="ico" transform="translate(10,8)"><path d="${esc(TYPES[n.type].icon)}"/></g>
+    <text class="nm" x="35" y="22">${esc(n.name)}</text>
+    <text class="st stx" x="11" y="40"></text>${extra}${port}`;
+  }
+  const nodeEl = (id) => gNodes.querySelector(`.node[data-id="${CSS.escape(id)}"]`);
+  function fitName(n) {
+    const el = nodeEl(n.id), t = el && el.querySelector('.nm'); if (!t || !t.getComputedTextLength) return;
+    let s = n.name; t.textContent = s;
+    while (s.length > 3 && t.getComputedTextLength() > W - 46) { s = s.slice(0, -1); t.textContent = s.trimEnd() + '…'; }
+  }
+  function renderNodes() {
+    const G = graph();
+    gNodes.innerHTML = G.nodes.map((n) => `<g class="node" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(TYPES[n.type].label + ' ' + n.name)}" transform="translate(${n.x},${n.y})">${nodeInner(n)}</g>`).join('');
+    for (const n of G.nodes) { n._c = null; fitName(n); }
+    markSel(); $('#empty').classList.toggle('show', !G.nodes.length);
+  }
+  function rebuildNode(n) { const el = nodeEl(n.id); if (el) { el.innerHTML = nodeInner(n); n._c = null; fitName(n); } }
+
+  /* ---------- calls ---------- */
+  function bez(p, q, v, gap) {
+    const d0 = Math.max(v ? 28 : 40, Math.abs(v ? q.y - p.y : q.x - p.x) / 2);
+    const end = v ? { x: q.x, y: q.y - gap } : { x: q.x - gap, y: q.y };
+    const c1 = v ? { x: p.x, y: p.y + d0 } : { x: p.x + d0, y: p.y }, c2 = v ? { x: q.x, y: end.y - d0 } : { x: end.x - d0, y: q.y };
+    const at = (t) => { const u = 1 - t; return { x: u * u * u * p.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * end.x, y: u * u * u * p.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * end.y }; };
+    return { d: `M${p.x},${p.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${end.x},${end.y}`, at };
+  }
+  function edgeGeom(e) {
+    const a = nodeById(e.from), b = nodeById(e.to); if (!a || !b) return null;
+    const v = V(), p0 = outPt(a), q = inPt(b), c = bez(p0, q, v, 7);
+    const arrow = v ? `M${q.x - 4.5},${q.y - 9} L${q.x},${q.y} L${q.x + 4.5},${q.y - 9}z` : `M${q.x - 9},${q.y - 4.5} L${q.x},${q.y} L${q.x - 9},${q.y + 4.5}z`;
+    const mid = c.at(0.6), near = c.at(0.8);
+    // роль в каскаде — у самой цели, краем к карточке, со стороны, откуда не приходит кривая. Прямая стрелка: по другую сторону от числа rps
+    const role = v ? (p0.x < q.x - 20 ? { x: q.x + 8, y: q.y - 11, a: 'start' } : { x: q.x - 8, y: q.y - 11, a: 'end' })
+      : (p0.y > q.y + 20 ? { x: q.x - 6, y: q.y - 8, a: 'end' } : { x: q.x - 6, y: q.y + 16, a: 'end' });
+    return { d: c.d, arrow, mid: { x: mid.x, y: mid.y + (v ? 4 : -6) }, near: { x: near.x + (v ? 9 : 0), y: near.y + (v ? 4 : -7) }, role };
+  }
+  function cascadeRoles() {                  // подписи на стрелках каскада: роль по движку с учётом того, какие узлы сейчас доступны
+    const m = new Map(), sim = session.sim;
+    for (const n of graph().nodes) {
+      if (n.type !== 'router' || n.p.strategy !== 'cascade') continue;
+      const r = sim.cascadeRoles(n.id), ok = new Set(r ? r.healthy.map((e) => e.id) : []);
+      for (const e of sim.kids(n.id)) m.set(e.id, roleLabel(!ok.has(e.id) ? 'off' : r.small === r.big ? 'only' : e === r.small ? 'small' : e === r.big ? 'big' : 'spare'));
+    }
+    return m;
+  }
+  function renderEdges() {
+    const G = graph(), sim = session.sim, order = new Map(), roles = cascadeRoles();
+    for (const n of G.nodes) {
+      if (n.type === 'router') continue;
+      const ks = sim.kids(n.id); if (ks.length > 1) ks.forEach((e, i) => order.set(e.id, i + 1));
+    }
+    gEdges.innerHTML = G.edges.map((e) => {
+      const g = edgeGeom(e); if (!g) return '';
+      const o = order.get(e.id), ro = roles.get(e.id) || ['', ''];
+      return `<g class="edge" data-id="${esc(e.id)}"><title>${ro[1]}</title><path class="hit" d="${g.d}"/><path class="wire" d="${g.d}"/><path class="flow" d="${g.d}"/><path class="arrow" d="${g.arrow}"/>
+      <text class="ord" x="${g.near.x}" y="${g.near.y}" text-anchor="middle">${o || ''}</text><text class="ord role" x="${g.role.x}" y="${g.role.y}" text-anchor="${g.role.a}">${ro[0]}</text><text class="lbl" x="${g.mid.x}" y="${g.mid.y}" text-anchor="middle"></text></g>`;
+    }).join('');
+    for (const e of G.edges) e._c = null;
+    markSel();
+  }
+  function moveEdgesOf(id) {
+    for (const e of graph().edges) {
+      if (e.from !== id && e.to !== id) continue;
+      const el = gEdges.querySelector(`.edge[data-id="${CSS.escape(e.id)}"]`), g = edgeGeom(e); if (!el || !g) continue;
+      el.querySelectorAll('.hit,.wire,.flow').forEach((p) => p.setAttribute('d', g.d));
+      el.querySelector('.arrow').setAttribute('d', g.arrow);
+      const o = el.querySelector('.ord'), l = el.querySelector('.lbl'), ro = el.querySelector('.role');
+      o.setAttribute('x', g.near.x); o.setAttribute('y', g.near.y); l.setAttribute('x', g.mid.x); l.setAttribute('y', g.mid.y); ro.setAttribute('x', g.role.x); ro.setAttribute('y', g.role.y);
+    }
+  }
+  function markSel() {
+    const sel = ctx.selected();
+    document.querySelectorAll('.node.sel,.edge.sel').forEach((el) => el.classList.remove('sel'));
+    if (!sel || sel.kind === 'stand') return;
+    const el = (sel.kind === 'node' ? gNodes : gEdges).querySelector(`[data-id="${CSS.escape(sel.id)}"]`);
+    if (el) el.classList.add('sel');
+  }
+
+  /* ---------- view ---------- */
+  function applyView() {
+    world.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`);
+    const t = `translate(${view.x},${view.y}) scale(${view.k})`;
+    $('#grid-minor').setAttribute('patternTransform', t); $('#grid-major').setAttribute('patternTransform', t);
+    $('#grid-minor-rect').style.display = view.k < 0.55 ? 'none' : '';
+  }
+  function fit() {
+    const G = graph(), r = svg.getBoundingClientRect(); if (!G.nodes.length || !r.width) { view = { x: 40, y: 40, k: 1 }; return applyView(); }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of G.nodes) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x + W); y1 = Math.max(y1, n.y + nodeH(n)); }
+    const pad = r.width < 600 ? 14 : 44;
+    const k = Math.max(0.3, Math.min(1.1, (r.width - pad * 2) / (x1 - x0), (r.height - pad * 2) / (y1 - y0)));
+    view = { k, x: (r.width - (x1 - x0) * k) / 2 - x0 * k, y: (r.height - (y1 - y0) * k) / 2 - y0 * k };
+    applyView();
+  }
+  function zoomAt(cx, cy, f) {
+    const k = Math.min(2.2, Math.max(0.25, view.k * f)), r = svg.getBoundingClientRect();
+    const px = cx - r.left, py = cy - r.top;
+    view.x = px - (px - view.x) * (k / view.k); view.y = py - (py - view.y) * (k / view.k); view.k = k; applyView();
+  }
+  const toWorld = (cx, cy) => { const r = svg.getBoundingClientRect(); return { x: (cx - r.left - view.x) / view.k, y: (cy - r.top - view.y) / view.k }; };
+  // On a small screen the inspector covers the bottom of the canvas: bring the node into the part left visible.
+  function reveal(id) {
+    const n = nodeById(id); if (!n) return; const r = svg.getBoundingClientRect(), ih = $('#insp').getBoundingClientRect().height, vis = r.height - ih;
+    const top = n.y * view.k + view.y, bot = top + nodeH(n) * view.k, left = n.x * view.k + view.x, right = left + W * view.k;
+    if (top < 8 || bot > vis - 8) view.y += (vis - (bot - top)) / 2 - top;
+    if (left < 8 || right > r.width - 8) view.x += (r.width - (right - left)) / 2 - left;
+    applyView();
+  }
+
+  /* ---------- diagram edits ---------- */
+  function addNode(type) {
+    const G = graph(), r = svg.getBoundingClientRect(), c = toWorld(r.left + r.width / 2, r.top + r.height / 2);
+    const same = G.nodes.filter((n) => n.type === type).length, sel = ctx.selected();
+    if (sel && sel.kind === 'stand') ctx.forget();
+    const n = { id: newId('n'), type, name: TYPES[type].label + (type === 'llm' ? '-' + (same + 1) : same ? ' ' + (same + 1) : ''), p: defaults(type),
+      x: Math.round((c.x - W / 2) / 10) * 10, y: Math.round((c.y - 30) / 10) * 10 };
+    const h = nodeH(n), hits = () => G.nodes.some((m) => Math.abs(m.x - n.x) < W + 10 && n.y < m.y + nodeH(m) + 10 && m.y < n.y + h + 10);
+    for (let i = 0; i < 60 && hits(); i++) { if (V()) n.x += 20; else n.y += 20; }   // не кладём новый узел поверх старых
+    session.editInputs((g) => g.nodes.push(n)); renderNodes(); ctx.select({ kind: 'node', id: n.id }); ctx.save();
+  }
+  function addEdge(from, to) {
+    const why = edgeProblem(graph(), from, to); if (why) return ctx.toast(why);
+    session.editInputs((g) => g.edges.push({ id: newId('e'), from, to })); renderEdges(); ctx.renderLive(true); ctx.save();
+  }
+  function removeSel() {
+    const sel = ctx.selected();
+    if (!sel || sel.kind === 'stand') return;
+    session.editInputs((g) => {
+      if (sel.kind === 'node') { g.nodes = g.nodes.filter((n) => n.id !== sel.id); g.edges = g.edges.filter((e) => e.from !== sel.id && e.to !== sel.id); }
+      else g.edges = g.edges.filter((e) => e.id !== sel.id);
+    });
+    ctx.forget(); renderNodes(); renderEdges(); ctx.renderInspector(); ctx.save();
+  }
+  function duplicate() {
+    const sel = ctx.selected(), n = sel && sel.kind === 'node' && nodeById(sel.id); if (!n) return;
+    const base = n.name.replace(/[-\s]?\d+$/, '');
+    const copy = session.editInputs((G) => {
+      const same = G.nodes.filter((m) => m.type === n.type).length;
+      const c = { id: newId('n'), type: n.type, name: base + (n.type === 'llm' ? '-' : ' ') + (same + 1), x: V() ? n.x + W + 20 : n.x, y: V() ? n.y : n.y + nodeH(n) + 30, p: { ...n.p } };
+      G.nodes.push(c);
+      for (const e of G.edges.filter((e) => e.to === n.id)) G.edges.push({ id: newId('e'), from: e.from, to: c.id });
+      for (const e of G.edges.filter((e) => e.from === n.id)) G.edges.push({ id: newId('e'), from: c.id, to: e.to });
+      return c;
+    });
+    renderNodes(); renderEdges(); ctx.select({ kind: 'node', id: copy.id }); ctx.save();
+  }
+  // A new diagram ends link mode; the hint is left as it is.
+  function forgetLink() { linkFrom = null; }
+  function setLink(id) {
+    linkFrom = id; const h = $('#hint');
+    if (id) h.textContent = message('Select the node that “{0}” should call', 'Нажмите узел, который «{0}» будет вызывать', nodeById(id).name);
+    h.classList.toggle('show', !!id);
+  }
+
+  /* ---------- pointer ---------- */
+  const ptrs = new Map(); let mode = null;
+  svg.addEventListener('pointerdown', (ev) => {
+    if (ev.button > 0) return;
+    ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    try { svg.setPointerCapture(ev.pointerId); } catch (e) { /* не критично */ }
+    if (ptrs.size === 2) {
+      const [a, b] = [...ptrs.values()];
+      if (mode && mode.type === 'link') draft.setAttribute('d', '');
+      mode = { type: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y) || 1 }; return;
+    }
+    const t = ev.target, ne = t.closest && t.closest('.node'), ee = t.closest && t.closest('.edge');
+    if (linkFrom && ne) { const from = linkFrom; setLink(null); addEdge(from, ne.dataset.id); mode = null; return; }
+    if (t.classList && t.classList.contains('port-out')) { mode = { type: 'link', from: ne.dataset.id }; return; }
+    if (ne) {
+      const n = nodeById(ne.dataset.id), w = toWorld(ev.clientX, ev.clientY), sel = ctx.selected();
+      if (!sel || sel.id !== n.id) ctx.select({ kind: 'node', id: n.id });
+      mode = { type: 'drag', id: n.id, ox: w.x - n.x, oy: w.y - n.y, sx: ev.clientX, sy: ev.clientY, moved: false }; return;
+    }
+    if (ee) { ctx.select({ kind: 'edge', id: ee.dataset.id }); mode = null; return; }
+    mode = { type: 'pan', sx: ev.clientX, sy: ev.clientY, vx: view.x, vy: view.y, moved: false }; svg.classList.add('panning');
+  });
+  svg.addEventListener('pointermove', (ev) => {
+    const p = ptrs.get(ev.pointerId); if (!p) return;
+    const px = p.x, py = p.y; p.x = ev.clientX; p.y = ev.clientY;
+    if (!mode) return;
+    if (mode.type === 'pinch' && ptrs.size >= 2) {
+      const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      view.x += (ev.clientX - px) / 2; view.y += (ev.clientY - py) / 2;
+      zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, d / mode.d); mode.d = d; return;
+    }
+    if (mode.type === 'pan') {
+      if (Math.abs(ev.clientX - mode.sx) + Math.abs(ev.clientY - mode.sy) > 4) mode.moved = true;
+      view.x = mode.vx + ev.clientX - mode.sx; view.y = mode.vy + ev.clientY - mode.sy; applyView();
+    } else if (mode.type === 'drag') {
+      if (!mode.moved && Math.abs(ev.clientX - mode.sx) + Math.abs(ev.clientY - mode.sy) < 5) return;
+      // The position is an input: a fast-forward is cancelled before the card first moves.
+      if (!mode.moved) session.cancelReplay();
+      mode.moved = true;
+      // The card follows the pointer; the run takes the new call order when the drag ends.
+      const n = nodeById(mode.id), w = toWorld(ev.clientX, ev.clientY); if (!n) return;
+      n.x = Math.round((w.x - mode.ox) / 10) * 10; n.y = Math.round((w.y - mode.oy) / 10) * 10;
+      nodeEl(n.id).setAttribute('transform', `translate(${n.x},${n.y})`); moveEdgesOf(n.id);
+    } else if (mode.type === 'link') {
+      const a = nodeById(mode.from), w = toWorld(ev.clientX, ev.clientY);
+      draft.setAttribute('d', bez(outPt(a), w, V(), 0).d);
+      const over = document.elementFromPoint(ev.clientX, ev.clientY), tn = over && over.closest && over.closest('.node');
+      document.querySelectorAll('.node.target').forEach((el) => el !== tn && el.classList.remove('target'));
+      if (tn && tn.dataset.id !== mode.from) tn.classList.add('target');
+    }
+  });
+  function endPointer(ev) {
+    if (!ptrs.has(ev.pointerId)) return;
+    ptrs.delete(ev.pointerId); svg.classList.remove('panning');
+    const m = mode; if (!m) return;
+    if (m.type === 'pinch') { if (ptrs.size < 2) mode = null; return; }
+    mode = null;
+    if (m.type === 'pan' && !m.moved) { if (linkFrom) setLink(null); else if (ctx.selected()) ctx.select(null); }
+    if (m.type === 'drag' && m.moved) { session.editInputs(() => {}); renderEdges(); ctx.renderLive(true); ctx.save(); }
+    if (m.type === 'link') {
+      draft.setAttribute('d', ''); document.querySelectorAll('.node.target').forEach((el) => el.classList.remove('target'));
+      const over = document.elementFromPoint(ev.clientX, ev.clientY), tn = over && over.closest && over.closest('.node');
+      if (tn && tn.dataset.id !== m.from) addEdge(m.from, tn.dataset.id);
+    }
+  }
+  svg.addEventListener('pointerup', endPointer); svg.addEventListener('pointercancel', endPointer);
+  svg.addEventListener('wheel', (ev) => { ev.preventDefault(); zoomAt(ev.clientX, ev.clientY, Math.exp(-ev.deltaY * 0.0016)); }, { passive: false });
+  gNodes.addEventListener('focusin', (ev) => {
+    const ne = ev.target.closest('.node'), sel = ctx.selected();
+    if (ne && ne.matches(':focus-visible') && (!sel || sel.id !== ne.dataset.id)) ctx.select({ kind: 'node', id: ne.dataset.id });
+  });
+  $('.zoom').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button'); if (!b) return; const r = svg.getBoundingClientRect();
+    if (b.dataset.z === 'fit') fit(); else zoomAt(r.left + r.width / 2, r.top + r.height / 2, b.dataset.z === 'in' ? 1.25 : 0.8);
+  });
+
+  /* ---------- live state on cards and calls ---------- */
+  function renderLive(force, started) {
+    const G = graph(), t = session.sim.t, sel = ctx.selected();
+    for (const n of G.nodes) {
+      const el = nodeEl(n.id); if (!el) continue; const r = session.reading(n.id), k = kindOf(n.type);
+      const loading = r.loadingUntil > t && !r.asleep;
+      const hot = !r.down && !loading && !r.asleep && ((k === 'llm' && (r.queued > 0 || r.active >= n.p.maxSeqs)) || (k === 'service' && r.queued > 0));
+      const err = !r.down && r.rateIn > 0.2 && r.rateErr / r.rateIn > 0.05;
+      const cls = 'node' + (sel && sel.id === n.id ? ' sel' : '') + (r.down ? ' is-down' : '') + (r.asleep && !r.down ? ' is-asleep' : '') + (loading ? ' is-loading' : '') + (err ? ' is-err' : hot ? ' is-hot' : '') + (el.classList.contains('target') ? ' target' : '');
+      if (el.getAttribute('class') !== cls) el.setAttribute('class', cls);
+      setText(el.querySelector('.stx'), started || r.down || r.slow || r.bust || r.bloat ? liveText(n, r, t) : idleText(n));
+      if (k === 'llm') {
+        const cells = el.querySelectorAll('.cell'), per = n.p.maxSeqs / cells.length;
+        const dec = r.active - r.pre - r.bat, toCells = (v, room) => Math.min(room, v ? Math.max(1, Math.round(v / per)) : 0);
+        const dc = toCells(dec, cells.length), bc = toCells(r.bat, cells.length - dc), pc = toCells(r.pre, cells.length - dc - bc);
+        const key = dc + '/' + bc + '/' + pc;
+        if (n._c !== key || force) { n._c = key; cells.forEach((c, i) => c.setAttribute('class', 'cell' + (i < dc ? ' dec' : i < dc + bc ? ' bat' : i < dc + bc + pc ? ' pre' : ''))); }
+        const top = Math.max(r.eSlot, r.ePre);
+        setText(el.querySelector('.bindtx'), !r.down && !r.asleep && top >= 0.85 ? (r.ePre > r.eSlot ? tr('prefill bound', 'упор: prefill') : tr('slot bound', 'упор: слоты')) : '');
+        const cap = n.p.cacheK * 1000;
+        el.querySelector('.cachebar').setAttribute('width', cap > 0 ? Math.min(96, 96 * r.cacheUsed / cap) : 0);
+        setText(el.querySelector('.cachetx'), !r.down && !loading && !r.asleep && r.sPrompt > 1 ? tr('hit ', 'попад. ') + pct(r.sCached / r.sPrompt) : '');
+      } else if (k === 'service') {
+        el.querySelector('.loadbar').setAttribute('width', Math.min(1, r.busy / Math.max(1, n.p.conc)) * (W - 22));
+      }
+    }
+    const roles = cascadeRoles();
+    for (const e of G.edges) {
+      const el = gEdges.querySelector(`.edge[data-id="${CSS.escape(e.id)}"]`); if (!el) continue; const er = session.edgeReading(e.id);
+      const ro = roles.get(e.id) || ['', '']; setText(el.querySelector('.role'), ro[0]); setText(el.querySelector('title'), ro[1]);
+      const live = started && er.rate >= 0.05, err = live && er.errRate / er.rate > 0.05;
+      const d = er.rate > 40 ? '.35s' : er.rate > 8 ? '.6s' : er.rate > 1.5 ? '1s' : '1.8s';
+      const key = (live ? 1 : 0) + (err ? 'e' : '') + d + (sel && sel.id === e.id ? 's' : '');
+      if (e._c !== key) { e._c = key; el.setAttribute('class', 'edge' + (live ? ' live' : '') + (err ? ' err' : '') + (sel && sel.id === e.id ? ' sel' : '')); el.style.setProperty('--d', d); }
+      setText(el.querySelector('.lbl'), live ? rate(er.rate) : '');
+    }
+  }
+
+  return {
+    renderNodes, renderEdges, rebuildNode, fitName, markSel, fit, reveal, renderLive,
+    addNode, addEdge, removeSel, duplicate, setLink, forgetLink,
+    get linking() { return linkFrom; },
+    get measured() { return svg.getBoundingClientRect().width > 0; },
+  };
+}
+
+module.exports = { createGraphView, W, nodeH, icon };

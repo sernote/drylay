@@ -1,0 +1,42 @@
+{
+ "title": "TTFT under a 25% increase in traffic",
+ "question": "Can three nodes keep TTFT p95 within 1.5 s and serve at least 99.5% of requests with 25% more traffic?",
+ "scenario": "scenario.json",
+ "run": {
+  "duration": "300",
+  "warmup": "0",
+  "seed": 1,
+  "seeds": 3
+ },
+ "calibration": {
+  "node": "@llm",
+  "obs": "node.json"
+ },
+ "observed": "observed.json",
+ "variants": {
+  "a": {
+   "label": "Current traffic",
+   "set": []
+  },
+  "b": {
+   "label": "25% more traffic",
+   "set": [
+    "traffic=1.25"
+   ]
+  }
+ },
+ "claims": [
+  {
+   "metric": "ttft95",
+   "on": "b",
+   "max": 1.5,
+   "text": "TTFT p95 stays within 1.5 s as traffic grows by 25%"
+  },
+  {
+   "metric": "okShare",
+   "on": "b",
+   "min": 0.995,
+   "text": "At least 99.5% of requests succeed even with the additional traffic"
+  }
+ ]
+}

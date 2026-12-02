@@ -1,0 +1,102 @@
+{
+ "title": "A second replica splits prefix cache reuse",
+ "question": "Three identical requests with a common prefix go round-robin to cold LLM replicas. How does the cached share of the prompt change when going from one replica to two?",
+ "answer": "It halves: 160 of 300 input tokens come from cache with one replica, compared with 80 of 300 with two. Each replica has its own cache, so the second replica must warm up the same prefix.",
+ "scenario": "scenario.json",
+ "run": {
+  "duration": "18",
+  "warmup": "0",
+  "seeds": 1
+ },
+ "variants": {
+  "a": {
+   "label": "one replica",
+   "set": []
+  },
+  "b": {
+   "label": "two replicas",
+   "set": [
+    "pool:@llm=2"
+   ]
+  }
+ },
+ "claims": [
+  {
+   "metric": "arr",
+   "on": "a",
+   "min": 3,
+   "max": 3,
+   "text": "All three trace requests arrive in A"
+  },
+  {
+   "metric": "arr",
+   "on": "b",
+   "min": 3,
+   "max": 3,
+   "text": "All three trace requests arrive in B"
+  },
+  {
+   "metric": "hit",
+   "on": "a",
+   "min": 0.5333,
+   "max": 0.5334,
+   "text": "One replica serves 160 of 300 input tokens from cache"
+  },
+  {
+   "metric": "hit",
+   "on": "b",
+   "min": 0.2666,
+   "max": 0.2667,
+   "text": "Two replicas serve 80 of 300 input tokens from cache"
+  },
+  {
+   "metric": "hit",
+   "on": "ratio",
+   "min": 0.4999,
+   "max": 0.5001,
+   "text": "The second replica halves the cached share of the prompt"
+  }
+ ],
+ "golden": {
+  "tolerance": 0.1,
+  "recorded": "2026-11-30",
+  "a": {
+   "okShare": 1,
+   "ttft50": 0.0183333,
+   "ttft95": 0.025,
+   "e2e95": 0.05,
+   "perHour": 5,
+   "perReq": 0.00833333,
+   "util": 0.000648148,
+   "peak": 0.000648148,
+   "hit": 0.533333,
+   "tokPerSec": 0.333333
+  },
+  "b": {
+   "okShare": 1,
+   "ttft50": 0.025,
+   "ttft95": 0.025,
+   "e2e95": 0.05,
+   "perHour": 10,
+   "perReq": 0.0166667,
+   "util": 0.000509259,
+   "peak": 0.000509259,
+   "hit": 0.266667,
+   "tokPerSec": 0.333333
+  }
+ },
+ "translations": {
+  "ru": {
+   "A second replica splits prefix cache reuse": "Вторая реплика делит кэш префиксов",
+   "Three identical requests with a common prefix go round-robin to cold LLM replicas. How does the cached share of the prompt change when going from one replica to two?": "Три одинаковых запроса с общим префиксом идут по кругу на холодные LLM-реплики. Как меняется доля промпта из кэша, если реплик не одна, а две?",
+   "It halves: 160 of 300 input tokens come from cache with one replica, compared with 80 of 300 with two. Each replica has its own cache, so the second replica must warm up the same prefix.": "Доля падает вдвое: 160 из 300 входных токенов против 80 из 300. Каждая реплика держит свой кэш, и вторая сама прогревает тот же префикс.",
+   "one replica": "одна реплика",
+   "two replicas": "две реплики",
+   "All three trace requests arrive in A": "В A поступают все три запроса трассы",
+   "All three trace requests arrive in B": "В B поступают все три запроса трассы",
+   "One replica serves 160 of 300 input tokens from cache": "С одной репликой из кэша берётся 160 из 300 входных токенов",
+   "Two replicas serve 80 of 300 input tokens from cache": "С двумя репликами из кэша берётся 80 из 300 входных токенов",
+   "The second replica halves the cached share of the prompt": "Вторая реплика вдвое снижает долю промпта из кэша"
+  }
+ }
+}

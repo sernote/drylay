@@ -1,0 +1,93 @@
+{
+ "title": "A classifier handles a third of requests. Where are the savings?",
+ "question": "A cheap model in front of the LLM answers 30% of requests itself. How much does the bill drop?",
+ "answer": "The bill rises slightly. The pool costs the same and the classifier adds a fee. About a third of the pool's capacity becomes available. To realize savings, remove a node or use that headroom for growth.",
+ "scenario": "scenario.json",
+ "run": {
+  "duration": "600",
+  "seeds": 5
+ },
+ "variants": {
+  "a": {
+   "label": "without a classifier",
+   "set": [
+    "Классификатор.resolvePct=0",
+    "Классификатор.price=0",
+    "Классификатор.ms=0"
+   ]
+  },
+  "b": {
+   "label": "classifier handles 30%",
+   "set": [
+    "Классификатор.resolvePct=30"
+   ]
+  }
+ },
+ "claims": [
+  {
+   "metric": "util",
+   "on": "ratio",
+   "max": 0.8,
+   "text": "Pool utilization falls by at least 20%"
+  },
+  {
+   "metric": "need",
+   "on": "diff",
+   "max": -1,
+   "text": "At least one fewer node meets the utilization target"
+  },
+  {
+   "metric": "perHour",
+   "on": "ratio",
+   "min": 1,
+   "text": "Hourly cost does not fall"
+  },
+  {
+   "metric": "tokPerSec",
+   "on": "ratio",
+   "max": 0.8,
+   "text": "LLM nodes generate at least 20% fewer tokens"
+  }
+ ],
+ "golden": {
+  "tolerance": 0.1,
+  "recorded": "2026-11-23",
+  "a": {
+   "okShare": 0.999917,
+   "ttft50": 0.11095,
+   "ttft95": 0.220267,
+   "e2e95": 16.012,
+   "perHour": 15,
+   "perReq": 0.000521357,
+   "util": 0.595562,
+   "peak": 0.67631,
+   "hit": 0.698847,
+   "tokPerSec": 2407.2
+  },
+  "b": {
+   "okShare": 1,
+   "ttft50": 0.1858,
+   "ttft95": 0.27995,
+   "e2e95": 13.376,
+   "perHour": 16.4393,
+   "perReq": 0.0005709,
+   "util": 0.384006,
+   "peak": 0.443016,
+   "hit": 0.69816,
+   "tokPerSec": 1686.06
+  }
+ },
+ "translations": {
+  "ru": {
+   "A classifier handles a third of requests. Where are the savings?": "Классификатор снял треть запросов. Где экономия?",
+   "A cheap model in front of the LLM answers 30% of requests itself. How much does the bill drop?": "Дешёвая модель перед LLM сама отвечает на 30 % запросов. Насколько упадёт счёт?",
+   "The bill rises slightly. The pool costs the same and the classifier adds a fee. About a third of the pool's capacity becomes available. To realize savings, remove a node or use that headroom for growth.": "Не упадёт, а немного вырастет: ноды стоят столько же, плюс плата за классификатор. Освобождается около трети мощности. Деньгами она станет, когда одну ноду выведут или отдадут под рост.",
+   "without a classifier": "без классификатора",
+   "classifier handles 30%": "классификатор решает 30 %",
+   "Pool utilization falls by at least 20%": "Загрузка пула ниже минимум на 20 %",
+   "At least one fewer node meets the utilization target": "Под порог закупки нужно минимум на одну ноду меньше",
+   "Hourly cost does not fall": "Счёт в час не падает",
+   "LLM nodes generate at least 20% fewer tokens": "LLM-ноды генерируют минимум на 20 % меньше токенов"
+  }
+ }
+}

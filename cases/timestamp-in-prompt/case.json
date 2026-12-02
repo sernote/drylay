@@ -1,0 +1,98 @@
+{
+ "title": "A timestamp at the start of a prompt",
+ "question": "What happens to a pool when a per-request value appears at the start of the system prompt?",
+ "answer": "The bill stays the same but headroom disappears. The prefix cache stops helping, prefill processes every prompt token, TTFT p95 rises severalfold, and peak utilization approaches the sizing target.",
+ "scenario": "scenario.json",
+ "run": {
+  "duration": "600",
+  "seeds": 5
+ },
+ "variants": {
+  "a": {
+   "label": "stable prefix",
+   "set": []
+  },
+  "b": {
+   "label": "timestamp at the start",
+   "set": [],
+   "events": [
+    "0:bust:Продуктовые команды"
+   ]
+  }
+ },
+ "claims": [
+  {
+   "metric": "hit",
+   "on": "b",
+   "max": 0.01,
+   "text": "No prompt tokens come from cache"
+  },
+  {
+   "metric": "ttft95",
+   "on": "ratio",
+   "min": 3,
+   "text": "TTFT p95 is at least three times worse"
+  },
+  {
+   "metric": "peak",
+   "on": "diff",
+   "min": 0.05,
+   "text": "Peak pool load rises by at least 5 percentage points"
+  },
+  {
+   "metric": "perHour",
+   "on": "ratio",
+   "min": 0.999,
+   "max": 1.001,
+   "text": "Hourly cost stays the same"
+  },
+  {
+   "metric": "okShare",
+   "on": "b",
+   "min": 0.99,
+   "text": "Requests still succeed, so error rates do not reveal the problem"
+  }
+ ],
+ "golden": {
+  "tolerance": 0.1,
+  "recorded": "2026-11-23",
+  "a": {
+   "okShare": 0.999917,
+   "ttft50": 0.110917,
+   "ttft95": 0.221017,
+   "e2e95": 16.028,
+   "perHour": 15,
+   "perReq": 0.000521422,
+   "util": 0.595585,
+   "peak": 0.676196,
+   "hit": 0.698701,
+   "tokPerSec": 2407.2
+  },
+  "b": {
+   "okShare": 0.999917,
+   "ttft50": 0.649933,
+   "ttft95": 1.99304,
+   "e2e95": 17.234,
+   "perHour": 15,
+   "perReq": 0.000522363,
+   "util": 0.669811,
+   "peak": 0.771502,
+   "hit": 2.96843e-05,
+   "tokPerSec": 2407.2
+  }
+ },
+ "translations": {
+  "ru": {
+   "A timestamp at the start of a prompt": "Метка времени в начале промпта",
+   "What happens to a pool when a per-request value appears at the start of the system prompt?": "Что будет с пулом, если в начало системного промпта попадёт значение, которое меняется от запроса к запросу?",
+   "The bill stays the same but headroom disappears. The prefix cache stops helping, prefill processes every prompt token, TTFT p95 rises severalfold, and peak utilization approaches the sizing target.": "Счёт не меняется, а запас исчезает: кэш обнуляется, весь промпт идёт через prefill, TTFT p95 растёт в разы, пик загрузки поднимается к порогу закупки.",
+   "stable prefix": "стабильный префикс",
+   "timestamp at the start": "метка времени в начале",
+   "No prompt tokens come from cache": "Из кэша не берётся ничего",
+   "TTFT p95 is at least three times worse": "TTFT p95 хуже минимум втрое",
+   "Peak pool load rises by at least 5 percentage points": "Пик загрузки пула выше минимум на 5 п. п.",
+   "Hourly cost stays the same": "Счёт в час не меняется",
+   "Requests still succeed, so error rates do not reveal the problem": "Запросы при этом не падают: поломку не видно по ошибкам"
+  }
+ }
+}

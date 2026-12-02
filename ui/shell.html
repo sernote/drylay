@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title data-ru="drylay — стенд для AI-платформы">drylay — AI platform simulator</title>
+<!--web-font-->
+<script>
+if (location.protocol === 'https:' || location.protocol === 'http:') {
+  const fonts = document.createElement('link');
+  fonts.rel = 'stylesheet';
+  fonts.href = 'https://fonts.googleapis.com/css2?family=Sofia+Sans:wght@400;600;800&family=Sofia+Sans+Condensed:wght@500;700;800&display=swap';
+  fonts.media = 'print';
+  fonts.onload = () => { fonts.media = 'all'; };
+  document.head.append(fonts);
+}
+</script>
+<!--/web-font-->
+<style>
+/*CSS*/
+</style>
+</head>
+<body inert>
+<header id="top">
+  <span class="brand">drylay</span>
+  <button id="run" class="btn primary" aria-pressed="false" data-ru="Пуск">Run</button>
+  <div class="seg" role="group" aria-label="Simulation speed" data-ru-aria-label="Скорость симуляции">
+    <button data-sp="1" aria-pressed="true">1×</button><button data-sp="4" aria-pressed="false">4×</button><button data-sp="16" aria-pressed="false">16×</button>
+  </div>
+  <button id="reset" class="btn" title="Reset the clock and metrics" data-ru-title="Обнулить время и метрики" data-ru="Сбросить">Reset</button>
+  <span id="clock" class="clock" title="Simulated time" data-ru-title="Модельное время">0:00</span>
+  <span class="grow"></span>
+  <button id="language" class="btn" lang="ru" title="Switch to Russian" data-ru-title="Переключить на английский">RU</button>
+  <details id="menu" class="menu">
+    <summary class="btn" data-ru="Схема">Scenario</summary>
+    <div class="pop">
+      <p data-ru="Начать с шаблона">Start with a template</p>
+      <button data-tpl="gateway" data-ru="LLM-шлюз и пул нод">LLM gateway and node pool</button>
+      <button data-tpl="rag">RAG</button>
+      <button data-tpl="agent" data-ru="Агент с инструментами">Agent with tools</button>
+      <button data-tpl="day" data-ru="Сутки: сон нод, пакетные, API">Daily traffic, sleeping nodes and batch jobs</button>
+      <button data-tpl="" data-ru="Пустой холст">Blank canvas</button>
+      <hr>
+      <button id="my-diagram" hidden data-ru="Вернуться к своей схеме">Return to my diagram</button>
+      <button id="share" data-ru="Поделиться схемой">Share scenario</button>
+      <button data-stand data-ru="Итоги стенда: деньги и мощность">Run summary and capacity</button>
+      <button data-dlg="json" data-ru="Экспорт и импорт JSON">Export or import JSON</button>
+      <button data-dlg="model" data-ru="Как считает модель">How the model works</button>
+    </div>
+  </details>
+</header>
+
+<nav id="pal" aria-label="Add a node" data-ru-aria-label="Добавить узел"></nav>
+
+<main id="stage" class="paused">
+  <svg id="cv" role="application" aria-label="Platform diagram" data-ru-aria-label="Схема платформы">
+    <defs>
+      <pattern id="grid-minor" width="20" height="20" patternUnits="userSpaceOnUse"><path class="g-minor" d="M20 0H0V20"/></pattern>
+      <pattern id="grid-major" width="100" height="100" patternUnits="userSpaceOnUse"><path class="g-major" d="M100 0H0V100"/></pattern>
+    </defs>
+    <rect id="grid-minor-rect" width="100%" height="100%" fill="url(#grid-minor)" pointer-events="none"/>
+    <rect width="100%" height="100%" fill="url(#grid-major)" pointer-events="none"/>
+    <g id="world"><g id="edges"></g><path id="draft" d=""/><g id="nodes"></g></g>
+  </svg>
+  <div id="empty"><div data-ru="Холст пуст. Добавьте «Клиента» и «LLM-ноду», соедините их и нажмите «Пуск».">Add a client and an LLM node, connect them, then press Run.</div></div>
+  <div class="zoom"><button data-z="in" aria-label="Zoom in" data-ru-aria-label="Приблизить">+</button><button data-z="out" aria-label="Zoom out" data-ru-aria-label="Отдалить">−</button><button class="fit" data-z="fit" aria-label="Fit diagram to view" data-ru-aria-label="Показать всю схему" title="Fit diagram to view" data-ru-title="Показать всю схему" data-ru="вся">Fit</button></div>
+  <div id="hint" role="status"></div>
+  <div id="toast" role="status"></div>
+</main>
+
+<aside id="insp" aria-label="Node settings" data-ru-aria-label="Параметры узла"></aside>
+
+<footer id="met">
+  <div class="kpis">
+    <div class="kpi basis b-assumed"><b id="k-basis" data-ru="выдумано">Assumed</b><span data-ru="Основание чисел">Evidence</span></div>
+    <div class="kpi"><b id="k-rps">—</b><span data-ru="Вход, rps">Incoming req/s</span></div>
+    <div class="kpi"><b id="k-ok">—</b><span data-ru="Успешных">Success rate</span></div>
+    <div class="kpi errs"><b id="k-err">—</b><span data-ru="Ошибки за 10 с">Errors in 10 s</span></div>
+    <div class="kpi"><b id="k-ttft">—</b><span data-ru="TTFT p50 / p95, с">TTFT p50 / p95, s</span></div>
+    <div class="kpi"><b id="k-e2e">—</b><span data-ru="Полный ответ p95, с">End-to-end p95, s</span></div>
+    <div class="kpi" title="Run cost divided by successful completions during the same period" data-ru-title="Расходы за прогон, делённые на успешные завершения за то же время"><b id="k-cost">—</b><span data-ru="$ за успешный запрос">$ per successful request</span></div>
+    <div class="kpi"><b id="k-util">—</b><span data-ru="Загрузка LLM">LLM utilization</span></div>
+    <div class="kpi"><b id="k-hit">—</b><span data-ru="Промпт из кэша">Cached prompt tokens</span></div>
+    <div class="kpi"><b id="k-tok">—</b><span data-ru="Генерация, ток/с">Output tokens/s</span></div>
+  </div>
+  <div class="chartbox"><canvas id="chart"></canvas><span id="ch-label">TTFT p95</span></div>
+</footer>
+
+<dialog id="dlg-share" aria-labelledby="share-heading">
+  <h2 id="share-heading" data-ru="Поделиться схемой">Share scenario</h2>
+  <p data-ru="В ссылке сохранена копия текущей схемы. Получатель сможет открыть её и запустить свою симуляцию.">The link contains a snapshot of this scenario. Anyone with it can open their own copy and run it.</p>
+  <input id="share-url" type="url" readonly aria-label="Scenario link" data-ru-aria-label="Ссылка на схему">
+  <p id="share-msg" role="status"></p>
+  <div class="row"><button class="btn" id="share-copy" data-ru="Скопировать ссылку">Copy link</button><button class="btn" id="share-json" hidden data-ru="Экспорт JSON">Export JSON</button><span class="grow"></span><button class="btn" data-close data-ru="Закрыть">Close</button></div>
+</dialog>
+
+<dialog id="dlg-json">
+  <h2 data-ru="Экспорт и импорт JSON">Export or import JSON</h2>
+  <p data-ru="Скопируйте текст, чтобы сохранить схему. Чтобы открыть чужую, вставьте её JSON и нажмите «Загрузить из текста».">Copy the JSON to save this scenario. To open another one, paste its JSON and select Load JSON.</p>
+  <textarea id="json" spellcheck="false" aria-label="Scenario JSON" data-ru-aria-label="JSON схемы"></textarea>
+  <p id="json-msg" role="alert"></p>
+  <div class="row"><button class="btn" id="json-copy" data-ru="Скопировать">Copy</button><button class="btn" id="json-load" data-ru="Загрузить из текста">Load JSON</button><button class="btn" id="json-rejected" hidden data-ru="Показать отклонённый JSON">Show refused JSON</button><span class="grow"></span><button class="btn" data-close data-ru="Закрыть">Close</button></div>
+</dialog>
+
+<dialog id="dlg-model">
+  <h2 data-ru="Как считает модель">How the model works</h2>
+  <ul>
+    <li data-ru="Запрос идёт по стрелкам. Узел с несколькими стрелками вызывает соседей по очереди, порядок подписан цифрами. Роутер выбирает одного.">Requests follow the arrows. A node calls its downstream services in the numbered order. A router picks one destination.</li>
+    <li data-ru="LLM-нода работает с непрерывным батчингом. Скорость prefill делится поровну между запросами в этой фазе. Decode на запрос падает на заданный процент с каждым соседом в батче.">LLM nodes use continuous batching. Active prefill requests share prefill capacity equally. Each additional request in a batch reduces per-request decode throughput by the configured percentage.</li>
+    <li data-ru="Кэш префиксов у каждой ноды свой, LRU по токенам. В него попадают общий префикс и контекст сессии агента. Хвосты одиночных запросов тоже занимают место и вытесняют полезное.">Each node has its own token-budgeted LRU prefix cache. Shared prefixes, agent session context and single-use tails all take up space and can evict earlier entries.</li>
+    <li data-ru="Агент повторяет вызовы заданное число шагов, контекст растёт на ответ модели и ответ инструмента. TTFT считается до первого токена финального ответа.">An agent makes the configured number of calls. Model outputs and tool responses extend its context. TTFT measures the time until the first token of the final answer.</li>
+    <li data-ru="Деньги: арендованная нода стоит цену часа, пока не спит. Своё железо стоит её всегда, поэтому сон экономит только аренду. Внешний API и классификатор берут плату за токены.">Rented nodes accrue hourly charges while awake. Owned hardware accrues costs even while asleep. External APIs and classifiers charge per token.</li>
+    <li data-ru="Загрузка ноды — большее из двух: доля занятых слотов или доля занятого prefill. Пик — максимум средней загрузки пула за минуту. Нужное число нод: пик, делённый на порог закупки.">For each node, utilization is the greater of slot occupancy and prefill utilization. Pool sizing uses peak one-minute pool utilization and the target utilization threshold. Under saturation it gives a lower bound.</li>
+    <li data-ru="Сон: если хоть одна нода под роутером умеет засыпать, роутер держит включёнными столько нод, чтобы слоты были заняты не больше чем на 70 %. Остальным трафик не идёт, и они засыпают.">If a node under a router can sleep, the router aims to keep active nodes at or below 70% slot occupancy. Other nodes stop receiving traffic and can go to sleep.</li>
+    <li data-ru="Пакетные запросы ждут в отдельной очереди ноды и занимают слоты, только когда срочных в очереди нет, и не больше заданной доли.">Batch requests have a separate node queue. They take free slots only when the interactive queue is empty, up to the configured share of slots.</li>
+    <li data-ru="Суточный профиль сжат: час суток идёт 2 минуты модельного времени. Запросы, таймауты и холодный старт при этом идут в обычных секундах.">One hour of the daily traffic profile lasts two simulated minutes. Requests, timeouts and cold starts still use ordinary seconds.</li>
+    <li data-ru="Трафик детерминирован: у каждого клиента свой генератор, поэтому «до» и «после» получают одни и те же запросы. Сценарий поломок базы повторяется в сравнении.">Each client has its own seeded traffic generator. Before-and-after runs with the same seed receive the same requests. Comparisons replay the baseline failure schedule.</li>
+    <li data-ru="Каскад отправляет заданную долю запросов на первый узел, остальные на последний. Часть ответов первого уходит на последний повторно.">A cascade sends the configured share of requests to the first node and the rest to the last node. It can escalate a share of first-node responses to the last node.</li>
+    <li data-ru="Основание чисел показано внизу слева. «Выдумано» — параметры взяты с потолка, сравнивать варианты можно, абсолютным числам верить нельзя. «Откалибровано» и «сверено с фактом» ставит только CLI: после подгонки ноды по замерам и после сверки модели с фактом.">The evidence label appears at the lower left. Assumed parameters support comparisons. The CLI marks a model as calibrated after fitting node measurements and validated after checking observed metrics.</li>
+    <li data-ru="Сеть добавляет 1 мс на вызов. По таймауту клиент обрывает запрос, и нода прекращает генерацию.">Each network hop adds 1 ms. A client timeout cancels the request and stops generation on the node.</li>
+  </ul>
+  <div class="row"><span class="grow"></span><button class="btn" data-close data-ru="Закрыть">Close</button></div>
+</dialog>
+
+<script>
+/*JS*/
+</script>
+</body>
+</html>

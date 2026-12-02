@@ -1,0 +1,591 @@
+// Suite "editor": the live editor through its own controls. Input edits keep the run; a new diagram gets a new one.
+// The form, the palette, the diagram, the live panels and the keyboard keep their behavior in both orientations.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const T = require('../../types.js');
+const { DAY } = require('../../sim.js');
+
+async function importJSON(page, graph) {
+  await page.locator('#menu summary').click();
+  await page.locator('[data-dlg="json"]').click();
+  await page.locator('#json').fill(JSON.stringify(graph));
+  await page.locator('#json-load').click();
+  await page.locator('#dlg-json').waitFor({ state: 'hidden' });
+}
+async function exported(page) {
+  await page.locator('#menu summary').click();
+  await page.locator('[data-dlg="json"]').click();
+  const text = await page.locator('#json').inputValue();
+  await page.locator('#dlg-json [data-close]').click();
+  await page.locator('#dlg-json').waitFor({ state: 'hidden' });
+  return JSON.parse(text);
+}
+const node = (page, id) => page.locator(`#nodes .node[data-id="${id}"]`);
+// The inspector's "Current" list as label → value.
+const live = (page) => page.evaluate(() => {
+  const out = {}, dl = document.querySelector('#live');
+  dl.querySelectorAll('dt').forEach((dt) => { out[dt.textContent] = dt.nextElementSibling.textContent; });
+  return out;
+});
+const runState = (page) => page.evaluate(() => ({ text: document.querySelector('#run').textContent, pressed: document.querySelector('#run').getAttribute('aria-pressed') }));
+// Remembers the open run in the page; same() tells whether it is still the open one.
+const keep = (page) => page.evaluate(() => { window.__kept = window.__drylay.sim; });
+const same = (page) => page.evaluate(() => window.__drylay.sim === window.__kept);
+
+// Two requests at 0 s reach one slot of guardrails with a 2 s check. The backend is on the diagram but not connected.
+const QUEUE = {
+  dir: 'h', cfg: { thr: 75 },
+  nodes: [
+    { id: 'c', type: 'source', name: 'Client', x: 40, y: 40, trace: [{ t: 0, prompt: 100, out: 10 }, { t: 0, prompt: 100, out: 10 }] },
+    { id: 'g', type: 'guardrails', name: 'Check', x: 280, y: 40, p: { conc: 1, ms: 2000, blockPct: 0 } },
+    { id: 'b', type: 'service', name: 'Backend', x: 520, y: 40 },
+  ],
+  edges: [{ id: 'e1', from: 'c', to: 'g' }],
+};
+
+// A cascade router with two LLM destinations, laid out for each orientation.
+const CASCADE = {
+  h: { router: [280, 140], a: [520, 30], b: [520, 250] },
+  v: { router: [220, 20], a: [20, 180], b: [420, 180] },
+};
+const cascade = (dir) => {
+  const at = CASCADE[dir];
+  return {
+    dir, cfg: { thr: 75 },
+    nodes: [
+      { id: 'r', type: 'router', name: 'Router', x: at.router[0], y: at.router[1], p: { strategy: 'cascade' } },
+      { id: 'a', type: 'llm', name: 'Model A', x: at.a[0], y: at.a[1] },
+      { id: 'b', type: 'llm', name: 'Model B', x: at.b[0], y: at.b[1] },
+    ],
+    edges: [{ id: 'ra', from: 'r', to: 'a' }, { id: 'rb', from: 'r', to: 'b' }],
+  };
+};
+// Where a call from a router (54 px high) to an LLM card (104 px high, 180 px wide) is drawn: the wire leaves the
+// router's port and stops 7 px before the target, and the cascade role sits by the target on the side the wire
+// does not come from.
+function wire(dir, from, to) {
+  const W = 180, v = dir === 'v';
+  const p = v ? { x: from.x + W / 2, y: from.y + 54 } : { x: from.x + W, y: from.y + 27 };
+  const q = v ? { x: to.x + W / 2, y: to.y } : { x: to.x, y: to.y + 52 };
+  const end = v ? { x: q.x, y: q.y - 7 } : { x: q.x - 7, y: q.y };
+  const role = v ? (p.x < q.x - 20 ? { x: q.x + 8, y: q.y - 11, a: 'start' } : { x: q.x - 8, y: q.y - 11, a: 'end' })
+    : (p.y > q.y + 20 ? { x: q.x - 6, y: q.y - 8, a: 'end' } : { x: q.x - 6, y: q.y + 16, a: 'end' });
+  return { start: `M${p.x},${p.y}`, end: `${end.x},${end.y}`, role: { x: String(role.x), y: String(role.y), anchor: role.a } };
+}
+// A call by its two node IDs, e.g. 'ra' for r → a: an imported diagram gets new call IDs.
+const drawn = (page, ends) => page.evaluate(([from, to]) => {
+  const id = window.__drylay.G.edges.find((e) => e.from === from && e.to === to).id;
+  const el = document.querySelector(`#edges .edge[data-id="${id}"]`), d = el.querySelector('.wire').getAttribute('d'), role = el.querySelector('.role');
+  return { start: d.split(' ')[0], end: d.split(' ').at(-1), role: { x: role.getAttribute('x'), y: role.getAttribute('y'), anchor: role.getAttribute('text-anchor') }, label: role.textContent, ord: el.querySelector('.ord').textContent };
+}, [...ends]);
+const at = (page, id) => page.evaluate((id) => { const n = window.__drylay.G.nodes.find((x) => x.id === id); return { x: n.x, y: n.y }; }, id);
+
+
+// Holds the page's zero-delay timeouts while window.__hold is set: the test decides when a fast-forward's next chunk
+// runs, and can call a retained one late. Other timeouts (toasts, the draft) run as usual.
+const HOLD = () => {
+  const real = window.setTimeout;
+  window.__held = []; window.__hold = false;
+  window.setTimeout = function (f, d, ...rest) {
+    if (window.__hold && !d && typeof f === 'function') { window.__held.push(f); return 0; }
+    return real.call(this, f, d, ...rest);
+  };
+};
+// A client sends traffic to a cascade router with two LLM destinations; the scenario takes the small model down at
+// 30 s and brings it back at 90 s.
+const REPLAY = {
+  dir: 'h', cfg: { thr: 75 },
+  nodes: [
+    { id: 's', type: 'source', name: 'Client', x: 40, y: 140, p: { rps: 4 } },
+    { id: 'r', type: 'router', name: 'Router', x: 280, y: 140, p: { strategy: 'cascade' } },
+    { id: 'a', type: 'llm', name: 'Model A', x: 520, y: 30 },
+    { id: 'b', type: 'llm', name: 'Model B', x: 520, y: 250 },
+  ],
+  edges: [{ id: 'sr', from: 's', to: 'r' }, { id: 'ra', from: 'r', to: 'a' }, { id: 'rb', from: 'r', to: 'b' }],
+  events: [{ t: 30, do: 'kill', node: 'a' }, { t: 90, do: 'restore', node: 'a' }],
+};
+// A day takes many chunks; ten minutes of this small diagram may take one or two.
+const DAY_FAST = `#insp [data-fast="${DAY}"]`, TEN_MINUTES = '#insp [data-fast="600"]';
+const stand = (page) => page.evaluate(() => window.__drylay.select({ kind: 'stand' }));
+// What a late callback could change, as the page shows it: which run is shown and its clock, the job's own clock, the
+// KPIs, the diagram, the panel with the progress line and the A/B table, and the chunks waiting.
+const view = (page) => page.evaluate(() => {
+  const { sim, G } = window.__drylay, q = (s) => document.querySelector(s);
+  return {
+    shown: sim === window.__live ? 'live' : sim === window.__job ? 'job' : 'other', t: sim.t, jobT: window.__job.t,
+    clock: q('#clock').textContent, kpis: [...document.querySelectorAll('.kpi b')].map((b) => b.textContent).join('|'),
+    graph: JSON.stringify(G), insp: q('#insp').innerHTML, held: window.__held.length,
+  };
+});
+// A live run of the replay diagram, paused after a second, with its baseline saved; then a fast-forward of a day
+// whose first chunk has run and whose next chunk is held.
+async function busy(page) {
+  await importJSON(page, REPLAY);
+  await page.locator('#run').click();
+  await page.waitForFunction(() => window.__drylay.sim.t > 1);
+  await page.locator('#run').click();
+  await stand(page);
+  await page.locator('#insp [data-ab="save"]').click();
+  await page.evaluate(() => { window.__live = window.__drylay.sim; window.__liveT = window.__drylay.sim.t; window.__held = []; window.__hold = true; });
+  await page.locator(DAY_FAST).click();
+  const job = await page.evaluate((T) => {
+    window.__job = window.__drylay.sim;
+    return { held: window.__held.length, own: window.__job !== window.__live, part: window.__job.t > 0 && window.__job.t < T, progress: document.querySelector('#st-prog').textContent };
+  }, DAY);
+  assert.deepEqual({ ...job, progress: undefined }, { held: 1, own: true, part: true, progress: undefined }, 'one chunk ran on a run of its own, the next one waits');
+  assert.match(job.progress, /^Simulating /);
+}
+// Takes the first held chunk, the job's retained callback, out of the queue; late() then calls it.
+const retain = (page) => page.evaluate(() => { window.__late = window.__held.shift(); });
+const late = (page) => page.evaluate(() => window.__late());
+const STOPPED = 'Fast-forward stopped. Start it again for a complete result.';
+// Every normal way to change the inputs while the job runs. Each must stop the job before the change: the earlier
+// run is shown again with its clock, the baseline stays, and the change reaches that run.
+const EDITS = {
+  'a parameter in the inspector': async (page) => {
+    await node(page, 'a').click();
+    await page.locator('#insp [data-k="costHour"]').fill('9');
+  },
+  'a drag that changes the cascade order': async (page) => {
+    const box = await node(page, 'b').locator('.body').boundingBox(), target = await node(page, 'a').locator('.body').boundingBox();
+    const x0 = box.x + box.width / 3, y0 = box.y + box.height / 3;
+    await page.mouse.move(x0, y0);
+    await page.mouse.down();
+    await page.mouse.move(x0, target.y - box.height, { steps: 8 });
+    await page.mouse.up();
+    assert.equal(await page.evaluate(() => window.__live.cascadeRoles('r').small.to), 'b', 'the earlier run takes the new order');
+  },
+  'a new call': async (page) => {
+    await node(page, 's').click();
+    await page.locator('#insp [data-act="link"]').click();
+    await node(page, 'a').click();
+    assert.equal(await page.evaluate(() => window.__drylay.G.edges.some((e) => e.from === 's' && e.to === 'a')), true);
+  },
+  'a fault button': async (page) => {
+    await node(page, 'b').click();
+    await page.locator('#insp [data-chaos="down"]').click();
+    assert.deepEqual(await page.evaluate(() => [window.__live.R('b').down, window.__job.R('b').down]), [true, false], 'the fault reaches the earlier run only');
+    assert.equal(await page.locator('#insp [data-chaos="down"]').textContent(), 'Restore node');
+  },
+  'Ctrl+D on the keyboard': async (page) => {
+    await node(page, 'b').click();
+    await page.keyboard.press('Control+d');
+    assert.equal(await page.evaluate(() => window.__drylay.G.nodes.length), 5);
+  },
+  'Delete on the keyboard': async (page) => {
+    await node(page, 'b').click();
+    await page.keyboard.press('Delete');
+    assert.equal(await page.evaluate(() => window.__drylay.G.nodes.length), 3);
+  },
+  'closing the tab': async (page) => {
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  },
+};
+// Ways that end the job and the earlier run with it, or start the next job.
+const ENDS = {
+  'Reset': async (page) => { await page.locator('#reset').click(); },
+  'Run and Pause': async (page) => { await page.locator('#run').click(); await page.locator('#run').click(); },
+  'a new diagram from a template': async (page) => { await page.locator('#menu summary').click(); await page.locator('[data-tpl="rag"]').click(); },
+  'an imported diagram': async (page) => { await importJSON(page, REPLAY); },
+  'the next fast-forward': async (page) => { await stand(page); await page.locator(DAY_FAST).click(); },
+};
+
+export const checks = [
+  {
+    name: 'through the inspector: a delay edit and a new call during service keep the run, one request in service and one waiting',
+    async run({ open }) {
+      const { page } = await open();
+      await importJSON(page, QUEUE);
+      await page.locator('#run').click();
+      // Time stops in the same turn of the page that sees one request in service and one waiting.
+      await page.waitForFunction(() => {
+        const { sim } = window.__drylay, r = sim.R('g');
+        if (r.busy !== 1 || r.queue.length !== 1) return false;
+        window.__drylay.setRunning(false);
+        window.__run = { sim, t: sim.t, due: sim.timers.peek().t };
+        return true;
+      });
+      await node(page, 'g').click();
+      const shownLive = await live(page);
+      assert.deepEqual([shownLive['Workers busy'], shownLive.Queue], ['1 of 1', '1'], 'the inspector shows one request in service and one waiting');
+      await page.locator('#insp [data-k="ms"]').fill('0');
+      await page.locator('#insp [data-act="link"]').click();
+      await node(page, 'b').click();
+      const paused = await page.evaluate(() => {
+        const { sim, G } = window.__drylay, r = sim.R('g'), edge = G.edges.find((e) => e.from === 'g' && e.to === 'b');
+        return { same: sim === window.__run.sim, t: sim.t === window.__run.t, due: sim.timers.peek().t === window.__run.due, ids: G.nodes.map((n) => n.id).join(),
+          busy: r.busy, queued: r.queue.length, ms: G.nodes.find((n) => n.id === 'g').p.ms, edge: !!edge, kids: sim.kids('g').map((e) => e.to).join(), backend: sim.R('b').nIn };
+      });
+      assert.deepEqual(paused, { same: true, t: true, due: true, ids: 'c,g,b', busy: 1, queued: 1, ms: 0, edge: true, kids: 'b', backend: 0 });
+      await node(page, 'g').click();
+      assert.equal((await live(page))['Workers busy'], '1 of 1', 'still one request in service after the edits');
+      assert.equal((await live(page)).Queue, '1');
+      await page.locator('#run').click();
+      await page.waitForFunction(() => window.__drylay.sim.tot.ok + window.__drylay.sim.tot.fail === 2);
+      const after = await page.evaluate(() => {
+        const { sim } = window.__drylay, [first, second] = sim.done.map((d) => d.t);
+        return { same: sim === window.__run.sim, ok: sim.tot.ok, backend: sim.R('b').nIn, servedAtDue: first >= window.__run.due, gap: second - first };
+      });
+      assert.ok(after.gap < 0.3, `the queued request is checked with the new 0 ms delay, ${after.gap} s after the first`);
+      assert.deepEqual({ ...after, gap: undefined }, { same: true, ok: 2, backend: 2, servedAtDue: true, gap: undefined }, 'both requests reach the backend over the new call');
+    },
+  },
+  {
+    name: 'importing JSON, replacing the diagram with a template and undoing the replacement each start a new paused run',
+    async run({ open }) {
+      const { page } = await open();
+      await importJSON(page, QUEUE);
+      await page.locator('#run').click();
+      await page.waitForFunction(() => window.__drylay.sim.t > 0.3);
+      await keep(page);
+      await importJSON(page, QUEUE);
+      assert.equal(await same(page), false, 'import: a new run');
+      assert.deepEqual(await page.evaluate(() => window.__drylay.sim.t), 0);
+      assert.deepEqual(await runState(page), { text: 'Run', pressed: 'false' });
+      const before = await exported(page);
+      await page.locator('#run').click();
+      await page.waitForFunction(() => window.__drylay.sim.t > 0.3);
+      await keep(page);
+      await page.locator('#menu summary').click();
+      await page.locator('[data-tpl="rag"]').click();
+      assert.equal(await same(page), false, 'template: a new run');
+      assert.deepEqual(await runState(page), { text: 'Run', pressed: 'false' });
+      assert.equal(await page.locator('#toast span').textContent(), 'Diagram replaced');
+      await page.locator('#run').click();
+      await page.waitForFunction(() => window.__drylay.sim.t > 0.3);
+      await keep(page);
+      await page.locator('#toast button').click();
+      assert.equal(await same(page), false, 'undo: a new run');
+      assert.deepEqual(await page.evaluate(() => window.__drylay.sim.t), 0);
+      assert.deepEqual(await runState(page), { text: 'Run', pressed: 'false' });
+      assert.deepEqual(await exported(page), before, 'undo brings the previous diagram back');
+    },
+  },
+  {
+    name: 'a field shown only for some values appears and disappears as the controlling field changes',
+    async run({ open }) {
+      const { page } = await open();
+      const router = await page.evaluate(() => window.__drylay.G.nodes.find((n) => n.type === 'router').id);
+      await node(page, router).click();
+      const fields = () => page.evaluate(() => [...document.querySelectorAll('#insp [data-k]')].map((el) => el.dataset.k).join());
+      assert.equal(await fields(), 'strategy,spill,spillGap,spillRatio,burst,failover');
+      await page.locator('#insp [data-k="spill"]').uncheck();
+      assert.equal(await fields(), 'strategy,spill,burst,failover');
+      await page.locator('#insp [data-k="strategy"]').selectOption('cascade');
+      assert.equal(await fields(), 'strategy,easyPct,escalatePct,failover');
+      await page.locator('#insp [data-k="strategy"]').selectOption('affinity');
+      assert.equal(await fields(), 'strategy,spill,burst,failover', 'the unchecked spill is kept');
+      const source = await page.evaluate(() => window.__drylay.G.nodes.find((n) => n.type === 'source').id);
+      await node(page, source).click();
+      const has = (k) => page.locator(`#insp [data-k="${k}"]`).count();
+      assert.deepEqual([await has('nightPct'), await has('timeout'), await has('deadline')], [0, 1, 0]);
+      await page.locator('#insp [data-k="profile"]').selectOption('day');
+      await page.locator('#insp [data-k="klass"]').selectOption('batch');
+      assert.deepEqual([await has('nightPct'), await has('timeout'), await has('deadline')], [1, 0, 1]);
+    },
+  },
+  {
+    name: 'editing a model parameter of an LLM resets a calibrated diagram to assumed; other fields keep the evidence level',
+    async run({ open }) {
+      const { page } = await open();
+      const graph = T.exportScenario(T.template('gateway', 'h'));
+      Object.assign(graph, { basis: 'calibrated', basisNote: 'fitted on 2026-11-30' });
+      await importJSON(page, graph);
+      const basis = () => page.evaluate(() => ({ text: document.querySelector('#k-basis').textContent, cls: document.querySelector('#k-basis').parentNode.className, title: document.querySelector('#k-basis').parentNode.title }));
+      assert.deepEqual((await basis()).text, 'calibrated');
+      assert.match((await basis()).title, /fitted on 2026-11-30$/);
+      const llm = graph.nodes.find((n) => n.type === 'llm').id;
+      await node(page, llm).click();
+      await page.locator('#insp [data-k="costHour"]').fill('7');
+      assert.equal((await basis()).text, 'calibrated', 'the price is not a model parameter');
+      await page.locator('#insp [data-k="prefillTps"]').fill('9000');
+      assert.deepEqual(await basis(), { text: 'assumed', cls: 'kpi basis b-assumed', title: T.BASIS_HINT.assumed });
+      assert.equal(await page.locator('#toast span').textContent(), 'Editing model parameters changed the evidence level to “assumed”.');
+      const back = await exported(page);
+      assert.equal(back.basis, 'assumed');
+      assert.equal('basisNote' in back, false);
+      assert.equal(back.nodes.find((n) => n.id === llm).p.prefillTps, 9000);
+    },
+  },
+  {
+    name: 'a name typed in the inspector stays through EN → RU → EN while the form and the palette follow the language',
+    async run({ open }) {
+      const { page } = await open();
+      const router = await page.evaluate(() => window.__drylay.G.nodes.find((n) => n.type === 'router').id);
+      await node(page, router).click();
+      await page.locator('#insp [data-name]').fill('Мой роутер Ω');
+      const names = () => page.evaluate(() => window.__drylay.G.nodes.map((n) => n.name));
+      const shown = () => page.evaluate((id) => ({
+        field: document.querySelector('#insp [data-name]').value, card: document.querySelector(`#nodes .node[data-id="${id}"] .nm`).textContent,
+        title: document.querySelector('#insp h2').textContent.replace('×', ''), palette: document.querySelector('#pal [data-type="router"]').textContent,
+      }), router);
+      const en = await names();
+      assert.deepEqual(await shown(), { field: 'Мой роутер Ω', card: 'Мой роутер Ω', title: 'Router', palette: 'Router' });
+      await page.locator('#language').click();
+      assert.deepEqual(await names(), en, 'a renamed diagram is no longer a template: no name changes');
+      assert.deepEqual(await shown(), { field: 'Мой роутер Ω', card: 'Мой роутер Ω', title: 'Роутер', palette: 'Роутер' });
+      await page.locator('#language').click();
+      assert.deepEqual(await names(), en);
+      assert.deepEqual(await shown(), { field: 'Мой роутер Ω', card: 'Мой роутер Ω', title: 'Router', palette: 'Router' });
+    },
+  },
+  {
+    name: 'the keyboard selects, runs, duplicates, deletes and deselects without replacing the run',
+    async run({ open }) {
+      const { page } = await open();
+      await keep(page);
+      let focused = null;
+      for (let i = 0; i < 40 && !focused; i++) {
+        await page.keyboard.press('Tab');
+        focused = await page.evaluate(() => document.activeElement.closest('.node')?.dataset.id || null);
+      }
+      assert.ok(focused, 'Tab reaches a node');
+      assert.equal(await page.evaluate(() => document.body.classList.contains('has-sel')), true, 'focus selects it');
+      assert.equal(await page.locator('#insp [data-name]').inputValue(), await page.evaluate((id) => window.__drylay.G.nodes.find((n) => n.id === id).name, focused));
+      await page.keyboard.press(' ');
+      assert.deepEqual(await runState(page), { text: 'Pause', pressed: 'true' });
+      await page.locator('#insp [data-name]').press(' ');
+      assert.deepEqual(await runState(page), { text: 'Pause', pressed: 'true' }, 'a space typed into a field is text');
+      await page.evaluate(() => document.activeElement.blur());
+      await page.keyboard.press(' ');
+      assert.deepEqual(await runState(page), { text: 'Run', pressed: 'false' });
+      const count = await page.evaluate(() => window.__drylay.G.nodes.length);
+      await node(page, focused).click();
+      await page.keyboard.press('Control+d');
+      const copy = await page.evaluate(() => window.__drylay.G.nodes.at(-1).id);
+      assert.equal(await page.evaluate(() => window.__drylay.G.nodes.length), count + 1, 'Ctrl+D duplicates');
+      assert.notEqual(copy, focused);
+      assert.equal(await page.locator(`#nodes .node.sel`).getAttribute('data-id'), copy, 'the copy is selected');
+      await page.keyboard.press('Delete');
+      assert.equal(await page.evaluate(() => window.__drylay.G.nodes.length), count, 'Delete removes it');
+      assert.equal(await page.evaluate((id) => window.__drylay.G.edges.some((e) => e.from === id || e.to === id), copy), false, 'with its calls');
+      await node(page, focused).click();
+      await page.keyboard.press('Escape');
+      assert.equal(await page.evaluate(() => document.body.classList.contains('has-sel')), false, 'Escape deselects');
+      assert.equal(await same(page), true, 'the same run throughout');
+    },
+  },
+  {
+    name: 'buttons show their state: run, speed, faults and the baseline',
+    async run({ open }) {
+      const { page } = await open();
+      const speeds = () => page.evaluate(() => [...document.querySelectorAll('.seg button')].map((b) => b.getAttribute('aria-pressed')).join());
+      assert.equal(await speeds(), 'true,false,false');
+      await page.locator('.seg [data-sp="4"]').click();
+      assert.equal(await speeds(), 'false,true,false');
+      const llm = await page.evaluate(() => window.__drylay.G.nodes.find((n) => n.type === 'llm').id);
+      await node(page, llm).click();
+      const down = page.locator('#insp [data-chaos="down"]');
+      assert.deepEqual([await down.textContent(), await down.getAttribute('class')], ['Take node down', 'btn ']);
+      await down.click();
+      assert.deepEqual([await down.textContent(), await down.getAttribute('class')], ['Restore node', 'btn on']);
+      assert.match(await node(page, llm).getAttribute('class'), /\bis-down\b/);
+      assert.equal(await page.evaluate((id) => window.__drylay.sim.R(id).down, llm), true);
+      await down.click();
+      assert.deepEqual([await down.textContent(), await down.getAttribute('class')], ['Take node down', 'btn ']);
+      await page.evaluate(() => window.__drylay.select({ kind: 'stand' }));
+      assert.equal(await page.locator('#insp [data-ab="save"]').isDisabled(), true, 'nothing to save before a run');
+      await page.locator('#run').click();
+      await page.waitForFunction(() => window.__drylay.sim.t > 1);
+      await page.locator('#run').click();
+      await page.evaluate(() => window.__drylay.select({ kind: 'stand' }));
+      assert.equal(await page.locator('#insp [data-ab="save"]').isDisabled(), false);
+      await page.locator('#insp [data-ab="save"]').click();
+      assert.deepEqual(await page.locator('#st-ab-btn button').allTextContents(), ['Run for the same duration', 'Clear baseline']);
+      assert.equal(await page.locator('#st-ab table.ab tbody tr').count(), 9);
+      await page.locator('#insp [data-ab="drop"]').click();
+      assert.deepEqual(await page.locator('#st-ab-btn button').allTextContents(), ['Save baseline']);
+    },
+  },
+  ...[['h', { width: 1280, height: 800 }], ['v', { width: 390, height: 844 }]].map(([dir, viewport]) => ({
+    name: `cascade calls are drawn from port to card with their roles in a ${dir === 'h' ? 'left-to-right' : 'top-to-bottom'} diagram, and follow a drag`,
+    async run({ open }) {
+      const { page } = await open({ viewport });
+      await importJSON(page, cascade(dir));
+      await keep(page);
+      const expect = async () => {
+        const [r, a, b] = [await at(page, 'r'), await at(page, 'a'), await at(page, 'b')];
+        return { ra: wire(dir, r, a), rb: wire(dir, r, b) };
+      };
+      const shape = async (id) => { const d = await drawn(page, id); return { start: d.start, end: d.end, role: d.role }; };
+      let want = await expect();
+      assert.deepEqual(await shape('ra'), want.ra);
+      assert.deepEqual(await shape('rb'), want.rb);
+      assert.deepEqual([(await drawn(page, 'ra')).label, (await drawn(page, 'rb')).label, (await drawn(page, 'ra')).ord], ['small', 'large', ''], 'the first destination in diagram order is the small model');
+      // Drag B before A along the call order: above it left to right, to its left top to bottom.
+      const box = await node(page, 'b').locator('.body').boundingBox(), target = await node(page, 'a').locator('.body').boundingBox();
+      const x0 = box.x + box.width / 3, y0 = box.y + box.height / 3;
+      await page.mouse.move(x0, y0);
+      await page.mouse.down();
+      if (dir === 'h') await page.mouse.move(x0, target.y - box.height, { steps: 8 });
+      else await page.mouse.move(target.x - box.width, y0, { steps: 8 });
+      await page.mouse.up();
+      const [a, b] = [await at(page, 'a'), await at(page, 'b')];
+      assert.ok(dir === 'h' ? b.y < a.y : b.x < a.x, `B now comes first: ${JSON.stringify({ a, b })}`);
+      want = await expect();
+      assert.deepEqual(await shape('ra'), want.ra, 'the call to A follows');
+      assert.deepEqual(await shape('rb'), want.rb, 'the call to B follows the drag');
+      assert.deepEqual([(await drawn(page, 'ra')).label, (await drawn(page, 'rb')).label], ['large', 'small'], 'the roles follow the new order');
+      assert.deepEqual(await page.evaluate(() => window.__drylay.sim.cascadeRoles('r').small.to), 'b', 'and so does the run');
+      assert.equal(await same(page), true, 'a drag keeps the run');
+      await page.locator('#language').click();
+      assert.deepEqual([(await drawn(page, 'ra')).label, (await drawn(page, 'rb')).label], ['большая', 'малая']);
+    },
+  })),
+  ...Object.entries(EDITS).map(([route, edit]) => ({
+    name: `fast-forward, then ${route}: the job stops before the change, the earlier run and the baseline stay, a late callback changes nothing`,
+    async run({ open }) {
+      const { page } = await open({ init: HOLD });
+      await busy(page);
+      await edit(page);
+      await stand(page);
+      await retain(page);
+      const before = await view(page);
+      assert.equal(before.shown, 'live', 'the earlier run is shown again');
+      assert.equal(before.t, await page.evaluate(() => window.__liveT), 'with its clock');
+      assert.equal(await page.locator('#st-prog').textContent(), STOPPED);
+      assert.equal(await page.locator('#st-ab table.ab tbody tr').count(), 9, 'the baseline stays');
+      await late(page);
+      assert.deepEqual(await view(page), before, 'the late callback changed nothing');
+    },
+  })),
+  ...Object.entries(ENDS).map(([route, end]) => ({
+    name: `fast-forward, then ${route}: the partial run is not shown and a late callback changes nothing`,
+    async run({ open }) {
+      const { page } = await open({ init: HOLD });
+      await busy(page);
+      await end(page);
+      await stand(page);
+      await retain(page);
+      const before = await view(page);
+      assert.notEqual(before.shown, 'job');
+      assert.doesNotMatch(await page.locator('#st-prog').textContent(), /^Finished/);
+      await late(page);
+      assert.deepEqual(await view(page), before, 'the late callback changed nothing');
+    },
+  })),
+  {
+    name: 'a partial fast-forward cannot be saved as a baseline; the finished one can',
+    async run({ open }) {
+      const { page } = await open({ init: HOLD });
+      await importJSON(page, REPLAY);
+      await stand(page);
+      await page.evaluate(() => { window.__hold = true; });
+      await page.locator(DAY_FAST).click();
+      assert.match(await page.locator('#st-prog').textContent(), /^Simulating /);
+      const save = page.locator('#insp [data-ab="save"]');
+      assert.equal(await save.isDisabled(), true, 'refused while the job is busy');
+      await page.evaluate(() => { const b = document.querySelector('#insp [data-ab="save"]'); b.disabled = false; b.click(); });
+      assert.deepEqual(await page.locator('#st-ab-btn button').allTextContents(), ['Save baseline'], 'a forced click saves nothing');
+      await page.evaluate(() => { window.__hold = false; });
+      await page.locator(TEN_MINUTES).click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      assert.equal(await save.isDisabled(), false);
+      await save.click();
+      assert.equal(await page.locator('#st-ab table.ab tbody tr').count(), 9);
+    },
+  },
+  {
+    name: 'Save baseline is disabled from the first chunk of a fast-forward, after live results or a finished one, until it is cancelled or finishes',
+    async run({ open }) {
+      const { page } = await open({ init: HOLD });
+      const enabled = () => page.locator('#insp [data-ab="save"]:enabled').count();
+      await importJSON(page, REPLAY);
+      await page.locator('#run').click();
+      await page.waitForFunction(() => window.__drylay.sim.t > 1);
+      await page.locator('#run').click();
+      await stand(page);
+      assert.equal(await enabled(), 1, 'the live results can be saved');
+      await page.evaluate(() => { window.__held = []; window.__hold = true; });
+      await page.locator(DAY_FAST).click();
+      assert.equal(await enabled(), 0, 'disabled after the first chunk');
+      await page.evaluate(() => window.__held.shift()());
+      assert.equal(await page.evaluate(() => window.__held.length), 1, 'the second chunk ran and the third waits');
+      assert.equal(await enabled(), 0, 'still disabled after the second chunk');
+      await retain(page);
+      await page.locator('#cfg-thr').fill('60');
+      assert.equal(await page.locator('#st-prog').textContent(), STOPPED);
+      assert.equal(await enabled(), 1, 'the cancel shows the live results again, and they can be saved');
+      await late(page);
+      assert.equal(await enabled(), 1, 'a late callback leaves it so');
+      await page.evaluate(() => { window.__hold = false; });
+      await page.locator(TEN_MINUTES).click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      assert.equal(await enabled(), 1, 'the finished run can be saved');
+      await page.evaluate(() => { window.__held = []; window.__hold = true; });
+      await page.locator(DAY_FAST).click();
+      assert.equal(await enabled(), 0, 'disabled when the next job starts after a finished one');
+      await page.evaluate(() => window.__held.shift()());
+      assert.equal(await enabled(), 0);
+      await page.locator('#run').click();
+      await page.locator('#run').click();
+      assert.equal(await enabled(), 1, 'Run and Pause end the job; the finished run can be saved again');
+    },
+  },
+  {
+    name: 'a repeat of the baseline runs to its exact duration with its events and gives the numbers of a direct run of the same inputs',
+    async run({ open }) {
+      const { page } = await open();
+      await importJSON(page, REPLAY);
+      await stand(page);
+      await page.locator('#insp [data-fast="600"]').click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      await page.locator('#insp [data-ab="save"]').click();
+      await node(page, 'b').click();
+      await page.locator('#insp [data-k="maxSeqs"]').fill('8');
+      await stand(page);
+      await page.locator('#insp [data-ab="rerun"]').click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      const got = await page.evaluate(() => {
+        const { sim, G } = window.__drylay, Sim = sim.constructor;
+        // The previous editor's repeat: a new run of the open diagram with a copy of the events, stepped to the duration.
+        const T = 600, script = sim.script.map((a) => ({ ...a })), ref = new Sim(G);
+        ref.plan = script.map((a) => ({ ...a }));
+        while (ref.t < T - 1e-6) ref.step(0.01);
+        return { t: sim.t, refT: ref.t, events: sim.script.map((a) => `${a.m} ${a.id}`), same: JSON.stringify(sim.summary(75, true)) === JSON.stringify(ref.summary(75, true)) };
+      });
+      assert.deepEqual(got, { t: got.refT, refT: got.refT, events: ['kill a', 'restore a'], same: true });
+      assert.ok(Math.abs(got.t - 600) < 1e-6);
+      assert.equal(await page.locator('#st-ab .note').textContent().then((t) => /Run for the same duration/.test(t)), false, 'equal intervals');
+    },
+  },
+  {
+    name: 'changing the language alone keeps a running fast-forward, the baseline and the numbers',
+    async run({ open }) {
+      const { page } = await open({ init: HOLD });
+      await page.locator('#run').click();
+      await page.waitForFunction(() => window.__drylay.sim.t > 1);
+      await page.locator('#run').click();
+      await stand(page);
+      await page.locator('#insp [data-ab="save"]').click();
+      const base = () => page.evaluate(() => [...document.querySelectorAll('#st-ab tbody tr')].map((tr) => tr.children[1].textContent).join('|'));
+      const saved = await base();
+      await page.evaluate(() => { window.__held = []; window.__hold = true; });
+      await page.locator(DAY_FAST).click();
+      await page.evaluate(() => { window.__job = window.__drylay.sim; window.__jobT = window.__job.t; });
+      const names = await page.evaluate(() => window.__drylay.G.nodes.map((n) => n.name).join());
+      await page.locator('#language').click();
+      assert.notEqual(await page.evaluate(() => window.__drylay.G.nodes.map((n) => n.name).join()), names, 'the template’s names follow the language');
+      await page.evaluate(() => window.__held.shift()());
+      assert.deepEqual(await page.evaluate(() => [window.__drylay.sim === window.__job, window.__job.t > window.__jobT]), [true, true], 'the job goes on');
+      assert.match(await page.locator('#st-prog').textContent(), /^Считаю: /);
+      await page.locator('#language').click();
+      assert.equal(await base(), saved, 'the baseline column stays');
+      // A finished run keeps its numbers through the language too.
+      await page.evaluate(() => { window.__hold = false; });
+      await page.locator(TEN_MINUTES).click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      const summary = () => page.evaluate(() => JSON.stringify(window.__drylay.sim.summary(75, true)));
+      const done = await summary(), ab = await page.locator('#st-ab').innerHTML();
+      await page.evaluate(() => { window.__done = window.__drylay.sim; });
+      await page.locator('#language').click();
+      await page.locator('#language').click();
+      assert.equal(await summary(), done, 'the numbers stay');
+      assert.equal(await page.evaluate(() => window.__drylay.sim === window.__done), true);
+      assert.equal(await page.locator('#st-ab').innerHTML(), ab, 'and so does the A/B table');
+      assert.equal(await base(), saved);
+    },
+  },
+];

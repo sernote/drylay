@@ -1,0 +1,8 @@
+{
+  "name": "drylay-browser-qa",
+  "private": true,
+  "description": "Browser test kit for test/browser.mjs. Not a runtime dependency of drylay.",
+  "devDependencies": {
+    "playwright-core": "1.60.0"
+  }
+}

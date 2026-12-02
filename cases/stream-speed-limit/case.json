@@ -1,0 +1,96 @@
+{
+ "title": "Stream speed hits its limit before TTFT",
+ "question": "At what traffic level do more than 5% of successful interactive responses take over 25 ms per token? Does the problem show up in TTFT or the success rate?",
+ "answer": "At half of current traffic, TPOT p95 is below 25 ms. At current traffic it exceeds 25 ms while TTFT p95 and the success rate still meet their targets comfortably. Use a separate generation-speed condition: capacity --slo \"tpot95<=25\".",
+ "scenario": "scenario.json",
+ "run": {
+  "duration": "600",
+  "seeds": 5
+ },
+ "variants": {
+  "a": {
+   "label": "half of current traffic",
+   "set": [
+    "traffic=0.5"
+   ]
+  },
+  "b": {
+   "label": "current traffic",
+   "set": []
+  }
+ },
+ "claims": [
+  {
+   "metric": "tpot95",
+   "on": "a",
+   "max": 25,
+   "text": "At half traffic, 95% of responses generate faster than 25 ms per token"
+  },
+  {
+   "metric": "tpot95",
+   "on": "b",
+   "min": 25,
+   "text": "At current traffic, generation exceeds the 25 ms per token threshold"
+  },
+  {
+   "metric": "tpot95",
+   "on": "ratio",
+   "min": 1.1,
+   "text": "TPOT p95 rises by at least 10%"
+  },
+  {
+   "metric": "ttft95",
+   "on": "b",
+   "max": 0.5,
+   "text": "TTFT p95 remains below one third of the 1.5 s threshold"
+  },
+  {
+   "metric": "okShare",
+   "on": "b",
+   "min": 0.995,
+   "text": "The success rate is at least 99.5%"
+  }
+ ],
+ "golden": {
+  "tolerance": 0.1,
+  "recorded": "2026-11-30",
+  "a": {
+   "okShare": 1,
+   "ttft50": 0.101433,
+   "ttft95": 0.1741,
+   "e2e95": 13.714,
+   "perHour": 15,
+   "perReq": 0.00104439,
+   "util": 0.25345,
+   "peak": 0.299398,
+   "hit": 0.699885,
+   "tokPerSec": 1206.43
+  },
+  "b": {
+   "okShare": 0.999917,
+   "ttft50": 0.1107,
+   "ttft95": 0.21975,
+   "e2e95": 16.014,
+   "perHour": 15,
+   "perReq": 0.000521422,
+   "util": 0.595486,
+   "peak": 0.675921,
+   "hit": 0.698556,
+   "tokPerSec": 2405.81
+  }
+ },
+ "translations": {
+  "ru": {
+   "Stream speed hits its limit before TTFT": "Скорость стрима упирается раньше TTFT",
+   "At what traffic level do more than 5% of successful interactive responses take over 25 ms per token? Does the problem show up in TTFT or the success rate?": "При каком трафике 95 % успешных интерактивных ответов перестают укладываться в 25 мс на токен, и видно ли это по TTFT и доле успешных?",
+   "At half of current traffic, TPOT p95 is below 25 ms. At current traffic it exceeds 25 ms while TTFT p95 and the success rate still meet their targets comfortably. Use a separate generation-speed condition: capacity --slo \"tpot95<=25\".": "Не видно. На половине нынешнего трафика TPOT p95 ниже 25 мс, на нынешнем — выше, а TTFT p95 и доля успешных при этом далеки от своих порогов. Предел по скорости генерации надо задавать отдельным условием: capacity --slo \"tpot95<=25\".",
+   "half of current traffic": "половина трафика",
+   "current traffic": "нынешний трафик",
+   "At half traffic, 95% of responses generate faster than 25 ms per token": "На половине трафика 95 % ответов генерируются быстрее 25 мс на токен",
+   "At current traffic, generation exceeds the 25 ms per token threshold": "На нынешнем трафике порог 25 мс на токен уже нарушен",
+   "TPOT p95 rises by at least 10%": "TPOT p95 вырос минимум на 10 %",
+   "TTFT p95 remains below one third of the 1.5 s threshold": "TTFT p95 при этом втрое ниже порога 1,5 с",
+   "The success rate is at least 99.5%": "Доля успешных не ниже 99,5 %"
+  }
+ }
+}

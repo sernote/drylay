@@ -1,0 +1,363 @@
+'use strict';
+// The editor's entry point and its one composition point. The language comes first: the node table below is localized
+// when it loads. It opens the shared link or the draft, creates the live session, connects the views to it and to each
+// other, and runs the frame loop.
+const i18n = require('./locale.js');
+const { Sim, kindOf } = require('../sim.js');
+const { exportScenario, template, planOf } = require('../types.js');
+const { registry } = require('../nodes/index.js');
+const { inspectDocument, userInputErrors } = require('../scenario/document.js');
+const { unresolvedTraceSources } = require('../scenario/trace.js');
+const share = require('./share.js');
+const format = require('./format.js');
+const { createEditorSession } = require('./session.js');
+const { createGraphView } = require('./graph-view.js');
+const { createInspector } = require('./inspector.js');
+const { createResults } = require('./results.js');
+const edition = require('../edition.js');
+const { draftStore } = require('./storage.js');
+
+// Runs once: resolves the shared link or the draft, then unlocks the page and starts the frame loop.
+(async () => {
+const $ = (s, r = document) => r.querySelector(s);
+const { tr, message, esc } = format;
+// The draft of this edition and installation; see ui/storage.js.
+const drafts = draftStore(edition.editionId, location.href);
+
+const narrow = () => matchMedia('(max-width: 820px)').matches;
+// A new run of a diagram: the events saved in the scenario replay themselves.
+const makeSim = (g) => { const x = new Sim(g); x.plan = planOf(g); return x; };
+let session = null;
+
+// A document the user opens (JSON, link, draft): the graph, or an error with the nodes of types this build lacks. Such
+// an input is refused whole: the caller keeps the open diagram and the input itself.
+const unsupportedText = (errors) => errors.map((d) => message('Node "{0}" has type "{1}", which this build does not include.', 'Узел «{0}» имеет тип «{1}», которого нет в этой сборке.',
+  d.nodeId != null ? d.nodeId : '—', d.type)).join(' ');
+function openDocument(raw) {
+  const { graph, diagnostics } = inspectDocument(raw, registry), errors = userInputErrors(diagnostics);
+  if (errors.length) throw Object.assign(new Error(unsupportedText(errors)), { errors });
+  return graph;
+}
+// The input refused at start, kept for copying apart from the diagram being edited: {what: 'link'|'tab'|'draft', text, errors}.
+// keptDraft: the stored draft was refused. It stays in storage until the user changes the diagram.
+let rejected = null, keptDraft = false;
+
+let sharedSession = false;
+let saveT = 0;
+function persistDraft() {
+  clearTimeout(saveT); saveT = 0;
+  const graph = exportScenario(session.graph);
+  try {
+    if (sharedSession) {
+      // A colleague's copy belongs to this history entry, not the recipient's workspace.
+      const url = new URL(location.href); url.hash = '';
+      history.replaceState({ ...history.state, drylaySharedDraft: graph }, '', url.href);
+    } else {
+      drafts.write(JSON.stringify({ graph }));
+      keptDraft = false;
+    }
+  } catch {
+    toast(() => tr('Could not save the draft. Export its JSON to keep your edits.', 'Не удалось сохранить черновик. Экспортируйте JSON, чтобы сохранить правки.'));
+  }
+}
+function save() {
+  if (sharedSession && location.hash.startsWith('#s=')) return persistDraft();
+  clearTimeout(saveT);
+  saveT = setTimeout(persistDraft, 300);
+}
+window.addEventListener('pagehide', () => { if (saveT) persistDraft(); session.cancelReplay(); });
+function load() {
+  try {
+    const raw = JSON.parse(drafts.read() || 'null');
+    if (!raw || !raw.graph) return null;
+    try { return openDocument(raw.graph); } catch (e) {
+      if (!e.errors) return null;
+      keptDraft = true;
+      if (!rejected) rejected = { what: 'draft', text: JSON.stringify(raw.graph), errors: e.errors };
+      return null;
+    }
+  } catch { return null; }
+}
+
+// Resolve the initial graph before any controls can talk to the simulation.
+let initial = template('gateway', narrow() ? 'v' : 'h');
+let startMessage = '';
+try {
+  const link = await share.read(location.hash);
+  const draft = link ? link.graph : history.state?.drylaySharedDraft;
+  if (draft) {
+    let g;
+    try { g = openDocument(draft); } catch (e) {
+      if (e.errors) rejected = { what: link ? 'link' : 'tab', text: link ? link.text : JSON.stringify(draft), errors: e.errors };
+      throw e;
+    }
+    if (link && (g.nodes.length !== link.graph.nodes.length || g.edges.length !== link.graph.edges.length)) {
+      throw new Error(tr('The link contains invalid nodes or connections.', 'В ссылке есть некорректные узлы или связи.'));
+    }
+    initial = g;
+    sharedSession = true;
+  } else initial = load() || initial;
+} catch (e) {
+  initial = load() || initial;
+  if (!e.errors) startMessage = tr('Could not open the shared scenario. ', 'Не удалось открыть схему по ссылке. ') + e.message;
+}
+function rejectedText() {
+  const types = unsupportedText(rejected.errors);
+  if (rejected.what === 'draft') {
+    return tr('Could not open the saved draft. ', 'Не удалось открыть сохранённый черновик. ') + types + tr(' The draft stays saved until you change the diagram. Click “Show refused JSON” to copy it, or open it in a build that includes the type.',
+      ' Черновик сохранится, пока вы не измените схему. Нажмите «Показать отклонённый JSON», чтобы скопировать его, или откройте его в сборке с этим типом.');
+  }
+  return tr('Could not open the shared scenario. ', 'Не удалось открыть схему по ссылке. ') + types + tr(' Click “Show refused JSON” to copy the original, or open it in a build that includes the type.',
+    ' Нажмите «Показать отклонённый JSON», чтобы скопировать исходник, или откройте его в сборке с этим типом.');
+}
+// The refused input stays on offer for the life of the tab: in the start notice and in the JSON dialog, whose own text
+// remains the export of the open diagram.
+const showRejectedLabel = () => tr('Show refused JSON', 'Показать отклонённый JSON');
+function showRejected() {
+  $('#json').value = rejected.text;
+  $('#json-msg').textContent = unsupportedText(rejected.errors) + tr(' This is the JSON as received. Copy it, or open it in a build that includes the type.', ' Это исходный JSON. Скопируйте его или откройте в сборке с этим типом.');
+  if (!$('#dlg-json').open) $('#dlg-json').showModal();
+}
+
+/* ---------- composition ---------- */
+session = createEditorSession(initial, makeSim, { notify: (kind) => results.replayChanged(kind) });
+let sel = null;                 // {kind:'node'|'edge', id} или {kind:'stand'}
+let speed = 1;
+const selected = () => sel;
+const forget = () => { sel = null; };
+const diagram = createGraphView({
+  session, selected, forget, select, save, toast,
+  renderInspector: () => inspector.render(), renderLive,
+});
+const results = createResults({
+  session, setRunning, blocked: traceFilesBlock, renderLive, save,
+  renderChaos: () => inspector.renderChaos(),
+});
+const inspector = createInspector({
+  session, diagram, selected, select, forget, save, toast, narrow, renderLive,
+  renderStand: () => results.renderStand(),
+});
+
+function select(s) { sel = s; diagram.markSel(); inspector.render(); renderLive(true); if (s && s.kind === 'node' && narrow()) requestAnimationFrame(() => diagram.reveal(s.id)); }
+// Import, a template or undoing a replacement: a new paused run of the new diagram.
+function setGraph(g, keepSel) {
+  if (!g.cfg) g.cfg = { thr: 75 };
+  session.replaceGraph(g);
+  if (!keepSel) sel = null;
+  diagram.forgetLink();
+  diagram.renderNodes(); diagram.renderEdges(); inspector.render(); renderLive(true); save();
+}
+function renderLive(force) {
+  const started = session.sim.t > 0;
+  $('#stage').classList.toggle('paused', !session.running); document.body.classList.toggle('started', started);
+  diagram.renderLive(force, started);
+  results.renderLive(force, started);
+  inspector.renderLive(started);
+}
+// A source whose requests are only a file path has nothing to replay in the browser: refuse a start before the engine
+// takes a step, and name the file.
+function traceFilesBlock() {
+  const missing = unresolvedTraceSources(session.graph);
+  if (!missing.length) return false;
+  toast(() => tr('The run did not start. ', 'Прогон не запущен. ') + missing.map((s) => {
+    const n = session.graph.nodes.find((x) => x.id === s.nodeId);
+    return message('"{0}" replays {1}, a trace file the browser cannot read.', '«{0}» воспроизводит {1} — файл трафика, который браузер не может прочитать.', n ? n.name : s.nodeId, s.path);
+  }).join(' ') + tr(' Run this scenario with the CLI, or embed the requests in the JSON as a trace array.', ' Запустите сценарий в CLI или вставьте запросы в JSON массивом trace.'));
+  return true;
+}
+function noticeTraceFiles() {
+  if (session.graph.nodes.some((n) => typeof n.trace === 'string')) {
+    toast(() => tr('This scenario uses local trace files. Run it with the CLI to replay them.', 'В схеме есть локальные файлы трафика. Для их воспроизведения запустите сценарий в CLI.'));
+  }
+}
+
+/* ---------- управление ---------- */
+function renderRunButton() {
+  const button = $('#run');
+  button.textContent = session.running ? tr('Pause', 'Пауза') : tr('Run', 'Пуск');
+  button.setAttribute('aria-pressed', String(session.running));
+}
+function setRunning(v) {
+  if (v && traceFilesBlock()) return;
+  const { busy, target, stopped } = session.fast, hadJob = busy || target !== 0 || stopped;
+  session.setRunning(v);
+  // A busy job ends and the run it would have replaced is shown again.
+  if (hadJob) { results.renderFastProgress(); inspector.renderChaos(); }
+  renderRunButton();
+  if (v && !session.graph.nodes.some((n) => kindOf(n.type) === 'source')) toast(tr('Add a Client node to generate traffic.', 'На схеме нет клиента, поэтому запросов не будет. Добавьте узел «Клиент».'));
+  renderLive(true);
+}
+$('#run').addEventListener('click', () => setRunning(!session.running));
+$('#reset').addEventListener('click', () => { setRunning(false); session.restart(); inspector.renderChaos(); renderLive(true); });
+document.querySelector('.seg').addEventListener('click', (ev) => {
+  const b = ev.target.closest('button'); if (!b) return; speed = +b.dataset.sp;
+  document.querySelectorAll('.seg button').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+});
+inspector.renderPalette();
+
+const menu = $('#menu');
+menu.addEventListener('click', (ev) => {
+  const b = ev.target.closest('.pop button'); if (!b) return; menu.open = false;
+  if (b.dataset.tpl != null) {
+    const prev = session.graph; setRunning(false); setGraph(b.dataset.tpl ? template(b.dataset.tpl, narrow() ? 'v' : 'h') : { dir: narrow() ? 'v' : 'h', basis: 'assumed', cfg: { thr: 75 }, nodes: [], edges: [] }); diagram.fit();
+    if (prev.nodes.length) toast(() => tr('Diagram replaced', 'Схема заменена'), () => tr('Undo', 'Вернуть прежнюю'), () => { setRunning(false); setGraph(prev); diagram.fit(); });
+  } else if (b.dataset.dlg === 'json') openJSON();
+  else if (b.dataset.dlg === 'model') $('#dlg-model').showModal();
+  else if (b.dataset.stand != null) select({ kind: 'stand' });
+});
+document.addEventListener('pointerdown', (ev) => { if (menu.open && !menu.contains(ev.target)) menu.open = false; });
+const exportJSON = () => JSON.stringify(exportScenario(session.graph), null, 1);
+function openJSON() { $('#json').value = exportJSON(); $('#json-msg').textContent = ''; $('#json-rejected').hidden = !rejected; $('#dlg-json').showModal(); }
+$('#json-copy').addEventListener('click', async () => {
+  const ta = $('#json'); ta.select();
+  try { await navigator.clipboard.writeText(ta.value); $('#json-copy').textContent = tr('Copied', 'Скопировано'); }
+  catch (e) { try { document.execCommand('copy'); $('#json-copy').textContent = tr('Copied', 'Скопировано'); } catch (e2) { $('#json-msg').textContent = tr('Copy failed. The text is selected so you can copy it manually.', 'Не получилось скопировать. Текст выделен: скопируйте его вручную.'); } }
+  setTimeout(() => { $('#json-copy').textContent = tr('Copy', 'Скопировать'); }, 1600);
+});
+$('#json-load').addEventListener('click', () => {
+  try { const g = openDocument(JSON.parse($('#json').value)); if (!g.nodes.length) throw new Error(tr('The JSON contains no recognized nodes', 'В JSON нет ни одного узла известного типа')); setRunning(false); setGraph(g); diagram.fit(); $('#dlg-json').close(); noticeTraceFiles(); }
+  catch (e) {
+    $('#json-msg').textContent = tr('Could not load the diagram. ', 'Не удалось загрузить: ') + (e instanceof SyntaxError ? tr('Invalid JSON. Check the brackets and commas.', 'это не JSON. Проверьте скобки и запятые.')
+      : e.errors ? unsupportedText(e.errors) + tr(' The diagram on the canvas is unchanged. Open this JSON in a build that includes the type.', ' Схема на холсте не изменилась. Откройте этот JSON в сборке с этим типом.') : e.message);
+  }
+});
+$('#json-rejected').addEventListener('click', showRejected);
+document.querySelectorAll('dialog [data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
+
+let toastT = 0, refreshToast = null;
+function toast(text, action, fn) {
+  const box = $('#toast');
+  const resolve = (value) => typeof value === 'function' ? value() : value;
+  function hide() {
+    box.classList.remove('show');
+    refreshToast = null;
+  }
+  function render() {
+    box.innerHTML = '<span>' + esc(resolve(text)) + '</span>' + (action ? '<button>' + esc(resolve(action)) + '</button>' : '');
+    if (action) box.querySelector('button').addEventListener('click', () => { hide(); fn(); });
+  }
+  render();
+  refreshToast = typeof text === 'function' ? render : hide;
+  box.classList.add('show');
+  clearTimeout(toastT);
+  toastT = setTimeout(hide, action ? 9000 : 4500);
+}
+function refreshUILocale() {
+  format.refresh();
+  inspector.renderPalette();
+  renderRunButton();
+  diagram.renderNodes();
+  diagram.renderEdges();
+  inspector.render();
+  renderLive(true);
+  const from = diagram.linking;
+  diagram.setLink(from && session.graph.nodes.some((n) => n.id === from) ? from : null);
+  if (refreshToast) refreshToast();
+}
+
+document.addEventListener('keydown', (ev) => {
+  const tag = (ev.target.tagName || '').toLowerCase(); if (tag === 'input' || tag === 'textarea' || tag === 'select' || document.querySelector('dialog[open]')) return;
+  if (ev.key === 'Escape') { if (diagram.linking) diagram.setLink(null); else if (sel) select(null); }
+  else if ((ev.key === 'Delete' || ev.key === 'Backspace') && sel) { ev.preventDefault(); diagram.removeSel(); }
+  else if (ev.key === ' ' && tag !== 'button' && tag !== 'summary') { ev.preventDefault(); setRunning(!session.running); }
+  else if ((ev.key === 'd' || ev.key === 'в') && (ev.ctrlKey || ev.metaKey) && sel) { ev.preventDefault(); diagram.duplicate(); }
+});
+
+const languageButton = $('#language');
+function labelLanguageButton() {
+  languageButton.lang = i18n.lang === 'en' ? 'ru' : 'en';
+  languageButton.textContent = languageButton.lang.toUpperCase();
+  languageButton.setAttribute('aria-label', languageButton.title);
+}
+labelLanguageButton();
+languageButton.addEventListener('click', () => {
+  const lang = languageButton.lang, G = session.graph;
+  const snapshot = JSON.stringify(exportScenario(G));
+  const original = !sharedSession && !location.hash && ['gateway', 'rag', 'agent', 'day'].find((name) =>
+    JSON.stringify(exportScenario(template(name, G.dir))) === snapshot);
+  i18n.set(lang);
+  if (original) {
+    const localized = template(original, G.dir);
+    session.relabel((g) => { for (const n of g.nodes) n.name = localized.nodes.find((other) => other.id === n.id).name; });
+    if (!keptDraft) save();
+  }
+  try { localStorage.setItem('drylay.lang', lang); } catch { /* Storage is optional. */ }
+  const url = new URL(location.href);
+  if (url.searchParams.has('lang')) {
+    if (url.protocol === 'file:') history.replaceState({ ...history.state, drylayLang: lang }, '');
+    else {
+      url.searchParams.set('lang', lang);
+      history.replaceState(history.state, '', url.href);
+    }
+  }
+  labelLanguageButton();
+  refreshUILocale();
+});
+
+$('#my-diagram').hidden = !sharedSession;
+$('#my-diagram').addEventListener('click', () => {
+  if (saveT) persistDraft();
+  const url = new URL(location.href); url.hash = '';
+  history.pushState(null, '', url.href);
+  location.reload();
+});
+
+$('#share').addEventListener('click', async () => {
+  const field = $('#share-url'), status = $('#share-msg'), copy = $('#share-copy'), json = $('#share-json');
+  // A page opened from disk links to the address of its edition. An edition without one hands over JSON instead.
+  const base = share.linkBase(location.href, edition.offlineShareBase);
+  field.value = ''; copy.disabled = true; status.textContent = '';
+  field.hidden = copy.hidden = base == null; json.hidden = base != null;
+  $('#dlg-share').showModal();
+  if (base == null) {
+    status.textContent = tr('This copy has no web address for links. Export the scenario as JSON and send the file: it opens in the same edition.',
+      'У этой копии нет веб-адреса для ссылок. Экспортируйте схему в JSON и отправьте файл: он откроется в той же редакции.');
+    json.focus();
+    return;
+  }
+  try {
+    const url = new URL(base);
+    url.hash = await share.encode(exportScenario(session.graph));
+    field.value = url.href;
+    if (url.href.length > 8000) status.textContent = tr('If your chat cuts off this link, send the JSON file instead.', 'Если чат обрежет ссылку, отправьте схему в JSON.');
+    copy.disabled = false;
+    field.focus(); field.select();
+  } catch (e) { status.textContent = e.message; }
+});
+$('#share-copy').addEventListener('click', async () => {
+  const field = $('#share-url');
+  try {
+    await navigator.clipboard.writeText(field.value);
+    $('#share-msg').textContent = i18n.t('Link copied.', 'Ссылка скопирована.');
+  } catch {
+    field.focus(); field.select();
+    $('#share-msg').textContent = i18n.t('Copy the selected link.', 'Скопируйте выделенную ссылку.');
+  }
+});
+$('#share-json').addEventListener('click', () => { $('#dlg-share').close(); openJSON(); });
+window.addEventListener('hashchange', () => { clearTimeout(saveT); saveT = 0; location.reload(); });
+
+/* ---------- запуск ---------- */
+diagram.renderNodes(); diagram.renderEdges(); inspector.render(); diagram.fit(); renderLive(true);
+if (rejected) toast(() => (startMessage ? startMessage + ' ' : '') + rejectedText(), showRejectedLabel, showRejected);
+else if (startMessage) toast(startMessage);
+else noticeTraceFiles();
+new ResizeObserver(() => results.drawChart()).observe($('#chart'));
+if (document.fonts) {
+  const refit = () => session.graph.nodes.forEach(diagram.fitName);
+  document.fonts.ready.then(refit);
+  document.fonts.addEventListener('loadingdone', refit);
+}
+// Frame timing and the step limit of the live run belong to the page.
+let lastTs = 0, lastLive = 0, fitted = diagram.measured;
+function frame(ts) {
+  const dt = Math.min(0.1, (ts - lastTs) / 1000 || 0); lastTs = ts;
+  if (!fitted && diagram.measured) { fitted = true; diagram.fit(); }
+  if (session.running) session.sim.advance(dt * speed, 90);
+  if (ts - lastLive > 160) { lastLive = ts; if (session.running) renderLive(false); }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+document.body.inert = false;
+window.__drylay = { get sim() { return session.sim; }, get G() { return session.graph; }, setRunning, select, fit: diagram.fit, refreshUILocale };
+})();

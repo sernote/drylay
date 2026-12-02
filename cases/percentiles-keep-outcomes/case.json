@@ -1,0 +1,89 @@
+{
+ "title": "Sampling percentiles preserves request outcomes",
+ "question": "Two streams run independently: FAQ requests go to a response cache and chat goes to an LLM. In B, the LLM slows down for one minute. Does that change which FAQ requests hit the cache?",
+ "answer": "No. The slowdown changes when chat responses finish. With the same seed, FAQ cache hits and the success fraction match exactly, even after more than 40,000 successful responses fill the percentile sample.",
+ "scenario": "scenario.json",
+ "run": {
+  "duration": "300",
+  "warmup": "0",
+  "seeds": 3
+ },
+ "variants": {
+  "a": {
+   "label": "normal node speed",
+   "events": [
+    "250:kill:Чат"
+   ]
+  },
+  "b": {
+   "label": "node slows down from 200 to 260 s",
+   "events": [
+    "200:slow:LLM-1",
+    "250:kill:Чат",
+    "260:unslow:LLM-1"
+   ]
+  }
+ },
+ "claims": [
+  {
+   "metric": "okShare",
+   "on": "diff",
+   "min": 0,
+   "max": 0,
+   "text": "B has exactly the same success fraction as A"
+  },
+  {
+   "metric": "okShare",
+   "on": "a",
+   "min": 0.49,
+   "max": 0.51,
+   "text": "The cache answers about half the FAQ requests, and misses fail"
+  },
+  {
+   "metric": "util",
+   "on": "ratio",
+   "min": 1.2,
+   "text": "The node spends longer busy in B"
+  }
+ ],
+ "golden": {
+  "tolerance": 0.1,
+  "recorded": "2026-11-30",
+  "a": {
+   "okShare": 0.501149,
+   "ttft50": 0.004,
+   "ttft95": 0.004,
+   "e2e95": 0.004,
+   "perHour": 5,
+   "perReq": 6.90147e-06,
+   "util": 0.0727319,
+   "peak": 0.107853,
+   "hit": 0.49267,
+   "tokPerSec": 101.222
+  },
+  "b": {
+   "okShare": 0.501149,
+   "ttft50": 0.004,
+   "ttft95": 0.004,
+   "e2e95": 0.004,
+   "perHour": 5,
+   "perReq": 6.90147e-06,
+   "util": 0.104246,
+   "peak": 0.249979,
+   "hit": 0.49267,
+   "tokPerSec": 101.222
+  }
+ },
+ "translations": {
+  "ru": {
+   "Sampling percentiles preserves request outcomes": "Сбор перцентилей не меняет исходы",
+   "Two streams run independently: FAQ requests go to a response cache and chat goes to an LLM. In B, the LLM slows down for one minute. Does that change which FAQ requests hit the cache?": "Два независимых потока: частые вопросы идут в кэш ответов, чат — в LLM-ноду. В варианте B нода на минуту замедляется. Меняет ли это, какие частые вопросы попали в кэш?",
+   "No. The slowdown changes when chat responses finish. With the same seed, FAQ cache hits and the success fraction match exactly, even after more than 40,000 successful responses fill the percentile sample.": "Нет. Замедление сдвигает только моменты ответов чата. Попадания кэша при том же seed те же, доля успешных совпадает до последнего знака, хотя успешных ответов за прогон больше 40 000 и выборка перцентилей давно переполнена.",
+   "normal node speed": "нода в норме",
+   "node slows down from 200 to 260 s": "нода замедлена на 200–260 с",
+   "B has exactly the same success fraction as A": "Доля успешных у B ровно та же, что у A",
+   "The cache answers about half the FAQ requests, and misses fail": "Кэш отвечает примерно на половину частых вопросов, промахи — ошибки",
+   "The node spends longer busy in B": "Замедление видно: в B нода занята дольше"
+  }
+ }
+}

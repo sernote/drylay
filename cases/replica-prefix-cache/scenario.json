@@ -1,0 +1,53 @@
+{
+ "dir": "h",
+ "basis": "assumed",
+ "cfg": {
+  "thr": 75
+ },
+ "nodes": [
+  {
+   "id": "n1",
+   "type": "source",
+   "name": "Синтетическая трасса",
+   "x": 40,
+   "y": 200,
+   "p": {
+    "rps": 1,
+    "prompt": 100,
+    "sharedPct": 80,
+    "prefixes": 1,
+    "out": 2,
+    "profile": "flat",
+    "nightPct": 15,
+    "klass": "interactive",
+    "timeout": 60,
+    "deadline": 1800
+   },
+   "trace": "trace.jsonl"
+  },
+  {
+   "id": "n2",
+   "type": "router",
+   "name": "Роутер",
+   "x": 280,
+   "y": 200,
+   "p": {
+    "strategy": "rr",
+    "burst": false,
+    "failover": true
+   }
+  },
+  {
+   "id": "n3",
+   "type": "llm",
+   "name": "LLM-1",
+   "x": 520,
+   "y": 200,
+   "p": {}
+  }
+ ],
+ "edges": [
+  { "from": "n1", "to": "n2" },
+  { "from": "n2", "to": "n3" }
+ ]
+}

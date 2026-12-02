@@ -1,0 +1,259 @@
+'use strict';
+// What the run shows as numbers: the clock, the KPI strip with the evidence level, the TTFT chart, the run summary
+// with its cost and capacity, the A/B baseline and the fast-forward job. Totals come from the run's own snapshot
+// and summary; the metric catalog gives each metric its display unit and better direction.
+const { BASIS, BASIS_HINT } = require('../types.js');
+const { DAY } = require('../sim.js');
+const { getMetric } = require('../metrics/catalog.js');
+const { tr, message, esc, fixed, num, rate, secs, percent, pct, metric, metricPct, usd, dot, clock, setText, setHTML } = require('./format.js');
+
+function errorLabel(k) {
+  switch (k) {
+    case '429': return tr('gateway limit', 'лимит шлюза');
+    case 'api_429': return tr('API limit', 'лимит API');
+    case 'queue_full': return tr('queue full', 'очередь полна');
+    case 'timeout': return tr('timeout', 'таймаут');
+    case 'down': return tr('node down', 'узел лежит');
+    case 'blocked': return 'guardrails';
+    case 'no_upstream': return tr('no upstream', 'некуда слать');
+    default: return k;
+  }
+}
+
+// ctx: session; setRunning(value); blocked(): a start is refused and the user told why; renderLive(force);
+// renderChaos(); save(). The page passes the session's fast-forward reports to replayChanged(kind).
+function createResults(ctx) {
+  const { session } = ctx;
+  const $ = (s) => document.querySelector(s);
+
+  function renderStand() {
+    $('#insp').innerHTML = `<h2>${tr('Run summary', 'Стенд')}<button class="x" data-act="close" aria-label="${tr('Close', 'Закрыть')}">×</button></h2>
+    <h3>${tr('Run cost', 'Деньги за прогон')}</h3><dl class="kv" id="st-money"></dl><p class="note" id="st-perreq"></p><p class="note" id="st-even"></p>
+    <h3>${tr('LLM capacity', 'Мощность LLM')}</h3><dl class="kv" id="st-cap"></dl><dl class="kv" id="st-tpot"></dl><p class="note" id="st-need"></p>
+    <div class="fields"><label class="fld numf"><span>${tr('Target peak utilization, %', 'Порог закупки, % загрузки в пике')}</span><input type="number" inputmode="decimal" id="cfg-thr" min="10" max="100" value="${session.graph.cfg.thr}"></label></div>
+    <div id="st-batch"></div>
+    <h3>${tr('Before and after', 'До и после')}</h3><div id="st-ab"></div><div class="row" id="st-ab-btn"></div>
+    <h3>${tr('Fast-forward', 'Быстрый прогон')}</h3><div class="row"><button class="btn" data-fast="600">${tr('10 minutes', '10 минут')}</button><button class="btn" data-fast="${DAY}">${tr('One day in 48 simulated minutes', 'Сутки, сжатые в 48 минут')}</button></div>
+    <p class="note" id="st-prog"></p>
+    <details class="how"><summary>${tr('Build a diagram', 'Как собрать стенд')}</summary><ol>
+      <li>${tr('Select a node type to add it to the canvas.', 'Нажмите узел в списке, и он появится на холсте.')}</li>
+      <li>${tr('Drag the dot on a node to another node to connect them. The arrow shows which node makes the call.', 'Потяните за точку на краю узла к другому узлу. Стрелка означает вызов.')}</li>
+      <li>${tr('Click Run and select a node to see its settings, view live metrics or inject a fault.', 'Нажмите «Пуск» и выберите узел: появятся его параметры, живые метрики и поломки.')}</li></ol></details>`;
+    renderStandLive(true);
+    renderFastProgress();
+  }
+  let standT = 0;
+  function renderStandLive(force) {
+    if (!$('#st-money')) return;
+    const now = performance.now(); if (!force && now - standT < 700) return; standT = now;
+    const sim = session.sim, G = session.graph, s = sim.summary(G.cfg.thr, true), started = sim.t > 0;
+    const kv = (rows) => rows.map((x) => `<dt>${x[0]}</dt><dd>${x[1]}</dd>`).join('');
+    const idle = `<div class="idle">${tr('Click Run or fast-forward to see results.', 'Нажмите «Пуск» или запустите быстрый прогон.')}</div>`;
+    setHTML($('#st-money'), !started ? idle : kv([[message('Spent in {0}', 'Потрачено за {0}', clock(s.T)), usd(s.cost)], [tr('Per hour', 'В час'), usd(s.perHour)], [tr('Per year at this load', 'В год при такой нагрузке'), usd(s.perYear)],
+      [tr('Per successful request', 'За успешный запрос'), usd(s.perReq)], [tr('Per million output tokens', 'За млн токенов ответа'), usd(s.perMTok)],
+      ...(s.nOwn ? [[tr('Idle time on owned GPUs', 'Своё железо простаивает'), num(s.ownIdleDay) + tr(' GPU-hours/day', ' GPU-ч в сутки')]] : [])]));
+    setHTML($('#st-perreq'), !started || s.perReq == null ? '' : tr(
+      'Cost per successful request divides total spend by successful completions during the run. Failed and unfinished requests also incur costs, which can skew the result early in a run or when requests take a long time.',
+      '«За успешный запрос» — все расходы за прогон, делённые на успешные завершения за то же время. Неуспешные запросы и те, что ещё в работе, тоже стоят денег: в начале прогона и на длинных запросах число смещено.'
+    ));
+    let breakEven = '';
+    const ev = s.even;
+    if (started && ev) {
+      const api = message('“{0}”', '«{0}»', esc(ev.apiName));
+      const estimate = ev.u <= 1
+        ? message(
+          'Across the pool, self-hosted LLM nodes cost less than {0} above {1} utilization.',
+          'В среднем по пулу свои LLM-ноды дешевле {0}, когда пул загружен больше чем на {1}.',
+          api, pct(ev.u)
+        )
+        : message(
+          'At these prices, the self-hosted pool costs more than {0} even at full utilization.',
+          'В среднем по пулу при таких ценах свои LLM-ноды дороже {0} даже при полной загрузке.',
+          api
+        );
+      const callCost = message(
+        'A call now costs {0} on the pool. The same tokens would cost {1} through {2}, assuming the same share of prompt tokens came from cache.',
+        'Вызов на своих нодах сейчас стоит {0}. Те же токены через {2} стоили бы {1}, если бы провайдер брал из кэша ту же долю промпта, что свои ноды.',
+        usd(ev.ownCall), usd(ev.apiCall), api
+      );
+      breakEven = estimate + ' ' + callCost;
+      if (ev.nApi > 1) breakEven += message(
+        ' Prices come from the first of {0} external APIs in the diagram.',
+        ' Цены взяты у первого из {0} внешних API на схеме.', ev.nApi
+      );
+    }
+    setHTML($('#st-even'), breakEven);
+    let capacity = '';
+    if (started) {
+      capacity = s.util == null
+        ? '<div class="idle">' + tr('This diagram has no LLM nodes.', 'На схеме нет LLM-нод.') + '</div>'
+        : kv([
+          [tr('Utilization during billed hours', 'Загрузка оплаченных часов'), metricPct('util', s.util)],
+          [tr('Limiting resource', 'Что держит'), s.bind === 'pre' ? 'prefill' : tr('decode slots', 'слоты decode')],
+          [tr('Peak one-minute pool utilization', 'Пик всего пула за минуту'), metricPct('peak', s.peak)],
+        ]);
+    }
+    setHTML($('#st-cap'), capacity);
+    const ms = (k) => metric(k, s[k], (v) => fixed(v, 2));
+    setHTML($('#st-tpot'), !started || (s.tpot50 == null && s.tpot95 == null) ? '' : kv([
+      [tr('TPOT p50 / p95, ms/token', 'TPOT p50 / p95, мс на токен'), ms('tpot50') + ' / ' + ms('tpot95')],
+    ]));
+    let need = '';
+    if (started && s.need != null) {
+      if (s.needAtLeast) {
+        need = message('The pool reached capacity at {0} peak utilization', 'Пул упёрся в потолок: загрузка в пике {0}', metricPct('peak', s.peak));
+        if (s.shed) need += tr(', with requests rejected or timing out in node queues', ', ноды отказывали в месте или запросы истекали в их очереди');
+        need += message(
+          '. Excess demand is invisible in the utilization figures. The pool needs at least {0} nodes',
+          '. Лишний спрос не виден в загрузке, поэтому точное число нод отсюда не вычислить: нужно не меньше {0}', s.need
+        );
+        if (s.need > s.nLlm) need += message(' and has {0}', ', а есть {0}', s.nLlm);
+        need += tr(
+          '. To size the pool, vary the node count or run <code>capacity --find nodes</code> in the CLI.',
+          '. Точное число даст подбор: прогоны с разным числом нод или в CLI <code>capacity --find nodes</code>.'
+        );
+      } else {
+        need = message('Nodes needed at {0} target peak utilization: {1}. Available: {2}.',
+          'При пороге {0} в пике нужно нод: {1}. На схеме: {2}.', percent(G.cfg.thr), s.need, s.nLlm);
+        if (s.need < s.nLlm) need += message(' Spare nodes: {0}.', ' Лишних: {0}.', s.nLlm - s.need);
+        else if (s.need > s.nLlm) need += message(' Additional nodes needed: {0}.', ' Не хватает: {0}.', s.need - s.nLlm);
+        else need += tr(' No spare nodes.', ' Лишних нет.');
+      }
+    }
+    setHTML($('#st-need'), need);
+    setHTML($('#st-batch'), !s.bArr ? '' : `<h3>${tr('Batch requests', 'Пакетные запросы')}</h3><dl class="kv">` + kv([[tr('Completed', 'Выполнено'), message('{0} of {1}', '{0} из {1}', num(s.bOk), num(s.bArr))], [tr('Missed deadline', 'Не успели к сроку'), num(s.bFail)], [tr('Average wait', 'Среднее ожидание'), secs(s.bWait) + tr(' s', ' с')]]) + '</dl>');
+    renderAB(s);
+  }
+  function renderAB(s) {
+    const base = session.baseline;
+    let h, b;
+    if (!base) {
+      h = `<p class="note">${tr('Run the simulation and save the result as a baseline. Change the diagram and compare it on the same traffic.', 'Прогоните стенд и запомните итог как базу. Потом поменяйте схему и сравните на том же трафике.')}</p>`;
+      // A busy fast-forward is partial: it cannot become the baseline.
+      b = `<button class="btn" data-ab="save" ${session.sim.t > 0 && !session.fast.busy ? '' : 'disabled'}>${tr('Save baseline', 'Запомнить как базу')}</button>`;
+    } else {
+      const B = base.s, same = Math.abs(s.T - B.T) <= Math.max(1, B.T * 0.02);
+      // The better direction of each metric comes from the catalog.
+      const row = (label, f, k) => {
+        const a = B[k], c = s[k], show = (v) => metric(k, v, f), better = getMetric(k).better; let d = '—', cls = '';
+        if (a != null && c != null && a !== 0) {
+          const x = (c - a) / Math.abs(a);
+          d = Math.abs(x) < 0.005 ? percent(0) : (x > 0 ? '+' : '−') + percent(Math.abs(x) * 100);
+          if (better && Math.abs(x) >= 0.005) cls = (x < 0) === (better === 'low') ? 'good' : 'bad';
+        }
+        return `<tr><th>${label}</th><td>${show(a)}</td><td>${show(c)}</td><td class="${cls}">${d}</td></tr>`;
+      };
+      h = `<table class="ab"><thead><tr><th></th><th>${tr('Baseline', 'База')}</th><th>${tr('Current', 'Сейчас')}</th><th>Δ</th></tr></thead><tbody>${
+        row(tr('Requests', 'Запросов'), num, 'arr') + row(tr('Successful', 'Успешных'), percent, 'okShare') + row(tr('$ per successful request', '$ за успешный запрос'), usd, 'perReq') + row(tr('$ per hour', '$ в час'), usd, 'perHour')
+        + row('TTFT p95', secs, 'ttft95') + row(tr('End-to-end p95', 'Ответ p95'), secs, 'e2e95') + row(tr('TPOT p95, ms/token', 'TPOT p95, мс на токен'), (v) => fixed(v, 2), 'tpot95') + row(tr('Utilization', 'Загрузка'), percent, 'util') + row(tr('Cached prompt share', 'Из кэша'), percent, 'hit')}</tbody></table>`;
+      if (!same) h += `<p class="note">${message('The baseline ran for {0} and this run lasted {1}. Click “Run for the same duration” to compare equal intervals.', 'База шла {0}, текущий прогон {1}. Чтобы сравнение было честным, нажмите «Прогнать столько же».', clock(B.T), clock(s.T))}</p>`;
+      else {
+        const eff = (B.perHour - s.perHour) * 8760;
+        h += `<p class="note">${Math.abs(eff) < 1 ? tr('Spending stayed the same.', 'Расход не изменился.') : dot(eff > 0 ? message('Annual savings at this load: {0}', 'Экономия за год при такой нагрузке: {0}', usd(eff)) : message('Annual spending would rise by {0}', 'Расход за год вырастет на {0}', usd(-eff)))}${
+          Math.abs(s.arr - B.arr) > B.arr * 0.02 ? tr(' Request counts differ, so traffic volume accounts for part of the change.', ' Запросов пришло разное число, поэтому часть разницы даёт объём, а не схема.') : ''}</p>`;
+      }
+      b = `<button class="btn" data-ab="rerun">${tr('Run for the same duration', 'Прогнать столько же')}</button><button class="btn" data-ab="drop">${tr('Clear baseline', 'Забыть базу')}</button>`;
+    }
+    setHTML($('#st-ab'), h); setHTML($('#st-ab-btn'), b);
+  }
+  function renderFastProgress() {
+    const { busy, target, stopped } = session.fast;
+    let text = '';
+    if (busy) {
+      text = message('Simulating {0} of {1}…', 'Считаю: {0} из {1}…', clock(session.sim.t), clock(target));
+    } else if (stopped) {
+      text = tr('Fast-forward stopped. Start it again for a complete result.', 'Быстрый прогон остановлен. Запустите его снова, чтобы получить полный итог.');
+    } else if (target) {
+      text = message('Finished. Simulated time: {0}.', 'Готово: {0} модельного времени.', clock(target));
+    }
+    setText($('#st-prog'), text);
+  }
+  // A new run of the diagram for T seconds, stepped by the session in chunks so the page stays responsive.
+  function fastRun(T, script) {
+    if (ctx.blocked()) return;
+    ctx.setRunning(false);
+    chunks = 0;
+    session.startReplay(T, script);
+  }
+  // A report of the job that owns the session: every chunk shows its progress and keeps Save baseline disabled, every
+  // sixth also its numbers. When it finishes or is cancelled, the run shown changes: the finished one or the run it
+  // would have replaced, and the panel is drawn again for it.
+  let chunks = 0;
+  function replayChanged(kind) {
+    renderFastProgress();
+    if (kind === 'progress') {
+      const save = $('#insp [data-ab="save"]'); if (save) save.disabled = true;
+      if (++chunks % 6 === 0) ctx.renderLive(true);
+      return;
+    }
+    chunks = 0;
+    ctx.renderChaos(); ctx.renderLive(true);
+  }
+
+  const insp = $('#insp');
+  insp.addEventListener('input', (ev) => {
+    if (ev.target.id !== 'cfg-thr') return;
+    const v = parseFloat(ev.target.value); if (!isFinite(v)) return;
+    session.editInputs((G) => { G.cfg.thr = Math.min(100, Math.max(10, v)); });
+    renderStandLive(true); ctx.save();
+  });
+  insp.addEventListener('click', (ev) => {
+    const b = ev.target.closest('button'); if (!b) return;
+    if (b.dataset.fast) return fastRun(+b.dataset.fast);
+    if (b.dataset.ab === 'save') { session.saveBaseline(); return renderStandLive(true); }
+    if (b.dataset.ab === 'drop') { session.dropBaseline(); return renderStandLive(true); }
+    if (b.dataset.ab === 'rerun') return fastRun(session.baseline.s.T, session.baseline.script);
+  });
+
+  function drawChart() {
+    const sim = session.sim, c = $('#chart'), w = c.clientWidth, h = c.clientHeight; if (!w || !h) return;
+    const dpr = window.devicePixelRatio || 1; if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+    const x = c.getContext('2d'), cs = getComputedStyle(document.documentElement), col = (v) => cs.getPropertyValue(v).trim();
+    x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
+    const day = sim.dayMode(), span = day ? DAY : 180, t1 = Math.max(span, sim.t), t0 = t1 - span, X = (t) => (t - t0) / span * w;
+    const H = sim.hist.filter((p) => p.t >= t0); let max = 0, maxR = 0; for (const p of H) { if (p.ttft95 > max) max = p.ttft95; if (p.rps > maxR) maxR = p.rps; }
+    const top = max <= 0 ? 1 : [0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300].find((v) => v >= max * 1.15) || max * 1.2;
+    const y0 = 20, Y = (v) => h - 3 - (v / top) * (h - y0 - 3), bw = Math.max(1, w / span);
+    if (maxR > 0) {                          // фон: входящий трафик
+      x.fillStyle = col('--ink-2'); x.globalAlpha = 0.16; x.beginPath(); x.moveTo(X(H[0].t), h);
+      const sm = day ? 30 : 5; let acc = 0, q = [];
+      for (const p of H) { q.push(p.rps); acc += p.rps; if (q.length > sm) acc -= q.shift(); x.lineTo(X(p.t), h - (acc / q.length) / (maxR * 1.1) * (h - y0)); }
+      x.lineTo(X(H[H.length - 1].t), h); x.closePath(); x.fill(); x.globalAlpha = 1;
+    }
+    x.fillStyle = col('--bad'); for (const p of H) if (p.failShare > 0) { const bh = Math.max(2, p.failShare * (h - y0)); x.globalAlpha = 0.3; x.fillRect(X(p.t) - bw, h - bh, Math.max(1.5, bw), bh); } x.globalAlpha = 1;
+    x.strokeStyle = col('--ink-2'); x.lineWidth = 1; x.setLineDash([3, 3]);
+    for (const e of sim.events) if (e.t >= t0) { x.beginPath(); x.moveTo(X(e.t), y0 - 2); x.lineTo(X(e.t), h); x.stroke(); }
+    x.setLineDash([]); x.strokeStyle = col('--flow'); x.lineWidth = 1.8; x.lineJoin = 'round'; x.beginPath(); let pen = false;
+    for (const p of H) { if (p.ttft95 == null) { pen = false; continue; } const px = X(p.t), py = Y(p.ttft95); if (pen) x.lineTo(px, py); else x.moveTo(px, py); pen = true; }
+    x.stroke();
+    const last = sim.events[sim.events.length - 1], scale = message('TTFT p95, scale to {0} s', 'TTFT p95, шкала до {0} с', top < 1 ? fixed(top, 2) : num(top));
+    setText($('#ch-label'), last && sim.t - last.t < 20 ? `${scale}. ${clock(last.t)} ${last.text}` : message('{0} · traffic in gray', '{0}; серым трафик', scale));
+  }
+
+  // The clock, the KPI strip, the chart and the run summary.
+  function renderLive(force, started) {
+    const sim = session.sim, G = session.graph;
+    const day = sim.dayMode(), hod = sim.hourOfDay();
+    setText($('#clock'), day ? message('day {0}, {1}:{2}', 'сутки {0}, {1}:{2}', Math.floor(sim.t / DAY) + 1, String(Math.floor(hod)).padStart(2, '0'), String(Math.floor(hod % 1 * 60)).padStart(2, '0')) : clock(sim.t));
+    const bs = G.basis && BASIS[G.basis] ? G.basis : 'assumed', bk = $('#k-basis');
+    setText(bk, BASIS[bs]); bk.parentNode.className = 'kpi basis b-' + bs; bk.parentNode.title = BASIS_HINT[bs] + (G.basisNote ? '. ' + G.basisNote : '');
+    const s = sim.snapshot();
+    setText($('#k-rps'), started ? rate(s.rps) : '—');
+    setText($('#k-ok'), started ? metricPct('okShare', s.okShare) : '—'); $('#k-ok').parentNode.classList.toggle('bad', s.okShare != null && s.okShare < 0.99);
+    setText($('#k-ttft'), started ? secs(s.ttft50) + ' / ' + secs(s.ttft95) : '—');
+    setText($('#k-e2e'), started ? secs(s.e2e95) : '—');
+    setText($('#k-tok'), started ? num(s.tok) : '—');
+    setText($('#k-hit'), started ? metricPct('hit', s.hit) : '—');
+    const run = sim.summary(G.cfg.thr, false);
+    setText($('#k-cost'), started ? usd(run.perReq) : '—');
+    setText($('#k-util'), started ? metricPct('util', run.util) : '—');
+    const errs = Object.entries(s.errs).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${errorLabel(k)}: ${num(v)}`).join(', ');
+    setText($('#k-err'), started ? (errs || tr('none', 'нет')) : '—'); $('#k-err').parentNode.classList.toggle('bad', !!errs);
+    drawChart(s);
+    renderStandLive(force === true);
+  }
+
+  return { renderStand, renderStandLive, renderFastProgress, replayChanged, renderLive, drawChart };
+}
+
+module.exports = { createResults };
