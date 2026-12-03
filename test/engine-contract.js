@@ -750,7 +750,7 @@ test('the router and the agent are each defined once in their own module, with t
     assert.equal(stock.registry.get(id).family, id);
   }
   assert.deepEqual({ router: T.defaults('router'), agent: T.defaults('agent') }, {
-    router: { strategy: 'least', easyPct: 70, escalatePct: 10, spill: true, spillGap: 0, spillRatio: 0, burst: true, failover: true },
+    router: { strategy: 'least', primary: '', standby: '', easyPct: 70, escalatePct: 10, spill: true, spillGap: 0, spillRatio: 0, burst: true, failover: true },
     agent: { steps: 6, stepOut: 80, toolTokens: 600, ms: 20 },
   });
 });

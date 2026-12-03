@@ -192,7 +192,78 @@ const ENDS = {
   'the next fast-forward': async (page) => { await stand(page); await page.locator(DAY_FAST).click(); },
 };
 
+// The primary / standby demo: one request every 2 s, Cache A down from 60 s to 120 s.
+const STANDBY = JSON.parse(require('node:fs').readFileSync(require('node:path').join(path0(), 'scenarios/standby.json'), 'utf8'));
+function path0() { return require('node:path').join(require('node:path').dirname(new URL(import.meta.url).pathname), '..', '..'); }
+// Steps the paused run to t seconds and reselects the node, so the inspector redraws its live list.
+async function stepTo(page, t, id) {
+  await page.evaluate((t) => { const { sim } = window.__drylay; while (sim.t < t - 1e-9) sim.step(0.01); }, t);
+  await node(page, 'clients').click();
+  await node(page, id).click();
+}
+const roleLabels = (page) => page.evaluate(() => {
+  const { G } = window.__drylay, out = {};
+  for (const e of G.edges.filter((x) => x.from === 'ingress')) out[e.to] = document.querySelector(`#edges .edge[data-id="${e.id}"] .role`).textContent;
+  return out;
+});
+
 export const checks = [
+  {
+    name: 'primary / standby demo: exact requests per cache router at 60, 120 and 180 s, roles on the calls, distinct roles and a stale role kept',
+    async run({ open }) {
+      const { page } = await open();
+      await importJSON(page, STANDBY);
+      await node(page, 'ingress').click();
+      const fields = () => page.evaluate(() => [...document.querySelectorAll('#insp [data-k]')].map((el) => el.dataset.k).join());
+      assert.equal(await fields(), 'strategy,primary,standby,failover');
+      const choice = (k) => page.evaluate((k) => { const el = document.querySelector(`#insp [data-k="${k}"]`); return { value: el.value, options: [...el.options].map((o) => o.textContent) }; }, k);
+      assert.deepEqual(await choice('primary'), { value: 'cacheA', options: ['Not selected', 'Cache A', 'Cache B'] });
+      assert.deepEqual(await choice('standby'), { value: 'cacheB', options: ['Not selected', 'Cache A', 'Cache B'] });
+      assert.deepEqual(await roleLabels(page), { cacheA: 'primary', cacheB: 'standby' });
+      const counts = async () => { const l = await live(page); return [l['Cache A · primary'], l['Cache B · standby']]; };
+      await stepTo(page, 59.9, 'ingress');
+      assert.deepEqual(await counts(), ['30 requests', '0 requests'], 'healthy: the standby receives none');
+      await stepTo(page, 119.9, 'ingress');
+      assert.deepEqual(await counts(), ['30 requests', '30 requests'], 'primary offline: new requests go to the standby');
+      assert.deepEqual(await roleLabels(page), { cacheA: 'off', cacheB: 'standby' });
+      await stepTo(page, 179.9, 'ingress');
+      assert.deepEqual(await counts(), ['60 requests', '30 requests'], 'restored: new requests go to the primary again');
+      // Choosing the standby's node as primary swaps the roles: the two stay distinct.
+      await page.locator('#insp [data-k="primary"]').selectOption('cacheB');
+      assert.deepEqual([(await choice('primary')).value, (await choice('standby')).value], ['cacheB', 'cacheA']);
+      let back = await exported(page);
+      assert.deepEqual(back.nodes.find((n) => n.id === 'ingress').p, { ...STANDBY.nodes.find((n) => n.id === 'ingress').p, primary: 'cacheB', standby: 'cacheA' });
+      // A saved and reopened scenario keeps the roles; so does a moved card.
+      await importJSON(page, back);
+      const before = await exported(page);
+      const box = await node(page, 'cacheB').boundingBox();
+      await page.mouse.move(box.x + 40, box.y + 20); await page.mouse.down();
+      await page.mouse.move(box.x + 40, box.y - 300, { steps: 8 }); await page.mouse.up();   // Cache B now sits above Cache A
+      back = await exported(page);
+      assert.ok(back.nodes[3].y < before.nodes[2].y, 'the card moved above Cache A');
+      assert.deepEqual([back.nodes[1].p.primary, back.nodes[1].p.standby], ['cacheB', 'cacheA']);
+      // A role whose call was deleted stays as written and shows as missing until the user picks another node.
+      const edge = await page.evaluate(() => window.__drylay.G.edges.find((e) => e.from === 'ingress' && e.to === 'cacheA').id);
+      await page.locator(`#edges .edge[data-id="${edge}"] .hit`).click({ force: true });
+      await page.locator('#insp [data-act="del"]').click();
+      await node(page, 'ingress').click();
+      assert.deepEqual(await choice('standby'), { value: 'cacheA', options: ['Not selected', 'Missing destination: Cache A', 'Cache B'] });
+      assert.equal((await exported(page)).nodes[1].p.standby, 'cacheA');
+    },
+  },
+  {
+    name: 'switching a router to primary / standby fills both roles once with two different destinations',
+    async run({ open }) {
+      const { page } = await open();
+      const graph = T.exportScenario(T.template('gateway', 'h')), router = graph.nodes.find((n) => n.type === 'router');
+      await importJSON(page, graph);
+      await node(page, router.id).click();
+      await page.locator('#insp [data-k="strategy"]').selectOption('standby');
+      const kids = graph.edges.filter((e) => e.from === router.id).map((e) => e.to);
+      const p = (await exported(page)).nodes.find((n) => n.id === router.id).p;
+      assert.deepEqual([p.strategy, p.primary, p.standby], ['standby', kids[0], kids[1]]);
+    },
+  },
   {
     name: 'through the inspector: a delay edit and a new call during service keep the run, one request in service and one waiting',
     async run({ open }) {

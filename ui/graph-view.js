@@ -18,6 +18,10 @@ function roleLabel(role) {
     case 'big': return [tr('large', 'большая'), tr('Large model handles the remaining requests and escalations from the small model', 'Большая модель: остальные запросы и эскалации с малой')];
     case 'spare': return [tr('spare', 'резерв'), tr('Standby receives traffic when the first or last destination fails', 'Резерв: трафик пойдёт сюда, только если упадёт крайний выход')];
     case 'off': return [tr('off', 'нет'), tr('Unavailable. The cascade skips this destination', 'Недоступна: каскад её пропускает')];
+    case 'primary': return [tr('primary', 'основной'), tr('Primary destination: receives every new request while it is available', 'Основной узел: получает все новые запросы, пока доступен')];
+    case 'standby': return [tr('standby', 'резервный'), tr('Standby destination: receives new requests while the primary is unavailable', 'Резервный узел: получает новые запросы, пока основной недоступен')];
+    case 'unused': return [tr('unused', 'не используется'), tr('Neither primary nor standby. Primary / standby routing sends nothing here', 'Ни основной, ни резервный: сюда запросы не идут')];
+    case 'down': return [tr('off', 'нет'), tr('Unavailable. New requests go to the other role', 'Недоступен: новые запросы идут на другой узел')];
     default: return [percent(100), tr('Only available destination. All requests go here without escalation', 'Единственный доступный выход: сюда идут все запросы, без эскалации')];
   }
 }
@@ -29,7 +33,7 @@ function idleText(n) {
   switch (kindOf(n.type)) {
     case 'source': return (p.klass === 'batch' ? tr('batch, ', 'пакетные, ') : '') + `${rate(p.rps)} rps` + (p.profile === 'day' ? tr(' at peak', ' в пике') : '') + message(', {0} → {1} tok', ', {0} → {1} ток.', num(p.prompt), num(p.out));
     case 'gateway': return p.limit > 0 ? message('{0} rps limit', 'лимит {0} rps', num(p.limit)) : tr('no rate limit', 'без лимита');
-    case 'router': return { rr: tr('round robin', 'по кругу'), least: tr('least loaded', 'наименее загруженный'), affinity: tr('prefix and session affinity', 'по префиксу и сессии'), cascade: message('cascade, {0}% to small', 'каскад, {0} % на малую', num(p.easyPct)) }[p.strategy];
+    case 'router': return { rr: tr('round robin', 'по кругу'), least: tr('least loaded', 'наименее загруженный'), affinity: tr('prefix and session affinity', 'по префиксу и сессии'), cascade: message('cascade, {0}% to small', 'каскад, {0} % на малую', num(p.easyPct)), standby: tr('primary / standby', 'основной и резервный') }[p.strategy];
     case 'agent': return message('{0} steps/request', '{0} шагов на запрос', num(p.steps));
     case 'llm': return message('{0} slots, {1}/hour', '{0} запросов, {1} в час', num(p.maxSeqs), usd(p.costHour));
     case 'api': return message('{0} in, {1} out / 1M tok', '{0} и {1} за млн ток.', usd(p.priceIn), usd(p.priceOut));
@@ -127,6 +131,11 @@ function createGraphView(ctx) {
   function cascadeRoles() {                  // подписи на стрелках каскада: роль по движку с учётом того, какие узлы сейчас доступны
     const m = new Map(), sim = session.sim;
     for (const n of graph().nodes) {
+      if (n.type === 'router' && n.p.strategy === 'standby') {
+        const r = sim.standbyRoles(n.id);
+        for (const e of sim.kids(n.id)) m.set(e.id, roleLabel(e !== r.primary && e !== r.standby ? 'unused' : !sim.routeInfo(e.to).available ? 'down' : e === r.primary ? 'primary' : 'standby'));
+        continue;
+      }
       if (n.type !== 'router' || n.p.strategy !== 'cascade') continue;
       const r = sim.cascadeRoles(n.id), ok = new Set(r ? r.healthy.map((e) => e.id) : []);
       for (const e of sim.kids(n.id)) m.set(e.id, roleLabel(!ok.has(e.id) ? 'off' : r.small === r.big ? 'only' : e === r.small ? 'small' : e === r.big ? 'big' : 'spare'));

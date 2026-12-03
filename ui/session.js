@@ -9,7 +9,7 @@ const { STEP } = require('../sim.js');
 // session. Every family shares the first set; each family adds what its card and inspector show.
 const shared = (r) => ({
   down: r.down, slow: r.slow, asleep: r.asleep, waking: r.waking, loadingUntil: r.loadingUntil,
-  spikeUntil: r.spikeUntil, bust: r.bust, bloat: r.bloat, rateIn: r.rateIn, rateErr: r.rateErr, cost: r.cost,
+  spikeUntil: r.spikeUntil, bust: r.bust, bloat: r.bloat, rateIn: r.rateIn, rateErr: r.rateErr, cost: r.cost, received: r.nIn,
 });
 const hits = (r) => ({ sHit: r.sHit, sLook: r.sLook });
 const prompts = (r) => ({ tokRate: r.tokRate, sPrompt: r.sPrompt, sCached: r.sCached });

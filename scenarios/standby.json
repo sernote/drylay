@@ -1,0 +1,423 @@
+{
+ "dir": "h",
+ "basis": "assumed",
+ "cfg": {
+  "thr": 75
+ },
+ "events": [
+  {
+   "t": 60,
+   "do": "kill",
+   "node": "cacheA"
+  },
+  {
+   "t": 120,
+   "do": "restore",
+   "node": "cacheA"
+  }
+ ],
+ "nodes": [
+  {
+   "id": "clients",
+   "type": "source",
+   "name": "Clients",
+   "x": 40,
+   "y": 520,
+   "p": {
+    "rps": 0.5,
+    "prompt": 500,
+    "sharedPct": 70,
+    "prefixes": 20,
+    "out": 20,
+    "profile": "flat",
+    "nightPct": 15,
+    "klass": "interactive",
+    "timeout": 60,
+    "deadline": 1800
+   },
+   "trace": [
+    { "t": 1, "prompt": 500, "out": 20 },
+    { "t": 3, "prompt": 500, "out": 20 },
+    { "t": 5, "prompt": 500, "out": 20 },
+    { "t": 7, "prompt": 500, "out": 20 },
+    { "t": 9, "prompt": 500, "out": 20 },
+    { "t": 11, "prompt": 500, "out": 20 },
+    { "t": 13, "prompt": 500, "out": 20 },
+    { "t": 15, "prompt": 500, "out": 20 },
+    { "t": 17, "prompt": 500, "out": 20 },
+    { "t": 19, "prompt": 500, "out": 20 },
+    { "t": 21, "prompt": 500, "out": 20 },
+    { "t": 23, "prompt": 500, "out": 20 },
+    { "t": 25, "prompt": 500, "out": 20 },
+    { "t": 27, "prompt": 500, "out": 20 },
+    { "t": 29, "prompt": 500, "out": 20 },
+    { "t": 31, "prompt": 500, "out": 20 },
+    { "t": 33, "prompt": 500, "out": 20 },
+    { "t": 35, "prompt": 500, "out": 20 },
+    { "t": 37, "prompt": 500, "out": 20 },
+    { "t": 39, "prompt": 500, "out": 20 },
+    { "t": 41, "prompt": 500, "out": 20 },
+    { "t": 43, "prompt": 500, "out": 20 },
+    { "t": 45, "prompt": 500, "out": 20 },
+    { "t": 47, "prompt": 500, "out": 20 },
+    { "t": 49, "prompt": 500, "out": 20 },
+    { "t": 51, "prompt": 500, "out": 20 },
+    { "t": 53, "prompt": 500, "out": 20 },
+    { "t": 55, "prompt": 500, "out": 20 },
+    { "t": 57, "prompt": 500, "out": 20 },
+    { "t": 59, "prompt": 500, "out": 20 },
+    { "t": 61, "prompt": 500, "out": 20 },
+    { "t": 63, "prompt": 500, "out": 20 },
+    { "t": 65, "prompt": 500, "out": 20 },
+    { "t": 67, "prompt": 500, "out": 20 },
+    { "t": 69, "prompt": 500, "out": 20 },
+    { "t": 71, "prompt": 500, "out": 20 },
+    { "t": 73, "prompt": 500, "out": 20 },
+    { "t": 75, "prompt": 500, "out": 20 },
+    { "t": 77, "prompt": 500, "out": 20 },
+    { "t": 79, "prompt": 500, "out": 20 },
+    { "t": 81, "prompt": 500, "out": 20 },
+    { "t": 83, "prompt": 500, "out": 20 },
+    { "t": 85, "prompt": 500, "out": 20 },
+    { "t": 87, "prompt": 500, "out": 20 },
+    { "t": 89, "prompt": 500, "out": 20 },
+    { "t": 91, "prompt": 500, "out": 20 },
+    { "t": 93, "prompt": 500, "out": 20 },
+    { "t": 95, "prompt": 500, "out": 20 },
+    { "t": 97, "prompt": 500, "out": 20 },
+    { "t": 99, "prompt": 500, "out": 20 },
+    { "t": 101, "prompt": 500, "out": 20 },
+    { "t": 103, "prompt": 500, "out": 20 },
+    { "t": 105, "prompt": 500, "out": 20 },
+    { "t": 107, "prompt": 500, "out": 20 },
+    { "t": 109, "prompt": 500, "out": 20 },
+    { "t": 111, "prompt": 500, "out": 20 },
+    { "t": 113, "prompt": 500, "out": 20 },
+    { "t": 115, "prompt": 500, "out": 20 },
+    { "t": 117, "prompt": 500, "out": 20 },
+    { "t": 119, "prompt": 500, "out": 20 },
+    { "t": 121, "prompt": 500, "out": 20 },
+    { "t": 123, "prompt": 500, "out": 20 },
+    { "t": 125, "prompt": 500, "out": 20 },
+    { "t": 127, "prompt": 500, "out": 20 },
+    { "t": 129, "prompt": 500, "out": 20 },
+    { "t": 131, "prompt": 500, "out": 20 },
+    { "t": 133, "prompt": 500, "out": 20 },
+    { "t": 135, "prompt": 500, "out": 20 },
+    { "t": 137, "prompt": 500, "out": 20 },
+    { "t": 139, "prompt": 500, "out": 20 },
+    { "t": 141, "prompt": 500, "out": 20 },
+    { "t": 143, "prompt": 500, "out": 20 },
+    { "t": 145, "prompt": 500, "out": 20 },
+    { "t": 147, "prompt": 500, "out": 20 },
+    { "t": 149, "prompt": 500, "out": 20 },
+    { "t": 151, "prompt": 500, "out": 20 },
+    { "t": 153, "prompt": 500, "out": 20 },
+    { "t": 155, "prompt": 500, "out": 20 },
+    { "t": 157, "prompt": 500, "out": 20 },
+    { "t": 159, "prompt": 500, "out": 20 },
+    { "t": 161, "prompt": 500, "out": 20 },
+    { "t": 163, "prompt": 500, "out": 20 },
+    { "t": 165, "prompt": 500, "out": 20 },
+    { "t": 167, "prompt": 500, "out": 20 },
+    { "t": 169, "prompt": 500, "out": 20 },
+    { "t": 171, "prompt": 500, "out": 20 },
+    { "t": 173, "prompt": 500, "out": 20 },
+    { "t": 175, "prompt": 500, "out": 20 },
+    { "t": 177, "prompt": 500, "out": 20 },
+    { "t": 179, "prompt": 500, "out": 20 }
+   ]
+  },
+  {
+   "id": "ingress",
+   "type": "router",
+   "name": "Ingress",
+   "x": 300,
+   "y": 520,
+   "p": {
+    "strategy": "standby",
+    "primary": "cacheA",
+    "standby": "cacheB",
+    "easyPct": 70,
+    "escalatePct": 10,
+    "spill": true,
+    "spillGap": 0,
+    "spillRatio": 0,
+    "burst": true,
+    "failover": true
+   }
+  },
+  {
+   "id": "cacheA",
+   "type": "router",
+   "name": "Cache A",
+   "x": 560,
+   "y": 380,
+   "p": {
+    "strategy": "affinity",
+    "easyPct": 70,
+    "escalatePct": 10,
+    "spill": true,
+    "spillGap": 0,
+    "spillRatio": 0,
+    "burst": true,
+    "failover": true
+   }
+  },
+  {
+   "id": "cacheB",
+   "type": "router",
+   "name": "Cache B",
+   "x": 560,
+   "y": 660,
+   "p": {
+    "strategy": "affinity",
+    "easyPct": 70,
+    "escalatePct": 10,
+    "spill": true,
+    "spillGap": 0,
+    "spillRatio": 0,
+    "burst": true,
+    "failover": true
+   }
+  },
+  {
+   "id": "model1",
+   "type": "llm",
+   "name": "Model-1",
+   "x": 860,
+   "y": 20,
+   "p": {
+    "maxSeqs": 32,
+    "queueMax": 64,
+    "prefillTps": 12000,
+    "decodeTps": 60,
+    "batchPenalty": 2,
+    "cacheK": 400,
+    "warmup": 30,
+    "costHour": 5,
+    "billing": "hour",
+    "sleepAfter": 0,
+    "batchCap": 50
+   }
+  },
+  {
+   "id": "model2",
+   "type": "llm",
+   "name": "Model-2",
+   "x": 860,
+   "y": 150,
+   "p": {
+    "maxSeqs": 32,
+    "queueMax": 64,
+    "prefillTps": 12000,
+    "decodeTps": 60,
+    "batchPenalty": 2,
+    "cacheK": 400,
+    "warmup": 30,
+    "costHour": 5,
+    "billing": "hour",
+    "sleepAfter": 0,
+    "batchCap": 50
+   }
+  },
+  {
+   "id": "model3",
+   "type": "llm",
+   "name": "Model-3",
+   "x": 860,
+   "y": 280,
+   "p": {
+    "maxSeqs": 32,
+    "queueMax": 64,
+    "prefillTps": 12000,
+    "decodeTps": 60,
+    "batchPenalty": 2,
+    "cacheK": 400,
+    "warmup": 30,
+    "costHour": 5,
+    "billing": "hour",
+    "sleepAfter": 0,
+    "batchCap": 50
+   }
+  },
+  {
+   "id": "model4",
+   "type": "llm",
+   "name": "Model-4",
+   "x": 860,
+   "y": 410,
+   "p": {
+    "maxSeqs": 32,
+    "queueMax": 64,
+    "prefillTps": 12000,
+    "decodeTps": 60,
+    "batchPenalty": 2,
+    "cacheK": 400,
+    "warmup": 30,
+    "costHour": 5,
+    "billing": "hour",
+    "sleepAfter": 0,
+    "batchCap": 50
+   }
+  },
+  {
+   "id": "model5",
+   "type": "llm",
+   "name": "Model-5",
+   "x": 860,
+   "y": 540,
+   "p": {
+    "maxSeqs": 32,
+    "queueMax": 64,
+    "prefillTps": 12000,
+    "decodeTps": 60,
+    "batchPenalty": 2,
+    "cacheK": 400,
+    "warmup": 30,
+    "costHour": 5,
+    "billing": "hour",
+    "sleepAfter": 0,
+    "batchCap": 50
+   }
+  },
+  {
+   "id": "model6",
+   "type": "llm",
+   "name": "Model-6",
+   "x": 860,
+   "y": 670,
+   "p": {
+    "maxSeqs": 32,
+    "queueMax": 64,
+    "prefillTps": 12000,
+    "decodeTps": 60,
+    "batchPenalty": 2,
+    "cacheK": 400,
+    "warmup": 30,
+    "costHour": 5,
+    "billing": "hour",
+    "sleepAfter": 0,
+    "batchCap": 50
+   }
+  },
+  {
+   "id": "model7",
+   "type": "llm",
+   "name": "Model-7",
+   "x": 860,
+   "y": 800,
+   "p": {
+    "maxSeqs": 32,
+    "queueMax": 64,
+    "prefillTps": 12000,
+    "decodeTps": 60,
+    "batchPenalty": 2,
+    "cacheK": 400,
+    "warmup": 30,
+    "costHour": 5,
+    "billing": "hour",
+    "sleepAfter": 0,
+    "batchCap": 50
+   }
+  },
+  {
+   "id": "model8",
+   "type": "llm",
+   "name": "Model-8",
+   "x": 860,
+   "y": 930,
+   "p": {
+    "maxSeqs": 32,
+    "queueMax": 64,
+    "prefillTps": 12000,
+    "decodeTps": 60,
+    "batchPenalty": 2,
+    "cacheK": 400,
+    "warmup": 30,
+    "costHour": 5,
+    "billing": "hour",
+    "sleepAfter": 0,
+    "batchCap": 50
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "clients",
+   "to": "ingress"
+  },
+  {
+   "from": "ingress",
+   "to": "cacheA"
+  },
+  {
+   "from": "ingress",
+   "to": "cacheB"
+  },
+  {
+   "from": "cacheA",
+   "to": "model1"
+  },
+  {
+   "from": "cacheA",
+   "to": "model2"
+  },
+  {
+   "from": "cacheA",
+   "to": "model3"
+  },
+  {
+   "from": "cacheA",
+   "to": "model4"
+  },
+  {
+   "from": "cacheA",
+   "to": "model5"
+  },
+  {
+   "from": "cacheA",
+   "to": "model6"
+  },
+  {
+   "from": "cacheA",
+   "to": "model7"
+  },
+  {
+   "from": "cacheA",
+   "to": "model8"
+  },
+  {
+   "from": "cacheB",
+   "to": "model1"
+  },
+  {
+   "from": "cacheB",
+   "to": "model2"
+  },
+  {
+   "from": "cacheB",
+   "to": "model3"
+  },
+  {
+   "from": "cacheB",
+   "to": "model4"
+  },
+  {
+   "from": "cacheB",
+   "to": "model5"
+  },
+  {
+   "from": "cacheB",
+   "to": "model6"
+  },
+  {
+   "from": "cacheB",
+   "to": "model7"
+  },
+  {
+   "from": "cacheB",
+   "to": "model8"
+  }
+ ]
+}

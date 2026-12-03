@@ -14,13 +14,19 @@
 const ACTIONS = Object.freeze(['slow', 'flush', 'spike', 'bust', 'bloat']);
 const DEFAULT_ACTIONS = Object.freeze(['slow']);
 
+// A field with ref names another node of the scenario by its ID: a string, '' when no node is named. ref says which
+// node it may name; the scenario keeps the ID, so moving or renaming the node keeps the reference.
 // A number is limited to [min, max]; without them, to [0, 1e9].
 const clamp = (v, f) => Math.min(f.max != null ? f.max : 1e9, Math.max(f.min != null ? f.min : 0, v));
 const isText = (v) => (typeof v === 'string' && v !== '') || (Array.isArray(v) && v.length === 2 && v.every((s) => typeof s === 'string'));
 const frozen = (v) => (Array.isArray(v) ? Object.freeze(v.map(frozen)) : v);
 const shown = (v) => (typeof v === 'string' ? JSON.stringify(v) : v === null ? 'null' : typeof v);
 
+// The kinds of node a reference field may name: 'child', a node this one calls.
+const REF_KINDS = Object.freeze(['child']);
+
 function validDefault(f) {
+  if (f.ref !== undefined) return f.def === '';
   if (f.bool) return typeof f.def === 'boolean';
   if (f.options) return Array.isArray(f.options) && f.options.some((o) => Array.isArray(o) && o[0] === f.def);
   return typeof f.def === 'number' && Number.isFinite(f.def) && clamp(f.def, f) === f.def;
@@ -40,6 +46,7 @@ function createType(def) {
     if (keys.has(f.k)) fail(`field "${f.k}" repeats an earlier field`);
     keys.add(f.k);
     if (!isText(f.label)) fail(`field "${f.k}" has no label`);
+    if (f.ref !== undefined && !REF_KINDS.includes(f.ref)) fail(`field "${f.k}": unknown ref ${shown(f.ref)}. Known: ${REF_KINDS.join(', ')}`);
     if (!validDefault(f)) fail(`field "${f.k}" has an invalid default ${shown(f.def)}`);
     if (f.calibration !== undefined && typeof f.calibration !== 'boolean') fail(`field "${f.k}": calibration must be true or false`);
     return Object.freeze(Object.fromEntries(Object.entries(f).map(([k, v]) => [k, frozen(v)])));
