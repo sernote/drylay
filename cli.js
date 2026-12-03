@@ -40,6 +40,7 @@ const agentFormat = require('./cli/agent-format.js');
 const { makeRecipe } = require('./cli/recipe.js');
 const { renderHelp } = require('./cli/help.js');
 const { program } = require('./cli/program.js');
+const shareLink = require('./cli/share.js');
 function currentEdition() {
   if (fs.existsSync(path.join(__dirname, 'build.js'))) return require('./build.js').sourceEdition(__dirname);
   return require('./edition.js');
@@ -678,6 +679,39 @@ function cmdCase(pos, opt, agent) {
   die(msg("Commands: case list, case run <directory or bundled slug>, case record <directory>, case check [cases], case new <directory> --from <scenario>"));
 }
 
+// share: the link the editor of this edition opens. stdout holds the link alone; what it does not carry, or carries
+// for anyone who has it, goes to stderr. The link is written to -o only if that is not the scenario.
+const TOO_LARGE = {
+  nodes: (n) => msg("more than {0} nodes", n), edges: (n) => msg("more than {0} edges", n), events: (n) => msg("more than {0} events", n),
+  rows: (n) => msg("more than {0} embedded trace requests", n), bytes: (n) => msg("more than {0} bytes of JSON", n), chars: (n) => msg("the link would be longer than {0} characters", n),
+};
+function cmdShare(pos, opt) {
+  if (!pos[0]) die(msg("Supply a scenario file, e.g. node cli.js share scenarios/gateway.json"), missing('scenario'));
+  let base = null;
+  if (opt.base != null) {
+    base = shareLink.checkBase(opt.base);
+    if (base == null) die(msg("--base needs an absolute http(s) address without credentials, query or fragment, e.g. https://tools.example/drylay/. Got \"{0}\".", opt.base));
+  }
+  const { g, warn } = loadMeasured(pos[0], { noTraces: true });
+  if (opt.out) opt.protectedReportInputs = [{ file: pos[0], id: identity(pos[0]) }];
+  if (base == null) {
+    const edition = currentEdition();
+    if (!edition.offlineShareBase) die(msg("The edition {0} has no web address for links. Name the address of its editor page with --base, e.g. --base https://tools.example/drylay/, or send the scenario file.", edition.editionId));
+    base = edition.offlineShareBase;
+  }
+  let made;
+  try { made = shareLink.link(T.exportScenario(g), base); } catch (e) {
+    if (!(e instanceof shareLink.ShareError)) throw e;
+    die(msg("{0} is too large for a link: {1}. Send the JSON file instead.", pos[0], TOO_LARGE[e.reason](e.limit)));
+  }
+  const notes = [...warn];
+  for (const t of made.traceFiles) notes.push(msg("Client \"{0}\" replays the trace file {1}. The link carries only its path, so the browser cannot replay it. To share the requests, embed them in the scenario as a trace array.", t.node.name, t.path));
+  if (made.embedded) notes.push(msg("The link carries {0} embedded trace requests. Anyone with the link can read them.", made.embedded));
+  if (made.href.length > 8000) notes.push(msg("If a chat cuts off this link, send the JSON file instead."));
+  for (const n of notes) console.error(n);
+  return made.href;
+}
+
 // Каталог для schema --json: те же таблицы команд, нод и метрик, по которым CLI проверяет ввод, с подписями на языке вывода
 const catalog = () => ({
   operations: OPERATIONS, types: T.TYPES,
@@ -799,7 +833,7 @@ function cmdCheck(pos, opt, agent) {
 
 const help = () => renderHelp(OPERATIONS, GLOBAL, LANGUAGE);
 
-const CMDS = { case: cmdCase, run: cmdRun, compare: cmdCompare, sweep: cmdSweep, capacity: cmdCapacity, calibrate: cmdCalibrate, backtest: cmdBacktest, schema: cmdSchema, init: cmdInit, check: cmdCheck };
+const CMDS = { case: cmdCase, run: cmdRun, compare: cmdCompare, sweep: cmdSweep, capacity: cmdCapacity, calibrate: cmdCalibrate, backtest: cmdBacktest, share: cmdShare, schema: cmdSchema, init: cmdInit, check: cmdCheck };
 
 /* ---------- --format agent-v1 ---------- */
 // Явная пара --format agent-v1 включает ответ одним JSON и для ошибок. Сначала без чтения файлов отказываем командам,

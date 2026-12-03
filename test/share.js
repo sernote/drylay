@@ -46,3 +46,178 @@ test('graph size limits apply before creating a link or handing it to the editor
   const fragment = '#s=1j.' + Buffer.from(JSON.stringify(graph)).toString('base64url');
   await assert.rejects(share.decode(fragment), /large|больш/);
 });
+
+// ---------- drylay share: the same link from the command line ----------
+// The CLI writes the fragment the editor reads: ui/share.js decodes it, and refuses or accepts a scenario where the CLI
+// does. The page is not part of the npm archive, so the CLI carries its own writer; these probes keep the two in step.
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { privateEdition } = require('./private-node.js');
+
+const repo = path.join(__dirname, '..');
+const CLI = path.join(repo, 'cli.js');
+const OFFICIAL = 'https://drylay.tech/'; // rename: keep
+const temps = [];
+const temp = () => { const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'drylay-share-'))); temps.push(dir); return dir; };
+process.on('exit', () => { for (const dir of temps) fs.rmSync(dir, { recursive: true, force: true }); });
+const cliShare = (args, { cwd = temp(), lang = 'en', cli = CLI } = {}) => {
+  const r = spawnSync(process.execPath, [cli, 'share', ...args], { cwd, encoding: 'utf8', env: { ...process.env, DRYLAY_LANG: lang } });
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr, cwd };
+};
+const writeJSON = (dir, name, value) => { const file = path.join(dir, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value)); return file; };
+// The link of a successful share: one line on stdout, the edition address and the fragment the editor reads.
+function link(r, base = OFFICIAL) {
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^\S+\n$/, 'standard output holds the link alone');
+  const href = r.stdout.trim();
+  assert.ok(href.startsWith(base + '#s=1'), href.slice(0, 80));
+  return new URL(href).hash;
+}
+const loaded = (file) => exportScenario(require('../cli.js').loadScenario(file, { noTraces: true }).g);
+
+test('share prints a link to the official editor that the editor reads back as the same scenario', async () => {
+  const dir = temp(), g = JSON.parse(fs.readFileSync(path.join(repo, 'scenarios', 'gateway.json'), 'utf8'));
+  g.nodes[0].name = 'Команда Ω 🧪';
+  g.events = [{ t: 120, do: 'kill', node: g.nodes[1].id }];
+  const file = writeJSON(dir, 'plans/platform.json', g);
+  const r = cliShare(['plans/platform.json'], { cwd: dir });
+  const fragment = link(r);
+  assert.match(fragment, /^#s=1g\.[A-Za-z0-9_-]+$/, 'a compressible scenario is gzip-encoded');
+  const opened = await share.read(fragment);
+  assert.deepEqual(exportScenario(sanitize(opened.graph)), loaded(file));
+  assert.equal(r.stderr, '');
+  for (const lang of ['en', 'ru']) assert.equal(cliShare([file], { lang }).stdout, r.stdout, 'the link is the same in every language and directory');
+});
+
+test('a trace file stays private: the link carries its path, never its requests, and says so', async () => {
+  const dir = temp(), g = JSON.parse(fs.readFileSync(path.join(repo, 'scenarios', 'replay.json'), 'utf8'));
+  const source = g.nodes.find((n) => typeof n.trace === 'string');
+  source.trace = 'traces/secret.jsonl';
+  const secret = 'SECRET-PROMPT-PREFIX-7f3a';
+  fs.mkdirSync(path.join(dir, 'traces'));
+  fs.writeFileSync(path.join(dir, 'traces/secret.jsonl'), JSON.stringify({ t: 0, prompt_tokens: 10, completion_tokens: 5, prefix: secret }) + '\n');
+  const file = writeJSON(dir, 'replay.json', g);
+  for (const trace of [true, false]) {
+    if (!trace) fs.rmSync(path.join(dir, 'traces'), { recursive: true });
+    const r = cliShare([file], { cwd: dir }), opened = await share.read(link(r));
+    assert.equal(opened.text.includes(secret), false, 'no request of the file is in the link');
+    assert.equal(opened.graph.nodes.find((n) => n.id === source.id).trace, 'traces/secret.jsonl');
+    assert.match(r.stderr, /traces\/secret\.jsonl/);
+    assert.match(r.stderr, /path/i);
+  }
+  const ru = cliShare([file], { cwd: dir, lang: 'ru' });
+  assert.equal(ru.status, 0, ru.stderr);
+  assert.match(ru.stderr, /traces\/secret\.jsonl/);
+});
+
+test('requests embedded in the scenario travel with the link, and share says how many', async () => {
+  const dir = temp(), g = JSON.parse(fs.readFileSync(path.join(repo, 'scenarios', 'gateway.json'), 'utf8'));
+  g.nodes[0].trace = [{ t: 0, prompt: 100, out: 10, shared: 20, prefix: 'π' }, { t: 1, prompt: 200, out: 20, session: 's1' }];
+  const file = writeJSON(dir, 'embedded.json', g), r = cliShare([file]);
+  const opened = await share.read(link(r));
+  assert.deepEqual(exportScenario(sanitize(opened.graph)).nodes[0].trace, loaded(file).nodes[0].trace);
+  assert.match(r.stderr, /\b2\b.*embedded/);
+});
+
+// A scenario of a given size, every element valid for the loader, so the scenario the CLI encodes is the one given.
+// noise gives each request a session ID of that many pseudo-random characters, which gzip cannot shorten much.
+function noisy(length, seed) {
+  let x = seed * 2654435761 % 4294967296, out = '';
+  for (let i = 0; i < length; i++) { x = (x * 1664525 + 1013904223) % 4294967296; out += 'abcdefghijklmnopqrstuvwxyz0123456789'[x % 36]; }
+  return out;
+}
+function sized({ nodes = 3, edges = 1, events = 0, rows = 0, session = '', noise = 0 } = {}) {
+  const ids = Array.from({ length: nodes }, (_, i) => 'n' + i);
+  const pairs = [];
+  for (let i = 1; i < nodes && pairs.length < edges; i++) for (let j = i + 1; j < nodes && pairs.length < edges; j++) pairs.push({ from: ids[i], to: ids[j] });
+  if (pairs.length < edges) throw new Error('not enough nodes for the edges');
+  return { dir: 'h', basis: 'assumed', cfg: { thr: 70 },
+    events: Array.from({ length: events }, (_, i) => ({ t: i, do: 'kill', node: ids[1] })),
+    nodes: ids.map((id, i) => (i === 0 ? { id, type: 'source', name: 'Client', x: 0, y: 0, p: {}, trace: Array.from({ length: rows }, (_, t) => ({ t: 0, prompt: 1, out: 1, ...(session ? { session: session + t } : noise ? { session: noisy(noise, t + 1) } : {}) })) }
+      : { id, type: 'service', name: 'S' + i, x: i, y: 0, p: {} })),
+    edges: pairs };
+}
+// The editor's writer and the CLI accept and refuse the same scenarios at each limit of a link.
+test('share refuses a scenario at the same limits as the editor, with a reason, and accepts the largest allowed', async () => {
+  const dir = temp();
+  const cases = [['nodes', { nodes: 256 }, { nodes: 257 }], ['edges', { nodes: 34, edges: 512 }, { nodes: 34, edges: 513 }],
+    ['events', { events: 4096 }, { events: 4097 }], ['rows', { rows: 32768 }, { rows: 32769 }],
+    ['bytes', { rows: 9000, session: 'x'.repeat(60) }, { rows: 12000, session: 'x'.repeat(80) }],
+    ['chars', { rows: 1000, noise: 60 }, { rows: 3000, noise: 60 }]];
+  for (const [name, fits, over] of cases) {
+    for (const [shape, expected] of [[fits, true], [over, false]]) {
+      const file = writeJSON(dir, `${name}-${expected}.json`, sized(shape)), graph = loaded(file);
+      const editor = await share.encode(graph).then(() => true, (e) => { assert.match(e.message, /too large/); return false; });
+      assert.equal(editor, expected, `the editor ${expected ? 'accepts' : 'refuses'} ${name}`);
+      const r = cliShare([file]);
+      assert.equal(r.status === 0, expected, `${name}: ${r.stderr}`);
+      if (expected) assert.deepEqual(exportScenario(sanitize((await share.read(link(r))).graph)), graph, name);
+      else {
+        assert.equal(r.stdout, '');
+        assert.equal(r.status, 2);
+        assert.match(r.stderr, /^Error: .*too large for a link.*JSON/, name);
+      }
+    }
+  }
+});
+
+test('a private edition links to its own address, or asks for --base when it has none', async () => {
+  const base = 'https://tools.example/drylay/';
+  const named = privateEdition({ args: ['--edition', 'acme', '--share-base', base] }), bare = privateEdition({ args: ['--edition', 'bare'] });
+  try {
+    const file = path.join(repo, 'scenarios', 'gateway.json');
+    await share.read(link(cliShare([file], { cli: path.join(named.dir, 'cli.js') }), base));
+    for (const lang of ['en', 'ru']) {
+      const none = cliShare([file], { cli: path.join(bare.dir, 'cli.js'), lang });
+      assert.deepEqual([none.status, none.stdout], [2, '']);
+      assert.match(none.stderr, /bare/);
+      assert.match(none.stderr, /--base/);
+    }
+    const own = 'http://localhost:8080/tools/drylay/';
+    await share.read(link(cliShare([file, '--base', own], { cli: path.join(bare.dir, 'cli.js') }), own));
+    // The official command line takes another address too: a copy of the page served by a team.
+    link(cliShare([file, '--base', own]), own);
+  } finally { named.remove(); bare.remove(); }
+});
+
+test('--base takes an absolute http(s) address without credentials, query or fragment', () => {
+  const file = path.join(repo, 'scenarios', 'gateway.json');
+  for (const bad of ['tools.example/drylay/', 'file:///tmp/drylay.html', 'https://user:pw@tools.example/', 'https://tools.example/?x=1', 'https://tools.example/#s', 'ftp://tools.example/']) {
+    const r = cliShare([file, '--base', bad]);
+    assert.deepEqual([r.status, r.stdout], [2, ''], bad);
+    assert.match(r.stderr, /^Error: --base needs an absolute http\(s\) address/, bad);
+  }
+});
+
+test('share -o writes the link to a new file and never over the scenario it reads', () => {
+  const dir = temp(), file = path.join(dir, 'platform.json');
+  fs.copyFileSync(path.join(repo, 'scenarios', 'gateway.json'), file);
+  const before = fs.readFileSync(file);
+  const r = cliShare([file, '-o', 'link.txt'], { cwd: dir });
+  assert.deepEqual([r.status, r.stdout], [0, 'Wrote link.txt\n'], r.stderr);
+  assert.equal(fs.readFileSync(path.join(dir, 'link.txt'), 'utf8'), cliShare([file]).stdout);
+  for (const out of [file, 'platform.json', './platform.json']) {
+    const same = cliShare([file, '-o', out], { cwd: dir });
+    assert.equal(same.status, 2, out);
+    assert.match(same.stderr, /input/, out);
+  }
+  fs.symlinkSync(file, path.join(dir, 'alias.json'));
+  assert.equal(cliShare([file, '-o', 'alias.json'], { cwd: dir }).status, 2, 'nor through a link to it');
+  assert.ok(fs.readFileSync(file).equals(before), 'the scenario keeps its bytes');
+});
+
+test('share reports a missing file, a missing argument, a node type this build lacks and the agent format as errors', () => {
+  const dir = temp();
+  assert.match(cliShare([]).stderr, /^Error: .*share scenarios\/gateway\.json/);
+  assert.match(cliShare(['nope.json']).stderr, /^Error: Could not read file nope\.json/);
+  const g = JSON.parse(fs.readFileSync(path.join(repo, 'scenarios', 'gateway.json'), 'utf8'));
+  g.nodes.push({ id: 'p1', type: 'promptlimit', name: 'Limit', x: 0, y: 0, p: {} });
+  const r = cliShare([writeJSON(dir, 'private.json', g)]);
+  assert.deepEqual([r.status, r.stdout], [2, '']);
+  assert.match(r.stderr, /promptlimit/, 'a link would drop the node, so share refuses');
+  const agent = cliShare([path.join(repo, 'scenarios', 'gateway.json'), '--format', 'agent-v1']);
+  assert.equal(agent.status, 2);
+  assert.equal(JSON.parse(agent.stdout).error.code, 'unsupported_format');
+});

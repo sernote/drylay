@@ -102,6 +102,9 @@ const OPERATIONS = freeze([
     [markdown, asJson], [{ flag: '--mark', target: msg("the scenario file, only when the backtest validates it") }],
     { usage: msg("{name} <scenario> {--obs} <file>"), text: msg("Compare simulation with observations"),
       options: msg("{--obs} <file>, {--mark}. Observations accept metrics and/or replica windows. See node cli.js schema") }),
+  op('share', msg("Print a link that opens the scenario in the browser editor of this edition. Trace files stay local: the link names their paths"), scenario,
+    [value('base', 'https://tools.example/drylay/', msg("Address of the editor page the link opens, instead of the address of this edition"))], [{ id: 'text', default: true }], [],
+    { usage: msg("{name} <scenario>"), text: msg("Print a browser link that opens the scenario"), options: msg("{--base} <address of an editor page>") }),
   // The machine catalog is for agents: the human help names the command, not these flags.
   op('schema', msg("Describe the scenario format; with --json, the operations and one topic at a time"), [],
     [{ ...json, help: false }, value('topic', 'command.capacity', msg("One topic: command.<id>, node.<type> or metric.<key>"), { help: false })], [markdown, asJson], [],

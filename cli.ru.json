@@ -542,5 +542,22 @@
   "No case directory or bundled case named {0}. Bundled cases: {1}. Run node cli.js case list for their titles.": "Нет ни папки кейса, ни встроенного кейса {0}. Встроенные кейсы: {1}. Их заголовки покажет node cli.js case list.",
   "With -o, replace an existing file. Without it, init refuses a path that is taken": "с -o заменить существующий файл; без него init не трогает занятый путь",
   "--force replaces the file named by -o. Add -o <file>, or drop --force to print the template.": "--force заменяет файл, указанный в -o. Добавьте -o <файл> или уберите --force, чтобы напечатать шаблон.",
-  "{0} already exists. Choose another file name, or add --force to replace it with the template.": "{0} уже есть. Выберите другое имя файла или добавьте --force, чтобы заменить его шаблоном."
+  "{0} already exists. Choose another file name, or add --force to replace it with the template.": "{0} уже есть. Выберите другое имя файла или добавьте --force, чтобы заменить его шаблоном.",
+  "more than {0} nodes": "больше {0} узлов",
+  "more than {0} edges": "больше {0} связей",
+  "more than {0} events": "больше {0} событий",
+  "more than {0} embedded trace requests": "больше {0} встроенных запросов трафика",
+  "more than {0} bytes of JSON": "больше {0} байт JSON",
+  "the link would be longer than {0} characters": "ссылка была бы длиннее {0} символов",
+  "Supply a scenario file, e.g. node cli.js share scenarios/gateway.json": "Укажите файл сценария, например node cli.js share scenarios/gateway.json",
+  "--base needs an absolute http(s) address without credentials, query or fragment, e.g. https://tools.example/drylay/. Got \"{0}\".": "Для --base нужен полный адрес http(s) без логина и пароля, параметров запроса и фрагмента, например https://tools.example/drylay/. Получено «{0}».",
+  "The edition {0} has no web address for links. Name the address of its editor page with --base, e.g. --base https://tools.example/drylay/, or send the scenario file.": "У редакции {0} нет веб-адреса для ссылок. Укажите адрес страницы её редактора в --base, например --base https://tools.example/drylay/, или отправьте файл сценария.",
+  "{0} is too large for a link: {1}. Send the JSON file instead.": "{0} слишком большой для ссылки: {1}. Отправьте вместо неё JSON-файл.",
+  "Client \"{0}\" replays the trace file {1}. The link carries only its path, so the browser cannot replay it. To share the requests, embed them in the scenario as a trace array.": "Клиент «{0}» воспроизводит файл трафика {1}. В ссылке только путь к нему, браузер этот трафик не воспроизведёт. Чтобы передать запросы, вставьте их в сценарий массивом trace.",
+  "The link carries {0} embedded trace requests. Anyone with the link can read them.": "В ссылке {0} встроенных запросов трафика. Их прочитает любой, у кого есть ссылка.",
+  "If a chat cuts off this link, send the JSON file instead.": "Если чат обрежет ссылку, отправьте вместо неё JSON-файл.",
+  "Print a link that opens the scenario in the browser editor of this edition. Trace files stay local: the link names their paths": "Напечатать ссылку, которая открывает сценарий в браузерном редакторе этой редакции. Файлы трафика остаются у вас: в ссылке только их пути",
+  "Address of the editor page the link opens, instead of the address of this edition": "Адрес страницы редактора, которую откроет ссылка, вместо адреса этой редакции",
+  "Print a browser link that opens the scenario": "ссылка, которая открывает сценарий в браузере",
+  "{--base} <address of an editor page>": "{--base} <адрес страницы редактора>"
 }
