@@ -6,7 +6,9 @@
 // the requests to the first healthy exit (the small model) and escalates a share of its answers to the last one.
 // What the router knows of an exit comes from ctx.routeInfo; a wake command goes to the exit's owner via ctx.wake.
 // One decision reads each exit once through info(edge) and once more after waking it; a failover attempt is a new
-// decision and reads afresh. Nothing is kept between decisions.
+// decision and reads afresh. Nothing is kept between decisions. Primary / standby sends every request to the exit
+// its primary field names while that exit is available, otherwise to the standby; failover gives the standby a second
+// attempt after a retryable error of the primary.
 const field = require('./field.js');
 const { noRetry } = require('../core/limits.js');
 const { hashStr } = require('../core/random.js');
@@ -69,10 +71,29 @@ function cascade(ctx, node, state, req, finish) {
   });
 }
 
+// Primary / standby: the exits the router's primary and standby fields name by node ID, in that order. A role that
+// names no exit of this router, or the exit the primary already names, has none. Diagram order plays no part.
+function standbyExits(ctx, node) {
+  const ks = ctx.children(node.id), primary = ks.find((e) => e.to === node.p.primary) || null;
+  const standby = ks.find((e) => e.to === node.p.standby && e !== primary) || null;
+  return { primary, standby };
+}
+// The roles for the editor and check: the configured exits and the one a new request would take now.
+function standbyRoles(ctx, node) {
+  if (node.p.strategy !== 'standby') return null;
+  const { primary, standby } = standbyExits(ctx, node);
+  const active = [primary, standby].find((e) => e && ctx.routeInfo(e.to).available) || null;
+  return { primary, standby, active };
+}
+
 function onRequest(ctx, node, state, req, finish) {
   const p = node.p; const tried = new Set(), tp0 = req.tpot; let lastErr = 'no_upstream';
   if (p.strategy === 'cascade') return cascade(ctx, node, state, req, finish);
-  const pick = () => {
+  const pick = p.strategy === 'standby' ? () => {
+    // Availability alone decides: a busy or saturated primary keeps the request. A failover attempt takes the standby.
+    const { primary, standby } = standbyExits(ctx, node);
+    return [primary, standby].find((e) => e && !tried.has(e.id) && ctx.routeInfo(e.to).available) || null;
+  } : () => {
     const seen = new Map();               // this decision's reads by exit node
     const info = (c) => { let i = seen.get(c.to); if (i === undefined) { i = ctx.routeInfo(c.to); seen.set(c.to, i); } return i; };
     const cands = ctx.children(node.id).filter((e) => !tried.has(e.id) && info(e).available);
@@ -108,19 +129,21 @@ function onRequest(ctx, node, state, req, finish) {
 
 module.exports = {
   id: 'router',
-  family: Object.freeze({ id: 'router', behavior: () => ({ onRequest, cascadeRoles }) }),
+  family: Object.freeze({ id: 'router', behavior: () => ({ onRequest, cascadeRoles, standbyRoles }) }),
   label: ['Router', 'Роутер'],
   group: ['Ingress', 'Вход'],
   icon: 'M2 9h14M7 9l4-5h5M7 9l4 5h5',
   actions: [],   // a router has no work of its own to slow down
   fields: [
-    field('strategy', ['Routing strategy', 'Стратегия'], 'least', { options: [['rr', ['Round robin', 'По кругу']], ['least', ['Least loaded', 'Наименее загруженный']], ['affinity', ['Prefix and session affinity', 'По префиксу и сессии']], ['cascade', ['Cascade (small model, then large model)', 'Каскад: малая модель, потом большая']]] }),
+    field('strategy', ['Routing strategy', 'Стратегия'], 'least', { options: [['rr', ['Round robin', 'По кругу']], ['least', ['Least loaded', 'Наименее загруженный']], ['affinity', ['Prefix and session affinity', 'По префиксу и сессии']], ['cascade', ['Cascade (small model, then large model)', 'Каскад: малая модель, потом большая']], ['standby', ['Primary / standby', 'Основной и резервный']]] }),
+    field('primary', ['Primary destination', 'Основной узел'], '', { ref: 'child', showIf: (p) => p.strategy === 'standby' }),
+    field('standby', ['Standby destination (used while the primary is offline)', 'Резервный узел (пока основной недоступен)'], '', { ref: 'child', showIf: (p) => p.strategy === 'standby' }),
     field('easyPct', ['Requests sent to small model, %', 'Запросов на малую модель, %'], 70, { min: 0, max: 100, showIf: (p) => p.strategy === 'cascade' }),
     field('escalatePct', ['Small-model requests escalated, %', 'Из них уходит на большую, %'], 10, { min: 0, max: 100, showIf: (p) => p.strategy === 'cascade' }),
     field('spill', ['Spill over when the preferred node is busy', 'Переливать на свободный узел, если свой занят'], true, { bool: true, showIf: (p) => p.strategy === 'affinity' }),
     field('spillGap', ['Early spillover load gap, requests (0 to disable)', 'Разница нагрузки для раннего перелива, запросов (0 — выкл.)'], 0, { min: 0, showIf: (p) => p.strategy === 'affinity' && p.spill }),
     field('spillRatio', ['Early spillover load ratio (0 to disable)', 'Отношение нагрузок для раннего перелива, раз (0 — выкл.)'], 0, { min: 0, showIf: (p) => p.strategy === 'affinity' && p.spill }),
-    field('burst', ['Use the external API only when local nodes are overloaded', 'Внешний API только при перегрузке своих узлов'], true, { bool: true, showIf: (p) => p.strategy !== 'cascade' }),
+    field('burst', ['Use the external API only when local nodes are overloaded', 'Внешний API только при перегрузке своих узлов'], true, { bool: true, showIf: (p) => p.strategy !== 'cascade' && p.strategy !== 'standby' }),
     field('failover', ['Try another node on error', 'При ошибке пробовать другой узел'], true, { bool: true }),
   ],
 };

@@ -107,6 +107,7 @@ const INPUT = {
   expected_number: (d) => msg("{0}: expected a number", d.target),
   override_target: (d) => msg("Invalid override \"{0}\". Use \"node.parameter=value\", \"traffic=1.5\", \"pool:@llm=6\" or \"cfg.thr=80\"", d.spec),
   node_not_found: (d) => msg("Node \"{0}\" was not found. Available: {1}. You can also select by type, e.g. @llm, @source or @router", d.selector, nameList(d.available)),
+  ambiguous_node: (d) => msg("{0}: {1} nodes are named \"{2}\". Use one of their IDs: {3}", d.target, d.ids.length, d.name, d.ids.join(', ')),
   unknown_parameter: (d) => msg("Node \"{0}\" ({1}) has no parameter {2}. Available: {3}", d.node, d.type, d.key, d.available.join(', ')),
   expected_boolean: (d) => msg("{0}: expected true or false", d.target),
   allowed_values: (d) => msg("{0}: allowed values are {1}", d.target, d.allowed.join(' | ')),
@@ -194,6 +195,16 @@ function nodeMeans(runs) {
     return m;
   });
 }
+// The primary / standby routers with each destination node's received requests averaged over the seeds; null when
+// there are none.
+function standbyMeans(runs) {
+  if (!runs[0].standby) return null;
+  const mean = (xs) => Math.round(xs.reduce((a, b) => a + b, 0) / xs.length * 100) / 100;
+  return runs[0].standby.map((r, i) => ({ ...r, exits: r.exits.map((e, j) => ({ ...e, received: mean(runs.map((x) => x.standby[i].exits[j].received)) })) }));
+}
+const ROLE = { primary: msg("primary"), standby: msg("standby"), unused: msg("unused") };
+const standbyTable = (standby) => [msg("## Primary / standby destinations"), '', msg("Requests received counts every request the node received in the window, from all its callers."), '',
+  table([msg("Node"), 'ID', msg("Role"), msg("Requests received")], standby.flatMap((r) => r.exits.map((e) => [e.name, e.node, msg("{0} of \"{1}\"", ROLE[e.role], r.name), e.received])))];
 const common = (opt) => ({ duration: dur(opt.duration), warmup: opt.warmup != null ? dur(opt.warmup, '--warmup') : null, seed: int(opt.seed, 'seed', 7), seeds: Math.max(1, int(opt.seeds, 'seeds', 5)), events: parseEvents(opt.event) });
 const table = (head, rows) => ['| ' + head.join(' | ') + ' |', '|' + head.map(() => '---').join('|') + '|', ...rows.map((r) => '| ' + r.join(' | ') + ' |')].join('\n');
 const ERRN = { 429: msg("gateway rate limit (429)"), api_429: msg("external API rate limit (429)"), queue_full: msg("queue full"), timeout: msg("timeout"), down: msg("node down"), blocked: 'guardrails', no_upstream: msg("no upstream") };
@@ -230,9 +241,9 @@ const conditionOf = (c) => ({ metric: c.k, op: c.op, threshold: c.v, unit: unitO
 /* ---------- команды ---------- */
 function cmdRun(pos, opt, agent) {
   if (!pos[0]) die(msg("Supply a scenario file, e.g. node cli.js run scenarios/gateway.json"), missing('scenario'));
-  const { g: g0, warn } = loadMeasured(pos[0]), o = common(opt), g = withSets(g0, opt.set), r = runSeeds(g, o), nodes = nodeMeans(r.runs);
-  warn.push(...eventWarn(g, o.events));
-  const doc = () => ({ command: 'run', scenario: pos[0], set: opt.set || [], duration: r.duration, warmup: r.warmup, seeds: o.seeds, basis: basisOf(g), warnings: warn, needAtLeast: r.needAtLeast, mean: r.mean, min: r.min, max: r.max, errors: r.errs, nodes, runs: r.runs.map((x) => x.s) });
+  const { g: g0, warn } = loadMeasured(pos[0]), o = common(opt), g = withSets(g0, opt.set), r = runSeeds(g, o), nodes = nodeMeans(r.runs), standby = standbyMeans(r.runs);
+  warn.push(...eventWarn(g, o.events), ...standbyProblems(g).map((x) => x.message));
+  const doc = () => ({ command: 'run', scenario: pos[0], set: opt.set || [], duration: r.duration, warmup: r.warmup, seeds: o.seeds, basis: basisOf(g), warnings: warn, needAtLeast: r.needAtLeast, mean: r.mean, min: r.min, max: r.max, errors: r.errs, nodes, ...(standby ? { standby } : {}), runs: r.runs.map((x) => x.s) });
   if (agent) return { status: 'ok', basis: basisOf(g), warnings: warn, detail: doc(),
     result: { window: windowOf(r), seeds: seedsOf(o), metrics: metricTable(KEYS, r), needAtLeast: r.needAtLeast, errors: r.errs },
     recipe: { seed: o.seed, seeds: o.seeds, windows: { run: planned(r) }, scenarios: { run: path.resolve(pos[0]) }, overrides: { run: opt.set || [] }, events: { run: o.events }, metrics: KEYS } };
@@ -243,6 +254,7 @@ function cmdRun(pos, opt, agent) {
     table([msg("Metric"), msg("Mean"), msg("Min"), msg("Max")], keys.map((k) => [M[k][0], fmtR(r, k, r.mean[k]), fmtR(r, k, r.min[k]), fmtR(r, k, r.max[k])])), '', ...(keys.includes('perReq') ? [`${quote(M.perReq[0])} — ${NOTE.perReq}.`, ''] : []), ...(r.needAtLeast ? [needNote(r, pos[0], opt.set), ''] : []), errLine(r.errs), '',
     table([msg("Node"), msg("Type"), msg("Input, rps"), msg("Errors, %"), msg("Utilization, %"), msg("Bottleneck"), msg("From cache, %"), msg("Awake, %"), msg("$ per run")],
       nodes.map((n) => [n.name, n.type, n.rps.toFixed(2), pc(n.errShare), pc(n.load), n.bind ? (n.bind === 'pre' ? 'prefill' : msg("slots")) : '—', pc(n.hit), n.awake != null && n.awake < 0.9995 ? pc(n.awake) : '—', n.cost ? n.cost.toFixed(4) : '—'])),
+    ...(standby ? ['', ...standbyTable(standby)] : []),
   ].join('\n');
 }
 
@@ -652,7 +664,7 @@ function cmdSchema(pos, opt) {
     msg("Optional: `prefix` (system prompt ID), `shared` (number of leading prompt tokens common to requests with this prefix, regardless of cache hits) and `session` (conversation ID for cached session context). The [replica-prefix-cache case](../cases/replica-prefix-cache/README.md) shows how changing the number of replicas affects cache hits."), '', msg("## Node types"), ''];
   for (const [t, d] of Object.entries(T.TYPES)) {
     L.push(`### ${t} — ${d.label}`, '', table([msg("Parameter"), msg("Description"), msg("Default"), msg("Allowed values")],
-      d.fields.map((f) => ['`' + f.k + '`', f.label, String(f.def), f.bool ? 'true | false' : f.options ? f.options.map((o) => '`' + o[0] + '` — ' + o[1]).join('; ') : msg("min {0}", f.min != null ? f.min : 0) + (f.max != null ? msg(" max {0}", f.max) : '')])), '');
+      d.fields.map((f) => ['`' + f.k + '`', f.label, f.ref !== undefined ? msg("none") : String(f.def), f.ref !== undefined ? msg("ID of a node this one calls") : f.bool ? 'true | false' : f.options ? f.options.map((o) => '`' + o[0] + '` — ' + o[1]).join('; ') : msg("min {0}", f.min != null ? f.min : 0) + (f.max != null ? msg(" max {0}", f.max) : '')])), '');
   }
   L.push(msg("## Cases"), '', msg("Each `cases/<name>/` directory contains `scenario.json`, `README.md` and `case.json`:"), '',
     msg("- `title`, `question`, `answer`: the question under test and the author's conclusion."),
@@ -687,6 +699,25 @@ function cmdInit(pos) {
   const name = pos[0]; if (!['gateway', 'rag', 'agent', 'day'].includes(name)) die(msg("Templates: gateway, rag, agent, day. Example: node cli.js init gateway -o my.json"));
   return dumpScenario(T.template(name, 'h'));
 }
+// Problems of each primary / standby router, for check and run: a role unset, a role that names no destination of the
+// router, both roles on one node, destinations that get no traffic. → [{node, message}]
+function standbyProblems(g) {
+  const out = [];
+  for (const n of g.nodes) {
+    if (kindOf(n.type) !== 'router' || n.p.strategy !== 'standby') continue;
+    const add = (message) => out.push({ node: n, message });
+    const dest = g.edges.filter((e) => e.from === n.id).map((e) => e.to), byId = (id) => g.nodes.find((m) => m.id === id);
+    for (const [k, role] of [['primary', msg("primary")], ['standby', msg("standby")]]) {
+      const v = n.p[k];
+      if (v === '') add(msg("Router \"{0}\" has no {1} destination. Select one of its destinations.", n.name, role));
+      else if (!dest.includes(v)) add(msg("Router \"{0}\": the {1} destination \"{2}\" is not a destination of this router. Requests will not go there.", n.name, role, byId(v) ? byId(v).name : v));
+    }
+    if (n.p.primary !== '' && n.p.primary === n.p.standby) add(msg("Router \"{0}\" names the same node as primary and standby. Nothing takes over when it goes down.", n.name));
+    const unused = dest.filter((id) => id !== n.p.primary && id !== n.p.standby);
+    if (unused.length) add(msg("Router \"{0}\": {1} get no traffic with primary / standby routing.", n.name, unused.map((id) => quote(byId(id).name)).join(', ')));
+  }
+  return out;
+}
 // found — замечания проверки с кодом для agent-v1, в том же порядке, что и строки отчёта
 function cmdCheck(pos, opt, agent) {
   if (!pos[0]) die(msg("Supply a scenario file"), missing('scenario'));
@@ -705,6 +736,7 @@ function cmdCheck(pos, opt, agent) {
     const mid = ks.slice(1, -1).map((x) => quote(x.name)).join(', ');
     note('cascade-middle', msg("Cascade \"{0}\" has {1} outputs. The small model is \"{2}\" and the large model is \"{3}\" in diagram order ({4}). The middle outputs ({5}) only receive traffic when an endpoint goes down. Keep two outputs or attach the middle nodes to another router.", n.name, ks.length, ks[0].name, ks[ks.length - 1].name, g.dir === 'v' ? msg("left to right") : msg("top to bottom"), mid), [n]);
   }
+  for (const x of standbyProblems(g)) note('standby-roles', x.message, [x.node]);
   for (const n of src) if (Array.isArray(n.trace)) {
     const label = n.traceFile || msg("embedded trace");
     if (n.trace.length) out.push(msg("Client \"{0}\": {1}, requests: {2}, last arrival: {3} s.", n.name, label, n.trace.length, n.trace[n.trace.length - 1].t));

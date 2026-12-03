@@ -159,6 +159,8 @@ class Simulator {
   }
   // The current roles of a cascade's exits, for the editor: answered by the node's own type when it has them.
   cascadeRoles(id) { const n = this.node(id), t = n && this.registry.get(n.type); return t && t.cascadeRoles ? t.cascadeRoles(this.ctx, id) : null; }
+  // The roles of a primary / standby router's exits, for the editor and check: {primary, standby, active} or null.
+  standbyRoles(id) { const n = this.node(id), t = n && this.registry.get(n.type); return t && t.standbyRoles ? t.standbyRoles(this.ctx, n) : null; }
   // A replica's busy slot-seconds since the reset, for the replica windows; null for a node that has no slots.
   busySlotSeconds(id) { const n = this.node(id), c = n && this.report(n); return c && c.pool ? c.pool.busy : null; }
 

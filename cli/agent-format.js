@@ -29,7 +29,7 @@ const HINT = {
   trace_unreadable: msg("A trace path counts from the directory of the scenario file. Put the trace there or fix the trace path of the node."),
   trace_invalid: msg("Each trace row needs t (or ts), prompt_tokens and completion_tokens. See node cli.js schema."),
   unsupported_node_type: msg("Run the scenario with a build that includes this type, or remove the node."),
-  node_not_found: OVERRIDE, pool_not_found: OVERRIDE, override_syntax: OVERRIDE, override_target: OVERRIDE,
+  node_not_found: OVERRIDE, ambiguous_node: OVERRIDE, pool_not_found: OVERRIDE, override_syntax: OVERRIDE, override_target: OVERRIDE,
   unknown_parameter: msg("Ask node cli.js schema --json --topic node.<type> for the parameters of the node type."),
   expected_number: OVERRIDE, expected_boolean: OVERRIDE, allowed_values: msg("Ask node cli.js schema --json --topic node.<type> for the allowed values."),
   traffic_factor: OVERRIDE, pool_size: OVERRIDE,

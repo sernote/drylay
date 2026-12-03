@@ -115,7 +115,7 @@ ok('each family reads what its views show', () => {
   );
   const session = createEditorSession(g, makeSim);
   const keys = (id) => Object.keys(session.reading(id)).sort();
-  const common = ['asleep', 'bloat', 'bust', 'cost', 'down', 'loadingUntil', 'rateErr', 'rateIn', 'slow', 'spikeUntil', 'waking'];
+  const common = ['asleep', 'bloat', 'bust', 'cost', 'down', 'loadingUntil', 'rateErr', 'rateIn', 'received', 'slow', 'spikeUntil', 'waking'];
   assert.deepEqual(keys('c'), common);
   assert.deepEqual(keys('g'), [...common, 'busy', 'queued'].sort());
   assert.deepEqual(keys('l'), [...common, 'active', 'bat', 'batchQueued', 'cacheUsed', 'ePre', 'eSlot', 'pre', 'queued', 'sCached', 'sPrompt', 'tokRate'].sort());
@@ -192,6 +192,12 @@ ok('the page has one entry, which composes the session, its views and the draft 
   for (const key of ['ui/session.js', 'ui/graph-view.js', 'ui/inspector.js', 'ui/results.js', 'ui/storage.js', 'edition.js']) {
     assert.ok(page.includes(`${JSON.stringify(key)}: [`), `the page bundles ${key}`);
   }
+});
+
+ok('a reading counts the requests the node received since the run started', () => {
+  const session = createEditorSession(queue(), makeSim);
+  stepUntil(session, () => session.reading('g').queued === 1);
+  assert.equal(session.reading('g').received, 2);
 });
 
 console.log(`\n${n} editor session checks passed`);

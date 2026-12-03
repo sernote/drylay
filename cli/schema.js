@@ -40,7 +40,7 @@ function command(o, catalog) {
 function node(type, d) {
   const field = (f) => ({
     key: f.k, label: f.label, default: f.def,
-    ...(f.bool ? { type: 'boolean' } : f.options ? { options: f.options.map(([value, label]) => ({ value, label })) } : { ...(f.min != null ? { min: f.min } : {}), ...(f.max != null ? { max: f.max } : {}) }),
+    ...(f.ref !== undefined ? { type: 'node', ref: f.ref } : f.bool ? { type: 'boolean' } : f.options ? { options: f.options.map(([value, label]) => ({ value, label })) } : { ...(f.min != null ? { min: f.min } : {}), ...(f.max != null ? { max: f.max } : {}) }),
   });
   const first = d.fields[0];
   return { type, label: d.label, group: d.group, fields: d.fields.map(field), ...(first ? { set: `--set "@${type}.${first.k}=${first.def}"` } : {}) };

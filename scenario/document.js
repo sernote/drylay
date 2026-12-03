@@ -84,7 +84,9 @@ function exportScenario(g) {
   out.cfg = { ...g.cfg };
   if (g.events && g.events.length) out.events = g.events;
   out.nodes = g.nodes.map((n) => {
-    const node = { id: n.id, type: n.type, name: n.name, x: n.x, y: n.y, p: n.p };
+    // An empty node reference is left out: it is the default, and a scenario without references keeps its old shape.
+    // Only a reference field can be '': numbers, flags and options cannot.
+    const node = { id: n.id, type: n.type, name: n.name, x: n.x, y: n.y, p: Object.fromEntries(Object.entries(n.p).filter(([, v]) => v !== '')) };
     const tracePath = typeof n.traceFile === 'string' ? n.traceFile : typeof n.trace === 'string' ? n.trace : null;
     if (tracePath) node.trace = tracePath;
     else if (Array.isArray(n.trace)) node.trace = n.trace;   // запись, встроенная в сценарий, остаётся в нём
@@ -183,7 +185,11 @@ function createScenarioTools(registry) {
       }
       const def = typeText(`. Using the default, ${f.def}`, ` — взято значение по умолчанию ${f.def}`);
       const actual = JSON.stringify(v);
-      if (f.bool) {
+      if (f.ref !== undefined) {
+        if (typeof v !== 'string') add('invalid-value', k, typeText(`${who}.${k}: expected a node ID, got ${actual}. Using none`,
+          `${who}.${k}: нужен идентификатор узла, а не ${actual}. Узел не выбран`));
+      }
+      else if (f.bool) {
         if (typeof v !== 'boolean') add('invalid-value', k, typeText(`${who}.${k}: expected true or false, got ${actual}${def}`,
           `${who}.${k}: нужно true или false, а не ${actual}${def}`));
       }
@@ -214,7 +220,8 @@ function createScenarioTools(registry) {
       const p = defaults(n.type);
       for (const f of TYPES[n.type].fields) {
         const v = n.p && n.p[f.k];
-        if (f.bool) { if (typeof v === 'boolean') p[f.k] = v; }
+        if (f.ref !== undefined) { if (typeof v === 'string') p[f.k] = v; }
+        else if (f.bool) { if (typeof v === 'boolean') p[f.k] = v; }
         else if (f.options) { if (f.options.some((o) => o[0] === v)) p[f.k] = v; }
         else if (typeof v === 'number' && isFinite(v)) p[f.k] = clamp(v, f);
       }

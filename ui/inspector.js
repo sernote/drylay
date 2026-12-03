@@ -34,6 +34,14 @@ function createInspector(ctx) {
       return head + field(f, n.p);
     }).join('');
     function field(f) {
+      if (f.ref !== undefined) {
+        // The node's own destinations by name. A stored ID that is no longer one of them stays selected as missing:
+        // it is not replaced until the user picks another node.
+        const v = n.p[f.k], outs = session.graph.edges.filter((e) => e.from === n.id).map((e) => nodeById(e.to)).filter(Boolean);
+        const missing = v !== '' && !outs.some((m) => m.id === v) ? [[v, message('Missing destination: {0}', 'Узел недоступен для выбора: {0}', nodeById(v) ? nodeById(v).name : v)]] : [];
+        const opts = [['', tr('Not selected', 'Не выбран')], ...missing, ...outs.map((m) => [m.id, m.name])];
+        return `<label class="fld"><span>${esc(f.label)}</span><select data-k="${esc(f.k)}">${opts.map((o) => `<option value="${esc(o[0])}" ${v === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select></label>`;
+      }
       if (f.bool) return `<label class="chk"><input type="checkbox" data-k="${esc(f.k)}" ${n.p[f.k] ? 'checked' : ''}><span>${esc(f.label)}</span></label>`;
       if (f.options) return `<label class="fld"><span>${esc(f.label)}</span><select data-k="${esc(f.k)}">${f.options.map((o) => `<option value="${esc(o[0])}" ${n.p[f.k] === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select></label>`;
       return `<label class="fld numf"><span>${esc(f.label)}</span><input type="number" inputmode="decimal" step="any" data-k="${esc(f.k)}" value="${esc(n.p[f.k])}" min="${f.min != null ? f.min : 0}"${f.max != null ? ` max="${f.max}"` : ''}></label>`;
@@ -87,6 +95,11 @@ function createInspector(ctx) {
     else if (k === 'gateway') rows.push([tr('Retries', 'Повторов'), rate(r.rateRetry) + tr('/s', ' /с')], [tr('In flight', 'В работе'), num(r.inflight)]);
     else if (k === 'agent') rows.push([tr('Requests in flight', 'Запросов в работе'), num(r.inflight)]);
     else if (k === 'cache') rows.push([tr('Hit rate', 'Попаданий'), pct(r.sLook > 0 ? r.sHit / r.sLook : null)]);
+    else if (k === 'router' && n.p.strategy === 'standby') {
+      // Each destination's own count of requests received since the run started, from all its callers.
+      const role = (id) => (id === n.p.primary ? tr('primary', 'основной') : id === n.p.standby ? tr('standby', 'резервный') : tr('unused', 'не используется'));
+      for (const e of session.sim.kids(n.id)) rows.push([esc(cut(nodeById(e.to).name, 18)) + ' · ' + role(e.to), message('{0} requests', 'запросов: {0}', num(session.reading(e.to).received))]);
+    }
     else if (k === 'router') {
       const ks = session.sim.kids(n.id), tot = ks.reduce((a, e) => a + session.edgeReading(e.id).rate, 0);
       for (const e of ks) rows.push([esc(cut(nodeById(e.to).name, 18)), pct(tot > 0 ? session.edgeReading(e.id).rate / tot : null)]);
@@ -95,12 +108,34 @@ function createInspector(ctx) {
     const h = rows.map((x) => `<dt>${x[0]}</dt><dd>${x[1]}</dd>`).join(''); if (dl.innerHTML !== h) dl.innerHTML = h;
   }
 
+  // Reference fields a change has just shown, all of them empty: each takes a different destination of the node, in
+  // diagram order, once. From then on they are saved values that only the user changes.
+  function fillRefs(n, hidden) {
+    const shown = hidden.filter((f) => f.showIf(n.p));
+    if (!shown.length || shown.some((f) => n.p[f.k] !== '')) return;
+    const outs = session.graph.edges.filter((e) => e.from === n.id).map((e) => e.to);
+    shown.forEach((f, i) => { if (outs[i] !== undefined) n.p[f.k] = outs[i]; });
+  }
+
   insp.addEventListener('input', (ev) => {
     const sel = ctx.selected(), n = sel && sel.kind === 'node' && nodeById(sel.id); if (!n) return; const el = ev.target;
     if (el.hasAttribute('data-name')) { session.editInputs(() => { n.name = el.value || TYPES[n.type].label; }); diagram.fitName(n); ctx.save(); return; }
     const k = el.dataset.k; if (!k) return; const f = TYPES[n.type].fields.find((x) => x.k === k);
     if (f.bool) { session.editInputs(() => { n.p[k] = el.checked; }); if (TYPES[n.type].fields.some((x) => x.showIf)) render(); }   // флажок может показать или скрыть зависимые поля
-    else if (f.options) { session.editInputs(() => { n.p[k] = el.value; }); render(); }
+    else if (f.ref !== undefined) {
+      // Two reference fields of a node never name the same node: picking the other field's node swaps the two.
+      session.editInputs(() => {
+        const was = n.p[k];
+        for (const o of TYPES[n.type].fields) if (o.ref !== undefined && o.k !== k && el.value !== '' && n.p[o.k] === el.value) n.p[o.k] = was;
+        n.p[k] = el.value;
+      });
+      diagram.renderEdges(); render();
+    }
+    else if (f.options) {
+      const hidden = TYPES[n.type].fields.filter((x) => x.ref !== undefined && x.showIf && !x.showIf(n.p));
+      session.editInputs(() => { n.p[k] = el.value; fillRefs(n, hidden); });
+      diagram.renderEdges(); render();
+    }
     else {
       const v = parseFloat(String(el.value).replace(',', '.')); if (!isFinite(v)) return;
       const reset = session.editInputs((G) => {

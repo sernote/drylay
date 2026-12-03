@@ -40,6 +40,16 @@ function setPool(g, sel, N) {
   }
 }
 
+// The node a reference field names: an exact ID, else the name of exactly one node; '' clears the reference. A name
+// that several nodes share names none of them. → the node ID
+function nodeRef(g, target, raw) {
+  if (raw === '' || g.nodes.some((n) => n.id === raw)) return raw;
+  const named = g.nodes.filter((n) => n.name === raw);
+  if (named.length > 1) fail('ambiguous_node', { target, name: raw, ids: named.map((n) => n.id) });
+  if (!named.length) fail('node_not_found', { selector: raw, available: nodeNames(g) });
+  return named[0].id;
+}
+
 // One override in place: "node.parameter=value", "traffic=1.5", "pool:@llm=6" or "cfg.thr=80".
 function applySet(g, spec) {
   const eq = spec.indexOf('='); if (eq < 1) fail('override_syntax', { spec });
@@ -57,7 +67,8 @@ function applySet(g, spec) {
   for (const n of nodes) {
     const f = T.TYPES[n.type].fields.find((x) => x.k === key);
     if (!f) fail('unknown_parameter', { node: n.name, type: n.type, key, available: T.TYPES[n.type].fields.map((x) => x.k) });
-    if (f.bool) { if (raw !== 'true' && raw !== 'false') fail('expected_boolean', { target: lhs }); n.p[key] = raw === 'true'; }
+    if (f.ref !== undefined) n.p[key] = nodeRef(g, lhs, raw);
+    else if (f.bool) { if (raw !== 'true' && raw !== 'false') fail('expected_boolean', { target: lhs }); n.p[key] = raw === 'true'; }
     else if (f.options) { if (!f.options.some((o) => o[0] === raw)) fail('allowed_values', { target: lhs, allowed: f.options.map((o) => o[0]) }); n.p[key] = raw; }
     else {
       const v = +raw; if (!isFinite(v)) fail('expected_number', { target: lhs }); const nv = T.clamp(v, f);

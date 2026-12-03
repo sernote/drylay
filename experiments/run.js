@@ -30,6 +30,19 @@ function plan(g, o) {
   return { duration, warmup };
 }
 
+// Each primary / standby router of the graph with its destinations and the requests each destination node received
+// in the window from all its callers, as [{router, name, exits: [{node, name, role, received}]}], role primary,
+// standby or unused. null without such a router, so an old report keeps its shape.
+function standbyCounts(sim, g) {
+  const out = [];
+  for (const n of g.nodes) {
+    const roles = sim.standbyRoles(n.id); if (!roles) continue;
+    const exits = sim.kids(n.id).map((e) => ({ node: e.to, name: sim.node(e.to).name, role: e === roles.primary ? 'primary' : e === roles.standby ? 'standby' : 'unused', received: sim.R(e.to).nIn }));
+    out.push({ router: n.id, name: n.name, exits });
+  }
+  return out.length ? out : null;
+}
+
 // One seed in an explicit window. Events count from the start of measurement. The warmup steps the same simulator and
 // then resets only its meters; queues, caches, timers and random numbers carry on.
 function runOnce(g, o) {
@@ -40,7 +53,8 @@ function runOnce(g, o) {
   if (warm) sim.resetStats();
   if (!o.replicas) {
     for (let i = 0; i < steps; i++) sim.step(STEP);
-    return { s: sim.summary(g.cfg.thr, true), nodes: sim.nodeReport() };
+    const standby = standbyCounts(sim, g);
+    return { s: sim.summary(g.cfg.thr, true), nodes: sim.nodeReport(), ...(standby ? { standby } : {}) };
   }
   // Replica windows follow one another in the same run: nothing resets between them, the meter takes a snapshot after each.
   const rep = o.replicas, meter = R.windowMeter(rep.ids, rep.intervalSeconds, (id) => sim.busySlotSeconds(id));
@@ -67,4 +81,4 @@ function runSeeds(g, o) {
 const holds = (c, x) => x != null && (c.op === '<=' ? x <= c.v : c.op === '>=' ? x >= c.v : c.op === '<' ? x < c.v : x > c.v);
 const violations = (conditions, summary) => conditions.filter((c) => !holds(c, summary[c.k])).map((c) => ({ k: c.k, op: c.op, v: c.v, value: summary[c.k] }));
 
-module.exports = { KEYS, parseDuration, plan, runOnce, aggregate, runSeeds, violations };
+module.exports = { KEYS, parseDuration, plan, runOnce, standbyCounts, aggregate, runSeeds, violations };

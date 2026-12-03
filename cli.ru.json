@@ -515,5 +515,20 @@
   "The path \"{0}\" climbs above the root of the file system, and a recipe cannot repeat the call in another directory. Remove the extra \"..\".": "Путь «{0}» поднимается выше корня файловой системы, и по рецепту вызов нельзя повторить в другой папке. Уберите лишние «..».",
   "The files of this call lie on different drives, and a recipe cannot repeat the call in one directory. Copy them to one drive.": "Файлы этого вызова лежат на разных дисках, и по рецепту вызов нельзя повторить в одной папке. Скопируйте их на один диск.",
   "The path \"{0}\" names a folder of the home or temporary directory, which a recipe does not name. Keep the file beside the one that names it, or in a folder below that one.": "Путь «{0}» называет папку домашнего или временного каталога, а рецепт их не называет. Положите файл рядом с файлом, который на него ссылается, или в папку ниже него.",
-  "Keep each file beside the file that names it, or in a folder below that one, and name it by a relative path.": "Положите каждый файл рядом с файлом, который на него ссылается, или в папку ниже него и укажите относительный путь."
+  "Keep each file beside the file that names it, or in a folder below that one, and name it by a relative path.": "Положите каждый файл рядом с файлом, который на него ссылается, или в папку ниже него и укажите относительный путь.",
+  "{0}: {1} nodes are named \"{2}\". Use one of their IDs: {3}": "{0}: узлов с названием «{2}» — {1}. Укажите идентификатор одного из них: {3}",
+  "none": "не задано",
+  "ID of a node this one calls": "идентификатор узла, который этот узел вызывает",
+  "primary": "основной",
+  "standby": "резервный",
+  "unused": "не используется",
+  "Role": "Роль",
+  "Router \"{0}\" has no {1} destination. Select one of its destinations.": "У роутера «{0}» не выбран {1} узел. Выберите один из узлов, которые он вызывает.",
+  "Router \"{0}\": the {1} destination \"{2}\" is not a destination of this router. Requests will not go there.": "Роутер «{0}»: {1} узел «{2}» этот роутер не вызывает. Запросы туда не пойдут.",
+  "Router \"{0}\" names the same node as primary and standby. Nothing takes over when it goes down.": "У роутера «{0}» основной и резервный — один и тот же узел. Если он упадёт, подменить его некому.",
+  "Router \"{0}\": {1} get no traffic with primary / standby routing.": "Роутер «{0}»: на {1} при маршрутизации «основной и резервный» трафик не идёт.",
+  "## Primary / standby destinations": "## Основной и резервный узлы",
+  "Requests received counts every request the node received in the window, from all its callers.": "«Получено запросов» — все запросы, которые узел получил за окно от всех, кто его вызывает.",
+  "Requests received": "Получено запросов",
+  "{0} of \"{1}\"": "{0} у «{1}»"
 }

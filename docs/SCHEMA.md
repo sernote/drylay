@@ -47,7 +47,9 @@ Optional: `prefix` (system prompt ID), `shared` (number of leading prompt tokens
 
 | Parameter | Description | Default | Allowed values |
 |---|---|---|---|
-| `strategy` | Routing strategy | least | `rr` — Round robin; `least` — Least loaded; `affinity` — Prefix and session affinity; `cascade` — Cascade (small model, then large model) |
+| `strategy` | Routing strategy | least | `rr` — Round robin; `least` — Least loaded; `affinity` — Prefix and session affinity; `cascade` — Cascade (small model, then large model); `standby` — Primary / standby |
+| `primary` | Primary destination | none | ID of a node this one calls |
+| `standby` | Standby destination (used while the primary is offline) | none | ID of a node this one calls |
 | `easyPct` | Requests sent to small model, % | 70 | min 0 max 100 |
 | `escalatePct` | Small-model requests escalated, % | 10 | min 0 max 100 |
 | `spill` | Spill over when the preferred node is busy | true | true | false |
