@@ -1,6 +1,6 @@
 # Cases
 
-A case runs a scenario and checks its claims against the result. Seven cases are comparisons: they replay the same requests as variant A and variant B and print both. The GLM-5 case has a single variant: one run at 16 concurrent requests, compared with a held-out benchmark measurement instead of a B. `case check` runs all eight in CI. [Русская версия](README.ru.md)
+A case runs a scenario and checks its claims against the result. Seven cases are comparisons: they run variant A and variant B on the same seeds and print both. Six keep the traffic, so both variants receive the same requests. [Stream speed](stream-speed-limit) changes the traffic itself and compares half of current traffic with current traffic. The GLM-5 case has a single variant: one run at 16 concurrent requests, compared with a held-out benchmark measurement instead of a B. `case check` runs all eight in CI. [Русская версия](README.ru.md)
 
 Run a case from npm or from a checkout, or open it in the simulator:
 
