@@ -16,6 +16,9 @@ const { createInspector } = require('./inspector.js');
 const { createResults } = require('./results.js');
 const edition = require('../edition.js');
 const { draftStore } = require('./storage.js');
+const { createCaseCatalog } = require('./cases.js');
+// The data block build.js writes from cases/; see ui/case-pack.js.
+const cases = createCaseCatalog(JSON.parse(document.querySelector('#case-data').textContent));
 
 // Runs once: resolves the shared link or the draft, then unlocks the page and starts the frame loop.
 (async () => {
@@ -42,7 +45,10 @@ function openDocument(raw) {
 // keptDraft: the stored draft was refused. It stays in storage until the user changes the diagram.
 let rejected = null, keptDraft = false;
 
-let sharedSession = false;
+// A diagram opened from a link, a share link or a bundled case, belongs to its history entry, never to the workspace:
+// its edits stay in that entry and the saved draft stays as it was. openCase: {slug, variant, edited} while the diagram
+// came from ?case=<slug>[&variant=b] and was not replaced since.
+let sharedSession = false, openCase = null;
 let saveT = 0;
 function persistDraft() {
   clearTimeout(saveT); saveT = 0;
@@ -51,7 +57,8 @@ function persistDraft() {
     if (sharedSession) {
       // A colleague's copy belongs to this history entry, not the recipient's workspace.
       const url = new URL(location.href); url.hash = '';
-      history.replaceState({ ...history.state, drylaySharedDraft: graph }, '', url.href);
+      if (openCase) openCase.edited = true;
+      history.replaceState({ ...history.state, drylaySharedDraft: graph, drylayCase: openCase }, '', url.href);
     } else {
       drafts.write(JSON.stringify({ graph }));
       keptDraft = false;
@@ -79,13 +86,32 @@ function load() {
   } catch { return null; }
 }
 
-// Resolve the initial graph before any controls can talk to the simulation.
+// Resolve the initial graph before any controls can talk to the simulation. The first that applies wins: a share link
+// in the fragment, the edited copy this history entry keeps, a bundled case named by ?case=, the saved draft, the
+// template. An unknown case or variant is reported and the draft opens.
+const query = new URL(location.href).searchParams;
+const caseLink = query.has('case') ? { slug: query.get('case'), variant: query.get('variant') || 'a' } : null;
 let initial = template('gateway', narrow() ? 'v' : 'h');
 let startMessage = '';
 try {
   const link = await share.read(location.hash);
   const draft = link ? link.graph : history.state?.drylaySharedDraft;
-  if (draft) {
+  if (!link && draft && history.state?.drylayCase && cases.has(history.state.drylayCase.slug)) openCase = { ...history.state.drylayCase };
+  if (!draft && caseLink) {
+    const doc = cases.document(caseLink.slug, caseLink.variant), name = format.cut(String(caseLink.slug), 60);
+    if (doc) {
+      initial = openDocument(doc);
+      sharedSession = true;
+      openCase = { slug: caseLink.slug, variant: caseLink.variant, edited: false };
+      history.replaceState({ ...history.state, drylayCase: openCase }, '');
+    } else {
+      startMessage = cases.has(caseLink.slug)
+        ? message('The case “{0}” has no variant “{1}”. Its variants: {2}.', 'У кейса «{0}» нет варианта «{1}». Есть: {2}.', name, format.cut(String(caseLink.variant), 20),
+          Object.keys(cases.copy(caseLink.slug).variants).map((v) => v.toUpperCase()).join(', '))
+        : message('There is no bundled case “{0}”. The Scenario menu lists the cases.', 'Встроенного кейса «{0}» нет. Список кейсов — в меню «Схема».', name);
+      initial = load() || initial;
+    }
+  } else if (draft) {
     let g;
     try { g = openDocument(draft); } catch (e) {
       if (e.errors) rejected = { what: link ? 'link' : 'tab', text: link ? link.text : JSON.stringify(draft), errors: e.errors };
@@ -130,7 +156,7 @@ const diagram = createGraphView({
   renderInspector: () => inspector.render(), renderLive,
 });
 const results = createResults({
-  session, setRunning, blocked: traceFilesBlock, renderLive, save,
+  session, setRunning, blocked: traceFilesBlock, renderLive, save, caseCard,
   renderChaos: () => inspector.renderChaos(),
 });
 const inspector = createInspector({
@@ -142,6 +168,7 @@ function select(s) { sel = s; diagram.markSel(); inspector.render(); renderLive(
 // Import, a template or undoing a replacement: a new paused run of the new diagram.
 function setGraph(g, keepSel) {
   if (!g.cfg) g.cfg = { thr: 75 };
+  openCase = null;
   session.replaceGraph(g);
   if (!keepSel) sel = null;
   diagram.forgetLink();
@@ -169,6 +196,37 @@ function noticeTraceFiles() {
   if (session.graph.nodes.some((n) => typeof n.trace === 'string')) {
     toast(() => tr('This scenario uses local trace files. Run it with the CLI to replay them.', 'В схеме есть локальные файлы трафика. Для их воспроизведения запустите сценарий в CLI.'));
   }
+}
+
+/* ---------- bundled cases ---------- */
+// The address of a case as a link from this page: ?case=<slug>, with &variant=b for B and the language the address
+// already asks for. Relative, so it opens in the same installation from disk and over HTTP.
+function caseHref(slug, variant = 'a') {
+  const q = new URLSearchParams();
+  if (query.has('lang')) q.set('lang', query.get('lang'));
+  q.set('case', slug);
+  if (variant !== 'a') q.set('variant', variant);
+  return '?' + q;
+}
+function renderCaseMenu() {
+  $('#case-menu').innerHTML = cases.list().map((c) => `<a href="${esc(caseHref(c.slug))}" data-case="${esc(c.slug)}" title="${esc(c.question)}"${openCase && openCase.slug === c.slug ? ' aria-current="page"' : ''}>${esc(c.title)}</a>`).join('');
+}
+// The open case at the top of the run summary: its question, its variants as links, the answer the CLI check gives,
+// and how the CLI measures it. '' when the diagram is not a bundled case.
+function caseCard() {
+  if (!openCase) return '';
+  const c = cases.copy(openCase.slug), { duration, warmup, seeds } = c.run;
+  const variants = Object.entries(c.variants).map(([id, label]) => {
+    const text = esc(id.toUpperCase() + ': ' + label);
+    return id === openCase.variant && !openCase.edited ? `<span aria-current="true">${text}</span>` : `<a href="${esc(caseHref(openCase.slug, id))}">${text}</a>`;
+  }).join('');
+  const span = warmup ? message('{0} s after a {1} s warmup', '{0} с после прогрева {1} с', format.num(duration), format.num(warmup)) : message('{0} s', '{0} с', format.num(duration));
+  const runs = seeds === 1 ? tr('1 seed', 'сидов: 1') : message('{0} seeds', 'сидов: {0}', seeds);
+  return `<section class="case-card"><h3>${esc(message('Case: {0}', 'Кейс: {0}', c.title))}</h3><p class="q">${esc(c.question)}</p>
+    <p class="variants">${variants}</p>
+    ${openCase.edited ? `<p class="note">${tr('You changed this case. The variant links open the original.', 'Вы изменили кейс. Ссылки на варианты открывают исходный.')}</p>` : ''}
+    <details><summary>${tr('Answer of the CLI check', 'Ответ проверки в CLI')}</summary><p class="note">${esc(c.answer)}</p></details>
+    <p class="note">${message('The CLI checks this case over {0}, {1}: <code>drylay case run {2}</code>. Here you watch one live run.', 'CLI проверяет кейс на {0}, {1}: <code>drylay case run {2}</code>. Здесь идёт один живой прогон.', span, runs, esc(openCase.slug))}</p></section>`;
 }
 
 /* ---------- управление ---------- */
@@ -248,6 +306,7 @@ function toast(text, action, fn) {
 }
 function refreshUILocale() {
   format.refresh();
+  renderCaseMenu();
   inspector.renderPalette();
   renderRunButton();
   diagram.renderNodes();
@@ -302,6 +361,7 @@ $('#my-diagram').hidden = !sharedSession;
 $('#my-diagram').addEventListener('click', () => {
   if (saveT) persistDraft();
   const url = new URL(location.href); url.hash = '';
+  url.searchParams.delete('case'); url.searchParams.delete('variant');
   history.pushState(null, '', url.href);
   location.reload();
 });
@@ -342,6 +402,7 @@ $('#share-json').addEventListener('click', () => { $('#dlg-share').close(); open
 window.addEventListener('hashchange', () => { clearTimeout(saveT); saveT = 0; location.reload(); });
 
 /* ---------- запуск ---------- */
+renderCaseMenu();
 diagram.renderNodes(); diagram.renderEdges(); inspector.render(); diagram.fit(); renderLive(true);
 if (rejected) toast(() => (startMessage ? startMessage + ' ' : '') + rejectedText(), showRejectedLabel, showRejected);
 else if (startMessage) toast(startMessage);

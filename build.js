@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { OFFICIAL_EDITION } = require('./ui/storage.js');
+const { caseJSON } = require('./ui/case-pack.js');
 
 // The address the official page opened from disk puts in front of a scenario link. A renamed fork is another edition
 // and gets no address of its own until its builder names one: scripts/rename.js leaves this line as it is.
@@ -253,9 +254,12 @@ function generate(root, opt = {}) {
   const edition = editionModule(config);
   const shell = read('ui/shell.html');
   if (!WEB_FONT.test(shell)) throw new Error('ui/shell.html has no <!--web-font--> block.');
+  if (!shell.includes('/*CASES*/')) throw new Error('ui/shell.html has no /*CASES*/ block.');
   const html = shell
     .replace(WEB_FONT, (_, font) => (config.editionId === OFFICIAL_EDITION ? font : ''))
     .replace('/*CSS*/', () => read('ui/style.css'))
+    // The bundled cases, read from cases/ by this build: the page opens them without reading files.
+    .replace('/*CASES*/', () => caseJSON(root))
     .replace('/*JS*/', () => bundle('ui/ui.js', root, { 'edition.js': edition }));
   return { 'edition.js': edition, [projectName(pkg) + '.html']: html };
 }

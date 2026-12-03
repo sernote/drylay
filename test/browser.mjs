@@ -11,7 +11,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const SUITES = { baseline: './browser/baseline.mjs', modules: './browser/modules.mjs', service: './browser/service.mjs', metrics: './browser/metrics.mjs', scenario: './browser/scenario.mjs', editor: './browser/editor.mjs', edition: './browser/edition.mjs', delivery: './browser/delivery.mjs', release: './browser/release.mjs', scale: './browser/scale.mjs' };
+const SUITES = { baseline: './browser/baseline.mjs', modules: './browser/modules.mjs', service: './browser/service.mjs', metrics: './browser/metrics.mjs', scenario: './browser/scenario.mjs', editor: './browser/editor.mjs', edition: './browser/edition.mjs', delivery: './browser/delivery.mjs', release: './browser/release.mjs', scale: './browser/scale.mjs', cases: './browser/cases.mjs' };
 // Suites that run only when named with --suite: measurements, not checks every change must pass.
 const OPT_IN = new Set(['scale']);
 const repo = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -38,7 +38,7 @@ if (opt.url) targets.push({ name: 'url', href: opt.url });
 else {
   const file = opt.artifact || path.join(repo, 'drylay.html'), bytes = readFileSync(file);
   server = createServer((req, res) => {
-    const ok = req.url === '/' || req.url === '/index.html';
+    const { pathname } = new URL(req.url, 'http://x'), ok = pathname === '/' || pathname === '/index.html';
     res.writeHead(ok ? 200 : 404, { 'content-type': ok ? 'text/html; charset=utf-8' : 'text/plain' }).end(ok ? bytes : 'not found');
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

@@ -1,0 +1,134 @@
+// Suite "cases": the bundled cases open from the Scenario menu and from ?case=<slug> links, in both languages, from
+// disk with the network off and over HTTP. A case is a link: it never replaces the saved draft. Its edits belong to its
+// history entry, like an edited share link, and "Return to my diagram" brings the draft back. A share link wins over a
+// case, an unknown case says so and opens the draft.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+
+const require = createRequire(import.meta.url);
+const repo = path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..');
+const i18n = require('../../i18n.js');
+const { readCases } = require('../../ui/case-pack.js');
+const { createCaseCatalog } = require('../../ui/cases.js');
+const { inspectDocument, exportScenario } = require('../../scenario/document.js');
+const { registry } = require('../../nodes/index.js');
+
+const catalog = createCaseCatalog(readCases(repo));
+// What the editor exports right after it opens a document: the document read by the scenario rules and written back.
+const opened = (doc) => exportScenario(inspectDocument(doc, registry).graph);
+const inLang = (lang, f) => { i18n.set(lang); try { return f(); } finally { i18n.set('en'); } };
+
+const ready = (page) => page.waitForFunction(() => window.__drylay && !document.body.inert);
+async function exported(page) {
+  await page.locator('#menu summary').click();
+  await page.locator('[data-dlg="json"]').click();
+  const text = await page.locator('#json').inputValue();
+  await page.locator('#dlg-json [data-close]').click();
+  await page.locator('#dlg-json').waitFor({ state: 'hidden' });
+  return JSON.parse(text);
+}
+const draft = (page) => page.evaluate(() => localStorage.getItem('drylay.v1'));
+async function rename(page, name) {
+  await page.evaluate(() => window.__drylay.select({ kind: 'node', id: window.__drylay.G.nodes[0].id }));
+  await page.locator('#insp [data-name]').fill(name);
+  await page.evaluate(() => window.__drylay.select(null));
+}
+// A link with the scenario in its fragment, written without compression as an old editor wrote it.
+const shareHash = (graph) => '#s=1j.' + Buffer.from(JSON.stringify(graph)).toString('base64url');
+const menuCases = (page) => page.evaluate(() => [...document.querySelectorAll('#case-menu a')].map((a) => ({ slug: a.dataset.case, text: a.textContent, href: a.getAttribute('href') })));
+async function navigate(page, action) {
+  await Promise.all([page.waitForEvent('load'), action()]);
+  await ready(page);
+}
+const caseParam = (page) => page.evaluate(() => new URL(location.href).searchParams.get('case'));
+
+export const checks = [
+  {
+    name: 'the Scenario menu lists every bundled case in English and Russian as a link to ?case=<slug>',
+    async run({ open }) {
+      const { page } = await open();
+      for (const lang of ['en', 'ru']) {
+        if (lang === 'ru') await page.locator('#language').click();
+        await page.locator('#menu summary').click();
+        const want = inLang(lang, () => catalog.list());
+        assert.equal(want.length, 8);
+        assert.deepEqual(await menuCases(page), want.map((c) => ({ slug: c.slug, text: c.title, href: `?case=${c.slug}` })));
+        assert.equal(await page.locator('#case-menu a').first().isVisible(), true);
+        await page.locator('#menu summary').click();
+      }
+    },
+  },
+  {
+    name: 'a case from the menu opens its scenario as a link: the draft stays, edits stay in the tab, Return to my diagram brings the draft back',
+    async run({ open }) {
+      const { page } = await open();
+      await rename(page, 'Mine Ω');
+      await page.waitForFunction(() => /Mine Ω/.test(localStorage.getItem('drylay.v1') || ''));
+      const mine = await draft(page);
+      await page.locator('#menu summary').click();
+      await navigate(page, () => page.locator('#case-menu a[data-case="timestamp-in-prompt"]').click());
+      assert.equal(await caseParam(page), 'timestamp-in-prompt');
+      assert.deepEqual(await exported(page), opened(catalog.document('timestamp-in-prompt')));
+      assert.equal(await page.locator('#my-diagram').getAttribute('hidden'), null, 'the way back is offered');
+      await rename(page, 'Case edit Ω');
+      await page.waitForTimeout(500);
+      assert.equal(await draft(page), mine, 'an edited case does not replace the draft');
+      await navigate(page, () => page.reload());
+      assert.equal((await exported(page)).nodes[0].name, 'Case edit Ω', 'the edit belongs to this tab entry');
+      await page.locator('#menu summary').click();
+      await navigate(page, () => page.locator('#my-diagram').click());
+      assert.equal(await caseParam(page), null);
+      assert.equal((await exported(page)).nodes[0].name, 'Mine Ω');
+      assert.equal(await draft(page), mine);
+    },
+  },
+  {
+    name: 'a deep link opens either variant; the run summary names the case, its question, both variants and the CLI check',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=timestamp-in-prompt&variant=b' });
+      assert.deepEqual(await exported(page), opened(catalog.document('timestamp-in-prompt', 'b')));
+      assert.deepEqual((await exported(page)).events, [{ t: 0, do: 'bust', node: 'n1' }], 'variant B prepends the timestamp at 0 s');
+      const card = page.locator('#insp .case-card');
+      const copy = catalog.copy('timestamp-in-prompt');
+      assert.equal(await card.locator('h3').textContent(), `Case: ${copy.title}`);
+      assert.equal(await card.locator('.q').textContent(), copy.question);
+      const variants = await card.locator('.variants a, .variants [aria-current]').evaluateAll((els) => els.map((el) => ({ text: el.textContent, href: el.getAttribute('href'), current: el.getAttribute('aria-current') })));
+      assert.deepEqual(variants, [
+        { text: `A: ${copy.variants.a}`, href: '?case=timestamp-in-prompt', current: null },
+        { text: `B: ${copy.variants.b}`, href: null, current: 'true' },
+      ]);
+      assert.match(await card.textContent(), /drylay case run timestamp-in-prompt/);
+      assert.match(await card.textContent(), /600 s after a 60 s warmup, 5 seeds/);
+      await page.locator('#language').click();
+      const ru = inLang('ru', () => catalog.copy('timestamp-in-prompt'));
+      assert.equal(await card.locator('h3').textContent(), `Кейс: ${ru.title}`);
+      assert.equal(await card.locator('.q').textContent(), ru.question);
+    },
+  },
+  {
+    name: 'a case with a trace file replays its requests in the browser',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=replica-prefix-cache' });
+      assert.equal(await page.locator('#toast').isVisible(), false, 'no notice about local trace files');
+      const arrived = await page.evaluate(() => { const { sim } = window.__drylay; while (sim.t < 18 - 1e-9) sim.step(0.01); return sim.summary(75, true).arr; });
+      assert.equal(arrived, 3, 'all three requests of trace.jsonl arrive');
+    },
+  },
+  {
+    name: 'an unknown case says so and opens the saved draft; a share link wins over a case',
+    async run({ open }) {
+      const saved = { dir: 'h', cfg: { thr: 75 }, nodes: [{ id: 'c', type: 'source', name: 'Saved Ω', x: 40, y: 40 }], edges: [] };
+      const { page } = await open({ hash: '?case=no-such-case', init: `localStorage.setItem('drylay.v1', ${JSON.stringify(JSON.stringify({ graph: saved }))})` });
+      assert.equal((await exported(page)).nodes[0].name, 'Saved Ω', 'the saved draft opens');
+      assert.match(await page.locator('#toast span').textContent(), /^There is no bundled case “no-such-case”\. The Scenario menu lists the cases\.$/);
+      assert.equal(await page.locator('#my-diagram').getAttribute('hidden'), '', 'a draft has no way back');
+      const linked = { dir: 'h', cfg: { thr: 75 }, nodes: [{ id: 'c', type: 'source', name: 'Linked Ω', x: 40, y: 40 }], edges: [] };
+      const { page: shared } = await open({ hash: '?case=timestamp-in-prompt' + shareHash(linked) });
+      assert.equal((await exported(shared)).nodes[0].name, 'Linked Ω');
+      assert.equal(await shared.locator('#insp .case-card').count(), 0, 'no case card for a shared diagram');
+      const { page: variant } = await open({ hash: '?case=timestamp-in-prompt&variant=z' });
+      assert.match(await variant.locator('#toast span').textContent(), /^The case “timestamp-in-prompt” has no variant “z”\./);
+    },
+  },
+];

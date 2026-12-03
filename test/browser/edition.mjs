@@ -166,6 +166,22 @@ export const checks = [
     },
   },
   {
+    name: 'a private page opens a bundled case from its own data and leaves the draft of its installation as it was',
+    async run({ open, target }) {
+      const address = await where(target, 'one');
+      const { page, context, problems } = await open(address);
+      await rename(page, 'Private draft Ω');
+      await page.waitForFunction(() => /Private draft Ω/.test(Object.values(localStorage).join()));
+      const before = await page.evaluate(() => ({ ...localStorage }));
+      const linked = await another(context, address.file ? { href: pathToFileURL(address.file).href + '?case=replica-prefix-cache' } : { href: address.href + '?case=replica-prefix-cache' }, problems);
+      assert.deepEqual(await linked.evaluate(() => window.__drylay.G.nodes.map((n) => [n.type, n.name, Array.isArray(n.trace) ? n.trace.length : null])),
+        [['source', 'Synthetic trace', 3], ['router', 'Router', null], ['llm', 'LLM-1', null]]);
+      await rename(linked, 'Edited case Ω');
+      await linked.waitForTimeout(500);
+      assert.deepEqual(await linked.evaluate(() => ({ ...localStorage })), before, 'the installation draft is untouched');
+    },
+  },
+  {
     name: 'without storage a private page still edits, exports and says the draft was not saved',
     async run({ open, target }) {
       const denied = `Object.defineProperty(window, 'localStorage', { configurable: true, get() { throw new DOMException('The operation is insecure.', 'SecurityError'); } });`;

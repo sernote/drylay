@@ -21,13 +21,13 @@ function errorLabel(k) {
 }
 
 // ctx: session; setRunning(value); blocked(): a start is refused and the user told why; renderLive(force);
-// renderChaos(); save(). The page passes the session's fast-forward reports to replayChanged(kind).
+// renderChaos(); save(); caseCard(): the HTML of the open bundled case, or ''. The page passes the session's fast-forward reports to replayChanged(kind).
 function createResults(ctx) {
   const { session } = ctx;
   const $ = (s) => document.querySelector(s);
 
   function renderStand() {
-    $('#insp').innerHTML = `<h2>${tr('Run summary', 'Стенд')}<button class="x" data-act="close" aria-label="${tr('Close', 'Закрыть')}">×</button></h2>
+    $('#insp').innerHTML = `<h2>${tr('Run summary', 'Стенд')}<button class="x" data-act="close" aria-label="${tr('Close', 'Закрыть')}">×</button></h2>${ctx.caseCard()}
     <h3>${tr('Run cost', 'Деньги за прогон')}</h3><dl class="kv" id="st-money"></dl><p class="note" id="st-perreq"></p><p class="note" id="st-even"></p>
     <h3>${tr('LLM capacity', 'Мощность LLM')}</h3><dl class="kv" id="st-cap"></dl><dl class="kv" id="st-tpot"></dl><p class="note" id="st-need"></p>
     <div class="fields"><label class="fld numf"><span>${tr('Target peak utilization, %', 'Порог закупки, % загрузки в пике')}</span><input type="number" inputmode="decimal" id="cfg-thr" min="10" max="100" value="${session.graph.cfg.thr}"></label></div>
