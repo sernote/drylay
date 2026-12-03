@@ -4,7 +4,8 @@
    node test/run.js [--verbose] [--list] [<suite> ...]
    Every test/*.js file is a suite except the helpers below, so a new test file runs without editing a list. Suites run
    one at a time from the repository root. Each prints one line; a failed suite then shows its failing tests (node:test)
-   or the end of its output, with the command that runs it alone. --verbose streams the full output of every suite.
+   or the end of its output, with the command that runs it alone. --verbose also streams the raw output of every suite;
+   the verdicts, counts and exit code are the same in both modes.
    Exit 0: every suite passed; 1: a suite failed; 2: usage error. */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -39,15 +40,27 @@ const suites = (dir) => fs.readdirSync(dir).filter((f) => f.endsWith('.js') && !
 // node:test prints TAP with this flag (Node 18.15 and later). Older versions print TAP when the output is not a terminal.
 const REPORTER = process.allowedNodeEnvironmentFlags.has('--test-reporter') ? ['--test-reporter=tap'] : [];
 
+// Output kept per suite for its verdict and failure details. The TAP summary comes last, so a suite that prints more
+// keeps its end; the details then say that the start was cut.
+const KEEP = 4 * 1024 * 1024;
+
+// Both modes run a suite the same way and judge it from the same captured output; --verbose also streams it as it comes.
 function execute(suite, verbose) {
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT; // a suite runs as a plain script even when this runner runs under node --test
   const started = Date.now();
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [...(verbose ? [] : REPORTER), suite.file], { cwd: repo, env, stdio: verbose ? 'inherit' : ['ignore', 'pipe', 'pipe'] });
-    let out = '';
-    if (!verbose) for (const stream of [child.stdout, child.stderr]) stream.on('data', (d) => { out += d; });
-    child.on('close', (code, signal) => resolve({ ...suite, code: code ?? 1, signal, out, seconds: (Date.now() - started) / 1000 }));
+    const child = spawn(process.execPath, [...REPORTER, suite.file], { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', cut = false;
+    for (const [stream, echo] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
+      stream.setEncoding('utf8');
+      stream.on('data', (d) => {
+        if (verbose) echo.write(d);
+        out += d;
+        if (out.length > KEEP) { out = out.slice(-KEEP); cut = true; }
+      });
+    }
+    child.on('close', (code, signal) => resolve({ ...suite, code: code ?? 1, signal, out, cut, seconds: (Date.now() - started) / 1000 }));
   });
 }
 
@@ -98,7 +111,7 @@ function verdict(r) {
 function details(r) {
   const blocks = counts(r.out) ? failures(r.out) : [];
   const body = blocks.length ? blocks.join('\n') : r.out.trimEnd().split('\n').slice(-TAIL).join('\n');
-  return `\n── ${r.name} ${'─'.repeat(Math.max(3, 60 - r.name.length))}\n${body}\nRerun: node ${path.relative(repo, r.file).startsWith('..') ? r.file : path.relative(repo, r.file)}`;
+  return `\n── ${r.name} ${'─'.repeat(Math.max(3, 60 - r.name.length))}\n${r.cut ? '(earlier output cut)\n' : ''}${body}\nRerun: node ${path.relative(repo, r.file).startsWith('..') ? r.file : path.relative(repo, r.file)}`;
 }
 
 async function main(argv) {
