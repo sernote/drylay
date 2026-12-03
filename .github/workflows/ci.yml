@@ -44,7 +44,6 @@ jobs:
         run: |
           mkdir site
           cp drylay.html site/index.html
-          cp drylay.html site/drylay.html
       - uses: actions/upload-pages-artifact@v5
         if: matrix.node == 22 && github.event_name == 'push'
         with:

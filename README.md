@@ -2,7 +2,7 @@
 
 drylay is an **infrastructure model for agents**. Give a coding agent a JSON diagram of your LLM platform and a traffic trace. It can replay the same requests through two routing policies, take a replica offline, or find the smallest pool that meets your latency target. Open the same scenario in the browser to inspect the queues and edit the model.
 
-[Open the simulator](https://drylay.tech/) · [Save the offline HTML](https://drylay.tech/drylay.html) · [npm](https://www.npmjs.com/package/@ser_no/drylay) · [Русский](README.ru.md)
+[Open the simulator](https://drylay.tech/) · [npm](https://www.npmjs.com/package/@ser_no/drylay) · [Русский](README.ru.md)
 
 ## Try a case
 
