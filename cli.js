@@ -415,7 +415,10 @@ function capacityRange(file, opt, { base, sel, f, cur, o, slo, range, show }) {
     if (lastBad != null) L.push(msg("With {0} {1}, the following condition fails: {2}.", lastBad, nodesWord(lastBad), below.join('; ')));
     return L.join('\n');
   }
-  L.push(msg("Nodes needed: {0}. Nodes in the scenario: {1}.", min, cur) + (min < cur ? msg(" Spare nodes: {0}.", cur - min) : min > cur ? msg(" Additional nodes needed: {0}.", min - cur) : msg(" The current pool is exactly this size.")));
+  // The lower bound of the range passed, but sizes below it were never run: it is only an upper bound on the nodes needed
+  if (min === range.min && min > X.capacity.LIMITS.minNodes) L.push(msg("The smallest size in the range, {0}, meets the conditions on every seed. Sizes below {0} were not checked, so fewer nodes may be enough.", min)
+    + ' ' + msg("Nodes in the scenario: {0}.", cur) + (min < cur ? msg(" Spare nodes: at least {0}.", cur - min) : min > cur ? msg(" Additional nodes needed: at most {0}.", min - cur) : msg(" The current pool is this size.")));
+  else L.push(msg("Nodes needed: {0}. Nodes in the scenario: {1}.", min, cur) + (min < cur ? msg(" Spare nodes: {0}.", cur - min) : min > cur ? msg(" Additional nodes needed: {0}.", min - cur) : msg(" The current pool is exactly this size.")));
   if (lastBad != null) L.push(msg("Every pool size from {0} to {1} violates a condition on at least one seed.", range.min, lastBad), msg("With {0} {1}, the following condition fails: {2}.", lastBad, nodesWord(lastBad), below.join('; ')));
   L.push('', msg("With {0} {1}:", min, nodesWord(min)), '', show(rMin));
   return L.join('\n');

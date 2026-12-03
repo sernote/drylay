@@ -65,6 +65,37 @@ test('capacity --node-range runs without the agent format and finds the same min
   assert.match(bad.stderr, /^Error: --node-range expects MIN:MAX, whole numbers from 1 to 256/);
 });
 
+// A range that starts above one node says nothing about smaller pools. When its lower bound already passes, the text must not
+// present that bound as the number of nodes needed. Once a size inside the range fails, the minimum is proven as before.
+test('capacity --node-range text separates the proven range from smaller sizes it never checked', () => {
+  const { minNodes } = expected.capacity;
+  const run = (range, extra = [], lang = 'en') => {
+    const r = spawnSync(process.execPath, [cli, 'capacity', 'capacity/platform.json', '--find', 'nodes', '--slo', 'ttft95<=1.5,okShare>=99.5', '--set', 'traffic=2',
+      '--node-range', range, '--duration', '600', '--warmup', '0', '--seed', '1', '--seeds', '3', ...extra], { cwd: fixtures, env: { ...process.env, DRYLAY_LANG: lang }, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  const floor = `${minNodes}:${minNodes + 1}`, doc = JSON.parse(run(floor, ['--json']));
+  assert.deepEqual(Object.keys(doc), ['command', 'find', 'scenario', 'basis', 'slo', 'pool', 'traffic', 'seeds', 'current', 'range', 'status', 'minNodes', 'atMin', 'belowViolation'], 'the JSON fields stay as they were');
+  assert.deepEqual([doc.status, doc.minNodes, doc.range, doc.belowViolation], ['minimum', minNodes, { min: minNodes, max: minNodes + 1 }, []]);
+  const gap = minNodes - doc.current;
+  assert.ok(gap > 0, 'the fixture pool is smaller than the minimum');
+  const en = run(floor);
+  assert.doesNotMatch(en, /Nodes needed:/);
+  assert.match(en, new RegExp(`The smallest size in the range, ${minNodes}, meets the conditions on every seed\\. Sizes below ${minNodes} were not checked, so fewer nodes may be enough\\.`));
+  assert.match(en, new RegExp(`Additional nodes needed: at most ${gap}\\.`));
+  const ru = run(floor, [], 'ru');
+  assert.doesNotMatch(ru, /Нужно нод:/);
+  assert.match(ru, new RegExp(`Размеры меньше ${minNodes} не проверялись`));
+  assert.match(ru, new RegExp(`Не хватает: не больше ${gap}\\.`));
+  // A lower bound above one node that fails: the size after it is the proven minimum, and the text says so plainly.
+  const crossing = `${minNodes - 1}:${minNodes + 1}`, enCross = run(crossing);
+  assert.match(enCross, new RegExp(`Nodes needed: ${minNodes}\\. Nodes in the scenario: ${doc.current}\\. Additional nodes needed: ${gap}\\.`));
+  assert.match(enCross, new RegExp(`Every pool size from ${minNodes - 1} to ${minNodes - 1} violates a condition on at least one seed\\.`));
+  assert.doesNotMatch(enCross, /not checked/);
+  assert.match(run(crossing, [], 'ru'), new RegExp(`Нужно нод: ${minNodes}\\.`));
+});
+
 test('routing comparison reports the paired latency and cost means for both policies', () => {
   const { basis, result } = answer(['compare', 'routing/routing.json', '--set-b', '@router.strategy=rr',
     '--duration', '300', '--warmup', '0', '--seed', '1', '--seeds', '3']);
