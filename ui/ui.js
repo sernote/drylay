@@ -117,8 +117,9 @@ const query = new URL(location.href).searchParams;
 const caseLink = query.has('case') ? { slug: query.get('case'), variant: query.get('variant') || 'a' } : null;
 let initial = template('gateway', narrow() ? 'v' : 'h');
 let startMessage = '';
-// A first visit: this installation has no saved draft yet. The page then shows how to start, at Run.
-const firstVisit = drafts.read() == null;
+// A first visit: a plain visit to an installation with no saved draft yet. The page then shows how to start, at Run. A
+// ?case= link, a #s= share link or the shared copy this tab keeps opens a prepared diagram, not a first visit.
+const firstVisit = drafts.read() == null && !caseLink && !location.hash.startsWith('#s=') && !history.state?.drylaySharedDraft;
 try {
   const link = await share.read(location.hash);
   const draft = link ? link.graph : history.state?.drylaySharedDraft;
