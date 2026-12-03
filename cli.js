@@ -33,7 +33,7 @@ const locale = require('./i18n.js');
 const { msg, Fail, die } = require('./cli/message.js');
 const { loadScenario, loadMeasured, checkScenario, readJSON, track } = require('./cli/load-scenario.js');
 const { caseDirectory, caseDirectories, loadCase: readCase, bundledCases, bundledNames } = require('./cli/case-files.js');
-const { replaceDocument, publishReport, createDirectory } = require('./cli/file-actions.js');
+const { replaceDocument, publishReport, createDirectory, createDocument } = require('./cli/file-actions.js');
 const { OPERATIONS, GLOBAL } = require('./cli/operations.js');
 const { describe, near } = require('./cli/schema.js');
 const agentFormat = require('./cli/agent-format.js');
@@ -737,8 +737,11 @@ function cmdSchema(pos, opt) {
     msg("- `--set \"traffic=1.5\"`: scale traffic from all sources."), msg("- `--set \"pool:@llm=6\"`: resize the pool to six nodes by cloning the first node or removing extra nodes."), msg("- `--set \"cfg.thr=80\"`: set the target peak utilization for sizing."));
   return L.join('\n');
 }
-function cmdInit(pos) {
+// init writes a new file with -o and replaces one only with --force: a repeated init keeps an edited scenario.
+function cmdInit(pos, opt) {
   const name = pos[0]; if (!['gateway', 'rag', 'agent', 'day'].includes(name)) die(msg("Templates: gateway, rag, agent, day. Example: node cli.js init gateway -o my.json"));
+  if (opt.force && !opt.out) die(msg("--force replaces the file named by -o. Add -o <file>, or drop --force to print the template."));
+  if (opt.out && !opt.force) opt.newFile = msg("{0} already exists. Choose another file name, or add --force to replace it with the template.", opt.out);
   return dumpScenario(T.template(name, 'h'));
 }
 // Problems of each primary / standby router, for check and run: a role unset, a role that names no destination of the
@@ -910,6 +913,7 @@ function main(argv) {
   const { pos, opt, seen } = parseArgs(argv.slice(1), cmd);
   checkFlags(cmd === 'case' ? 'case ' + pos[0] : cmd, seen);   // сначала флаги: неприменимый — ошибка и рядом с --help
   const out = cmd === 'help' || opt.help ? help() : CMDS[cmd](pos, opt);
+  if (opt.out && opt.newFile) { if (!createDocument(opt.out, out + '\n')) die(opt.newFile); return msg("Wrote {0}", opt.out); }
   if (opt.out) { writeOutput(opt.out, out + '\n', opt.protectedReportInputs); return msg("Wrote {0}", opt.out); }
   return out;
 }

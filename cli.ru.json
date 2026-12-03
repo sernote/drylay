@@ -539,5 +539,8 @@
   "# Bundled cases": "# Встроенные кейсы",
   "Title": "Заголовок",
   "Run a case by its name, e.g. node cli.js case run {0}. case list --json adds the question of each case.": "Кейс запускается по имени, например node cli.js case run {0}. В case list --json есть ещё и вопрос каждого кейса.",
-  "No case directory or bundled case named {0}. Bundled cases: {1}. Run node cli.js case list for their titles.": "Нет ни папки кейса, ни встроенного кейса {0}. Встроенные кейсы: {1}. Их заголовки покажет node cli.js case list."
+  "No case directory or bundled case named {0}. Bundled cases: {1}. Run node cli.js case list for their titles.": "Нет ни папки кейса, ни встроенного кейса {0}. Встроенные кейсы: {1}. Их заголовки покажет node cli.js case list.",
+  "With -o, replace an existing file. Without it, init refuses a path that is taken": "с -o заменить существующий файл; без него init не трогает занятый путь",
+  "--force replaces the file named by -o. Add -o <file>, or drop --force to print the template.": "--force заменяет файл, указанный в -o. Добавьте -o <файл> или уберите --force, чтобы напечатать шаблон.",
+  "{0} already exists. Choose another file name, or add --force to replace it with the template.": "{0} уже есть. Выберите другое имя файла или добавьте --force, чтобы заменить его шаблоном."
 }

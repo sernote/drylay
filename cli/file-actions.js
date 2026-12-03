@@ -104,6 +104,28 @@ function publishReport(file, bytes, accept) {
 }
 function publish(own, target) { try { fs.renameSync(own.path, target); } catch (e) { removeOwn(own); throw e; } }
 
+// Systems that cannot link a second name to a file.
+const NO_HARD_LINKS = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS']);
+// Write bytes as a new document at file, never over anything there: a file, a directory, or a symbolic link, also one
+// that points nowhere. → true when created, false when the path was taken; then nothing changes. The complete bytes
+// are written to a temporary file beside it and linked to the name in one step, so a reader sees no file or the whole
+// one, and of several callers for one path exactly one creates it. Where the system cannot link, the file is created
+// exclusively and written in place. A failure removes what this call created and throws.
+function createDocument(file, bytes) {
+  const target = path.resolve(file);
+  try { fs.lstatSync(target); return false; } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const own = createFile(temporaryName(target), bytes);
+  try { fs.linkSync(own.path, target); } catch (e) {
+    removeOwn(own);
+    if (e.code === 'EEXIST') return false;
+    if (!NO_HARD_LINKS.has(e.code)) throw e;
+    try { createFile(target, bytes); } catch (x) { if (x.code === 'EEXIST') return false; throw x; }
+    return true;
+  }
+  removeOwn(own);
+  return true;
+}
+
 // Create directory dir holding files, an ordered list of [name, bytes]. The directory is reserved by an exclusive mkdir,
 // so of several callers for one path exactly one proceeds; the others get false and change nothing. The last file
 // appears by rename after the others are complete: a reader takes the directory as ready once that file exists.
@@ -133,4 +155,4 @@ function createDirectory(dir, files) {
   return true;
 }
 
-module.exports = { replaceDocument, publishReport, createDirectory };
+module.exports = { replaceDocument, publishReport, createDirectory, createDocument };
