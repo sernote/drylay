@@ -1,7 +1,7 @@
 {
   "name": "@ser_no/drylay",
   "version": "0.1.0",
-  "description": "A standalone browser simulator and zero-dependency CLI for LLM platform traffic, latency, capacity and cost.",
+  "description": "Simulate LLM traffic, latency, capacity and cost in your browser or terminal.",
   "bin": {
     "drylay": "cli.js"
   },

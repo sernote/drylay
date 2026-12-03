@@ -44,6 +44,7 @@ jobs:
         run: |
           mkdir site
           cp drylay.html site/index.html
+          cp docs/social-preview.png site/og.png
           git lfs pull --include="docs/showreel.mp4"
           cp docs/showreel.mp4 site/showreel.mp4
       - uses: actions/upload-pages-artifact@v5
