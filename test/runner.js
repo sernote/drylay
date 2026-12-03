@@ -74,6 +74,25 @@ test('--verbose shows the full output of every suite', (t) => {
   assert.match(r.stdout, /ok first/);
 });
 
+// --verbose only adds the raw output: each suite line, the counts, the summary and the exit code stay the same.
+test('switching verbosity changes neither a verdict, the counts nor the exit code', (t) => {
+  const dir = fixture(t, { 'a.js': PASSING, 'b.js': PLAIN, 'empty.js': NODE_TEST + "test.skip('later', () => {});\n", 'math.js': FAILING });
+  const verdicts = (r) => r.stdout.split('\n').filter((l) => /^[✔✖] /.test(l)).map((l) => l.replace(/\s+[\d.]+ s$/, ''));
+  const summary = (r) => r.stdout.split('\n').find((l) => /^(OK|FAILED):/.test(l)).replace(/ in \d+ s\b/, '');
+  const quiet = run(['--dir', dir]), loud = run(['--dir', dir, '--verbose']);
+  assert.deepEqual(verdicts(loud), verdicts(quiet));
+  assert.deepEqual(verdicts(quiet).slice(0, 3), ['✔ a      2 tests', '✔ b      2 plain checks passed', '✖ empty  no test ran (1 skipped)']);
+  assert.equal(summary(loud), summary(quiet));
+  assert.deepEqual([quiet.status, loud.status], [1, 1]);
+  assert.match(loud.stdout, /passes before the failure/, 'the raw output still streams');
+  const passing = fixture(t, { 'a.js': PASSING, 'b.js': PLAIN });
+  for (const args of [[], ['--verbose']]) {
+    const r = run(['--dir', passing, ...args]);
+    assert.equal(r.status, 0, r.stdout);
+    assert.match(summary(r), /^OK: 2 suites passed \(2 node:test tests\)/, args.join(' '));
+  }
+});
+
 test('named suites run alone; an unknown name is a usage error with the list of suites', (t) => {
   const dir = fixture(t, { 'a.js': PASSING, 'math.js': FAILING });
   const only = run(['--dir', dir, 'a']);
