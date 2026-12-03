@@ -29,6 +29,13 @@ function meta(html, key) {
   assert.ok(found.length <= 1, `${key} appears once`);
   return found[0]?.content;
 }
+// The words a person reads in the page shell: its text, the title, label, alternative text and Russian variant of its
+// elements, and the content of its meta tags. Inline style and script are code, and comments are notes for the build.
+function words(html) {
+  const shell = html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/g, '').replace(/<!--[\s\S]*?-->/g, '');
+  const attrs = [...shell.matchAll(/\s(?:title|aria-label|alt|content|data-ru(?:-[\w-]+)?)="([^"]*)"/g)].map((m) => decode(m[1]));
+  return [...shell.replace(/<[^>]*>/g, '\n').split('\n').map((s) => decode(s.trim())), ...attrs].filter(Boolean);
+}
 // Width and height of a PNG from its IHDR chunk.
 function png(file) {
   const b = fs.readFileSync(file);
@@ -45,7 +52,7 @@ test('the official page describes the project in the words of its package', () =
 test('the official page has an Open Graph and Twitter card with an absolute address and preview image', () => {
   const title = decode(/<title[^>]*>([^<]*)<\/title>/.exec(official)[1]);
   const want = {
-    'og:type': 'website', 'og:site_name': 'drylay', 'og:title': title, 'og:description': pkg.description,
+    'og:type': 'website', 'og:site_name': 'Drylay', 'og:title': title, 'og:description': pkg.description,
     'og:url': SITE, 'og:image': SITE + 'og.png', 'og:image:type': 'image/png', 'og:image:width': '1200', 'og:image:height': '630',
     'twitter:card': 'summary_large_image', 'twitter:title': title, 'twitter:description': pkg.description, 'twitter:image': SITE + 'og.png',
   };
@@ -54,6 +61,18 @@ test('the official page has an Open Graph and Twitter card with an absolute addr
   assert.match(alt, /router/i, 'the alternative text says what the picture shows');
   assert.match(alt, /LLM/);
   assert.equal(meta(official, 'twitter:image:alt'), alt);
+});
+
+// The product is Drylay wherever a person reads its name: the tab, the link card, the top bar and the About dialog, in
+// both languages. The lowercase drylay stays the command, the package, the page file and the address.
+test('the official page names the product Drylay in both languages', () => {
+  const title = /<title data-ru="([^"]*)">([^<]*)<\/title>/.exec(official);
+  assert.deepEqual([decode(title[2]), decode(title[1])], ['Drylay — AI platform simulator', 'Drylay — стенд для AI-платформы']);
+  assert.match(official, /<span class="brand">Drylay<\/span>/);
+  assert.match(official, /<h2 id="about-heading" data-ru="О проекте Drylay">About Drylay<\/h2>/);
+  assert.match(official, /aria-label="About Drylay" data-ru-aria-label="О проекте Drylay" title="About Drylay" data-ru-title="О проекте Drylay"/);
+  const lower = words(official).filter((w) => /(?<![\w./@-])drylay(?![\w./-])/.test(w));
+  assert.deepEqual(lower, [], 'no text a person reads uses the lowercase name as the product');
 });
 
 test('the preview image is the declared size and within the GitHub social preview limits', () => {

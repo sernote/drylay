@@ -26,7 +26,10 @@ let changed = 0;
 const KEEP = 'rename' + ': keep';
 // Shared links and package metadata may point to the upstream website even after a fork is renamed.
 const upstreamSite = 'https://drylay.tech/'; // rename: keep
-const swap = (text) => text.split(upstreamSite).map((part) => part.split(from).join(to)).join(upstreamSite);
+// В текстах для людей имя продукта пишется с заглавной буквы, и форк получает своё: fork-sim → Fork-sim. Меняется
+// только отдельное слово, поэтому идентификаторы, которые начинаются с имени, остаются корректным кодом.
+const title = (name) => name[0].toUpperCase() + name.slice(1), product = new RegExp(`\\b${title(from)}\\b`, 'g');
+const swap = (text) => text.split(upstreamSite).map((part) => part.split(from).join(to).replace(product, title(to))).join(upstreamSite);
 const renamed = (s) => s.split('\n').map((line) => (line.includes(KEEP) ? line : scope ? line.split(scope).map(swap).join(scope) : swap(line))).join('\n');
 for (const f of files) { const s = fs.readFileSync(f, 'utf8'), r = renamed(s); if (r !== s) { fs.writeFileSync(f, r); changed++; } }
 for (const p of named.sort((a, b) => b.length - a.length)) fs.renameSync(p, path.join(path.dirname(p), path.basename(p).split(from).join(to)));

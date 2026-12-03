@@ -1,4 +1,4 @@
-# Releasing drylay
+# Releasing Drylay
 
 These are the maintainer steps for publishing a version. CI tests every change, deploys the site from `main` and attaches downloads to a published GitHub release. It never publishes to npm or changes repository settings: a maintainer does those steps by hand, in the order below.
 
@@ -39,7 +39,7 @@ Tag the merged commit and publish from it. The `prepare` step builds the page in
 ```sh
 git switch --detach <merged commit>
 git status --short
-git tag -a v0.1.1 -m "drylay 0.1.1"
+git tag -a v0.1.1 -m "Drylay 0.1.1"
 npm publish --access public --dry-run
 npm publish --access public
 git push origin v0.1.1
@@ -51,7 +51,7 @@ npm view @ser_no/drylay@0.1.1 version homepage
 ## 4. Publish the GitHub release
 
 ```sh
-gh release create v0.1.1 --verify-tag --title "drylay 0.1.1" --notes-file docs/releases/v0.1.1.md
+gh release create v0.1.1 --verify-tag --title "Drylay 0.1.1" --notes-file docs/releases/v0.1.1.md
 ```
 
 The `release` workflow run checks the tag with `scripts/release-assets.js` and attaches `drylay.html` and the npm archive. If the tag and the version differ, the run fails and attaches nothing.
