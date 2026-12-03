@@ -3,6 +3,8 @@
 // Chart: the TTFT line is read back from the canvas pixels; it spans the plot from the first seconds of a run and fills
 // its height on the scale the chart label states.
 // Cards: the text of an LLM card stays inside the card and clear of the cache bar, for the widest value it can show.
+// A node name is shown in full when it fits at a slightly smaller size; a longer one is shortened with an ellipsis and
+// stays whole in the card's hover title and accessible name.
 import assert from 'node:assert/strict';
 
 // Ten simulated minutes through the Fast-forward button of the run summary.
@@ -68,6 +70,27 @@ const cacheRows = (page) => page.evaluate(() => [...document.querySelectorAll('#
   text.after(probe); const widest = probe.getComputedTextLength(); probe.remove();
   return { name: g.querySelector('.nm').textContent, value: text.textContent, card: bb(g.querySelector('.body')), track: bb(g.querySelector('.cachebar').previousElementSibling), text: bb(text), widest };
 }));
+
+// The name line of each card as drawn, in the card's coordinates, with the card's hover title and accessible label.
+const names = (page) => page.evaluate(() => [...document.querySelectorAll('#nodes .node')].map((g) => {
+  const t = g.querySelector('.nm'), b = t.getBBox(), n = window.__drylay.G.nodes.find((x) => x.id === g.dataset.id);
+  const r = t.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  const owner = hit && hit.closest('[data-id]'), tip = owner && [...owner.children].find((c) => c.tagName === 'title');
+  return { id: g.dataset.id, name: n.name, shown: t.textContent, right: b.x + b.width, card: g.querySelector('.body').getBBox().width,
+    size: parseFloat(getComputedStyle(t).fontSize), hover: tip ? tip.textContent : null, hoverOwner: owner && owner.dataset.id, label: g.getAttribute('aria-label') };
+}));
+// The accessible name and description Chromium gives each card, from its accessibility tree.
+async function axCards(page) {
+  const cdp = await page.context().newCDPSession(page);
+  const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+  await cdp.detach();
+  return nodes.filter((n) => n.role && n.role.value === 'button' && !n.ignored).map((n) => ({ name: n.name ? n.name.value : '', description: n.description ? n.description.value : '' }));
+}
+async function rename(page, id, name) {
+  await page.evaluate((id) => window.__drylay.select({ kind: 'node', id }), id);
+  await page.locator('#insp [data-name]').fill(name);
+  await page.evaluate(() => window.__drylay.select(null));
+}
 
 // Representative data: the draft before a run, a case whose run reports errors and a case whose evidence label is the
 // longest one, each fast-forwarded through the page's own button.
@@ -146,6 +169,46 @@ export const checks = [
           assert.ok(r.track.right + 3 + r.widest <= r.card.right - 10.5, `a 100% hit rate (${r.widest.toFixed(1)} px) would fit too: ${at}`);
         }
       }
+    },
+  })),
+  ...[['ru', 'gateway', 'Продуктовые команды'], ['en', 'rag', 'Knowledge base search']].map(([language, template, name]) => ({
+    name: `in ${language === 'en' ? 'English' : 'Russian'} the ${template} template shows “${name}” in full inside its card`,
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 1440, height: 900 }, hash: `?lang=${language}` });
+      await page.evaluate(() => document.fonts.ready);
+      await setLanguage(page, language);
+      await page.locator('#menu summary').click();
+      await page.locator(`[data-tpl="${template}"]`).click();
+      const all = await names(page), card = all.find((c) => c.name === name);
+      assert.ok(card, `the template has “${name}”: ${all.map((c) => c.name)}`);
+      for (const c of all) {
+        assert.equal(c.shown, c.name, `“${c.name}” is not shortened (${c.size}px)`);
+        assert.ok(c.right <= c.card - 10.5, `“${c.name}” ends inside the card: ${c.right.toFixed(1)} of ${c.card}`);
+        assert.ok(c.size >= 12.5, `“${c.name}” keeps a readable size: ${c.size}px`);
+        assert.equal(c.hover, null, `“${c.name}” shown in full needs no hover title`);
+      }
+    },
+  })),
+  ...[['en', 'Product analytics and internal services'], ['ru', 'Продуктовые команды и внутренние сервисы']].map(([language, long]) => ({
+    name: `in ${language === 'en' ? 'English' : 'Russian'} a name too long for its card ends with an ellipsis and stays whole in the hover title and the accessible name`,
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 1440, height: 900 }, hash: `?lang=${language}` });
+      await page.evaluate(() => document.fonts.ready);
+      await setLanguage(page, language);
+      const id = await page.evaluate(() => window.__drylay.G.nodes.find((n) => n.type === 'llm').id);
+      await rename(page, id, long);
+      let c = (await names(page)).find((x) => x.id === id);
+      assert.ok(c.shown.endsWith('…') && c.shown.length < long.length, `the card shows a shortened name: “${c.shown}”`);
+      assert.ok(c.right <= c.card - 10.5, `the shortened name ends inside the card: ${c.right.toFixed(1)} of ${c.card}`);
+      assert.equal(c.hoverOwner, id, 'pointing at the name points at its card');
+      assert.equal(c.hover, long, 'the card’s hover title holds the whole name');
+      assert.ok(c.label.endsWith(' ' + long), `the card’s label holds the whole name: ${c.label}`);
+      assert.ok((await axCards(page)).some((b) => b.name.endsWith(' ' + long)), 'Chromium exposes the whole name to assistive technology');
+      await rename(page, id, 'LLM-A');
+      c = (await names(page)).find((x) => x.id === id);
+      assert.equal(c.shown, 'LLM-A');
+      assert.equal(c.hover, null, 'a name shown in full drops the hover title');
+      assert.ok(c.label.endsWith(' LLM-A'), `the label follows the rename: ${c.label}`);
     },
   })),
   {

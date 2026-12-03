@@ -97,10 +97,20 @@ function createGraphView(ctx) {
     <text class="st stx" x="11" y="40"></text>${extra}${port}`;
   }
   const nodeEl = (id) => gNodes.querySelector(`.node[data-id="${CSS.escape(id)}"]`);
+  // The name line: the whole name, at a slightly smaller size if that makes it fit, else shortened with an ellipsis. A
+  // shortened name stays whole in the card's hover title; the accessible label always holds it.
   function fitName(n) {
     const el = nodeEl(n.id), t = el && el.querySelector('.nm'); if (!t || !t.getComputedTextLength) return;
-    let s = n.name; t.textContent = s;
+    let s = n.name, size = 14.5; t.textContent = s; t.style.fontSize = '';
+    while (size > 12.5 && t.getComputedTextLength() > W - 46) { size -= 0.5; t.style.fontSize = size + 'px'; }
     while (s.length > 3 && t.getComputedTextLength() > W - 46) { s = s.slice(0, -1); t.textContent = s.trimEnd() + '…'; }
+    el.setAttribute('aria-label', TYPES[n.type].label + ' ' + n.name);
+    let tip = [...el.children].find((c) => c.tagName === 'title');
+    if (s === n.name) tip?.remove();
+    else {
+      if (!tip) { tip = document.createElementNS('http://www.w3.org/2000/svg', 'title'); el.prepend(tip); }
+      tip.textContent = n.name;
+    }
     fitCacheRow(el);
   }
   // The cache bar of an LLM card ends where the widest hit rate (100 %) would begin in the current font and language,
