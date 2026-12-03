@@ -68,8 +68,9 @@ function persistDraft() {
     toast(() => tr('Could not save the draft. Export its JSON to keep your edits.', 'Не удалось сохранить черновик. Экспортируйте JSON, чтобы сохранить правки.'));
   }
 }
+// Every change to the diagram passes here: an edit, a new diagram, an undo or a redo.
 function save() {
-  renderHistoryButtons();
+  renderHistoryButtons(); renderRunHint();
   if (sharedSession && location.hash.startsWith('#s=')) return persistDraft();
   clearTimeout(saveT);
   saveT = setTimeout(persistDraft, 300);

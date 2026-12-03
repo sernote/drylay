@@ -47,6 +47,12 @@ export const checks = [
       assert.equal(await hint(page), null, 'gone once the run starts');
       await page.keyboard.press(' ');
       assert.equal(await hint(page), null, 'and stays gone');
+      const { page: blank } = await open();
+      await blank.locator('#menu summary').click();
+      await blank.locator('[data-tpl=""]').click();
+      assert.equal(await hint(blank), null, 'a blank canvas has nothing to run');
+      await blank.keyboard.press('Control+z');
+      assert.match(await hint(blank) || '', /^Press Run/, 'the template is back, and with it the hint');
       const { page: closed } = await open();
       await closed.locator('#run-hint button').click();
       assert.equal(await hint(closed), null, 'its close button hides it');
