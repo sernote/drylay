@@ -1,0 +1,37 @@
+name: Case or measurement
+description: Propose a case, or share measurements that disagree with the model.
+labels: [case]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A case states a question, runs variants on the same seeds and checks a claim that can fail. See the case section of [CONTRIBUTING.md](https://github.com/sernote/drylay/blob/main/CONTRIBUTING.md) and the [model assumptions](https://github.com/sernote/drylay/blob/main/docs/MODEL.md).
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What should the case answer? For example, how much does a timestamp at the start of a prompt cost in time to first token?
+    validations:
+      required: true
+  - type: textarea
+    id: variants
+    attributes:
+      label: Variants and claim
+      description: What differs between the variants, and which result would prove the claim wrong?
+    validations:
+      required: true
+  - type: dropdown
+    id: basis
+    attributes:
+      label: Evidence
+      options:
+        - Assumed parameters
+        - Calibrated from measurements
+        - Validated against observations
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Measurements
+      description: For calibrated or validated evidence, the model, hardware, serving configuration, tool and units. Link public data only.

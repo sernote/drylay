@@ -2,6 +2,20 @@
   "name": "@ser_no/drylay",
   "version": "0.1.1",
   "description": "Simulate LLM traffic, latency, capacity and cost in your browser or terminal.",
+  "keywords": [
+    "llm",
+    "llmops",
+    "inference",
+    "capacity-planning",
+    "discrete-event-simulation",
+    "simulation",
+    "prefix-caching",
+    "vllm",
+    "guidellm",
+    "latency",
+    "ai-agents",
+    "cli"
+  ],
   "author": {
     "name": "Sergey Notevskiy",
     "url": "https://github.com/sernote"

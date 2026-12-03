@@ -1,6 +1,6 @@
 'use strict';
-// A release: the package metadata npm shows, the notes of the version, the archive a user installs and the assets a
-// tagged GitHub release gets. Nothing here talks to npm or GitHub.
+// A release: the package metadata npm shows, the notes and publication steps of the version, the issue forms, the
+// archive a user installs and the assets a tagged GitHub release gets. Nothing here talks to npm or GitHub.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');
@@ -15,6 +15,9 @@ const PUBLISHED = ['0.0.0-stage', '0.1.0'];
 const read = (file) => fs.readFileSync(path.join(repo, file), 'utf8');
 const pkg = JSON.parse(read('package.json'));
 const [, owner, name] = /github\.com\/([^/]+)\/([^/.]+)\.git$/.exec(pkg.repository.url);
+const handoff = () => read('docs/RELEASING.md');
+// The value after a bold label in docs/RELEASING.md, e.g. **Description:** text.
+const field = (label) => { const m = new RegExp(`\\*\\*${label}:\\*\\* (.+)`).exec(handoff()); assert.ok(m, `docs/RELEASING.md gives the ${label}`); return m[1].trim(); };
 
 function temp(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drylay-release-'));
@@ -51,6 +54,72 @@ test('the version is new on npm and has release notes in English and Russian', (
     for (const [, url] of notes.matchAll(/\]\(([^)]+)\)/g)) assert.match(url, /^https:\/\//, `${url} is absolute`);
     assert.ok(notes.includes(`npx ${pkg.name}@${pkg.version}`), 'the notes show how to run this version');
     assert.doesNotMatch(notes, /TODO|TBD|notevskii\.tech/i);
+  }
+});
+
+test('the keywords cover the repository topics', () => {
+  const topics = field('Topics').split(',').map((t) => t.trim().replace(/^`|`$/g, ''));
+  assert.ok(topics.length >= 5);
+  assert.equal(new Set(pkg.keywords).size, pkg.keywords.length, 'no keyword repeats');
+  for (const k of pkg.keywords) assert.match(k, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+  for (const topic of topics) assert.ok(pkg.keywords.includes(topic), `keyword ${topic}`);
+});
+
+test('the publication steps use the package description, the preview image and the notes of this version', () => {
+  assert.equal(field('Description'), pkg.description);
+  assert.equal(field('Website'), SITE);
+  const preview = /`([^`]+\.png)`/.exec(field('Social preview'))[1];
+  assert.ok(fs.existsSync(path.join(repo, preview)), `${preview} exists`);
+  assert.ok(handoff().includes(`docs/releases/v${pkg.version}.md`), 'the release body comes from the notes of this version');
+  assert.ok(handoff().includes(`node scripts/release-assets.js v${pkg.version}`), 'the asset check uses the tag of this version');
+});
+
+// Any badge the READMEs show points at an existing workflow, the npm package or this repository, and a static license
+// badge names the license of package.json.
+test('README badges point at an existing workflow, the npm package and this repository', () => {
+  const badges = (text) => [...text.matchAll(/!\[[^\]]*\]\((https:\/\/[^)\s]+)\)/g)].map((m) => m[1]).filter((u) => /badge|shields\.io/.test(u));
+  for (const url of [...badges(read('README.md')), ...badges(read('README.ru.md'))]) {
+    const workflow = /github\.com\/([^/]+)\/([^/]+)\/actions\/workflows\/([^/]+)\/badge\.svg/.exec(url);
+    if (workflow) {
+      assert.deepEqual(workflow.slice(1, 3), [owner, name], url);
+      assert.ok(fs.existsSync(path.join(repo, '.github/workflows', workflow[3])), url);
+      continue;
+    }
+    const npm = /img\.shields\.io\/npm\/[a-z]+\/(.+?)(?:\?|$)/.exec(url);
+    if (npm) { assert.equal(decodeURIComponent(npm[1]), pkg.name, url); continue; }
+    const fixed = /img\.shields\.io\/badge\/([^-]+)-([^-]+)-[\w]+(?:\.svg)?$/.exec(url);
+    if (fixed) {
+      if (fixed[1].toLowerCase() === 'license') assert.equal(decodeURIComponent(fixed[2]), pkg.license, url);
+      continue;
+    }
+    const gh = /img\.shields\.io\/github\/[a-z-]+\/([^/]+)\/([^/?]+)/.exec(url);
+    assert.ok(gh, `${url} is a workflow, npm, static or GitHub badge`);
+    assert.deepEqual(gh.slice(1, 3), [owner, name], url);
+  }
+});
+
+test('issue forms ask for what a report needs and the chooser links the docs', () => {
+  const dir = path.join(repo, '.github/ISSUE_TEMPLATE');
+  const forms = fs.readdirSync(dir).filter((f) => f.endsWith('.yml') && f !== 'config.yml').sort();
+  assert.deepEqual(forms, ['bug.yml', 'case.yml', 'feature.yml']);
+  for (const form of forms) {
+    const text = fs.readFileSync(path.join(dir, form), 'utf8');
+    assert.match(text, /^name: \S/m, form);
+    assert.match(text, /^description: \S/m, form);
+    assert.match(text, /^body:\n/m, form);
+    assert.match(text, /required: true/, `${form} has a required field`);
+    assert.doesNotMatch(text, /\t/, `${form} indents with spaces`);
+    const ids = [...text.matchAll(/^ {4}id: ([\w-]+)$/gm)].map((m) => m[1]);
+    assert.equal(new Set(ids).size, ids.length, `${form} field IDs are unique`);
+  }
+  const bug = fs.readFileSync(path.join(dir, 'bug.yml'), 'utf8');
+  for (const id of ['version', 'surface', 'steps', 'expected', 'actual']) assert.match(bug, new RegExp(`id: ${id}\\n`), `the bug form asks for ${id}`);
+  const config = fs.readFileSync(path.join(dir, 'config.yml'), 'utf8');
+  assert.match(config, /^blank_issues_enabled: (true|false)$/m);
+  for (const url of [...config.matchAll(/url: (\S+)/g)].map((m) => m[1])) {
+    const local = new RegExp(`^https://github\\.com/${owner}/${name}/blob/main/(.+)$`).exec(url);
+    if (local) assert.ok(fs.existsSync(path.join(repo, local[1])), `${url} exists in the repository`);
+    else assert.equal(url, SITE);
   }
 });
 

@@ -1,0 +1,54 @@
+name: Bug report
+description: The editor, the CLI or a case does something wrong. You can write in English or Russian.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please leave out private scenarios, traces and measurements: a small scenario that shows the problem is enough.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `drylay schema --json` starts with the edition and build ID. Paste them with the npm version or the commit you ran.
+      placeholder: "@ser_no/drylay 0.1.1, build 73236617e119"
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where did it happen?
+      options:
+        - Editor at drylay.tech
+        - Editor opened from disk (drylay.html)
+        - CLI
+        - A bundled case
+        - Agent skill
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Node.js version, browser and operating system
+      placeholder: Node.js 22.12, Chrome 131, macOS 15
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The commands you ran or the actions in the editor. Attach the scenario JSON if it is small.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: The output, error or a screenshot.
+    validations:
+      required: true
