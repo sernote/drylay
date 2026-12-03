@@ -3,11 +3,13 @@
 //   - A command npm linked under its own name (node_modules/.bin/drylay, a global install, a fork's renamed command)
 //     is that name.
 //   - A script inside node_modules run by its path, as the Windows shims of npm do, is the command of its package.
-//   - A checkout is node and the script path: relative to the working directory when the script is below it, otherwise
-//     absolute. From the root of a checkout this is node cli.js, as the generated references say.
+//   - A checkout is node and the script path: the shorter of the path relative to the working directory and the
+//     absolute one, both on real paths. From the root of a checkout this is node cli.js.
 // The CLI texts name the command as node cli.js; msg in cli/message.js puts this name in its place.
+// A document the CLI writes, such as the README of case new or the schema reference, outlives this working directory:
+// it names the installed command, or node cli.js as from the root of a checkout (documentName).
 //   invocation({argv1, mainFile, cwd, script, bin}) → string; every field defaults to this process and package
-const path = require('path');
+const fs = require('fs'), path = require('path');
 
 const SCRIPT = path.join(__dirname, '..', 'cli.js');
 const CHECKOUT = 'node cli.js';
@@ -27,11 +29,13 @@ function invocation(o = {}) {
   const ran = argv1 && mainFile && path.resolve(mainFile) === path.resolve(script) ? path.resolve(argv1) : path.resolve(script);
   if (path.basename(ran) !== path.basename(script)) return path.basename(ran);
   if (ran.split(path.sep).includes('node_modules')) return o.bin || packageCommand();
-  const rel = path.relative(cwd, ran);
-  return 'node ' + quoted(rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : ran);
+  const real = (p) => { try { return fs.realpathSync(p); } catch (e) { return p; } };
+  const file = path.join(real(path.dirname(ran)), path.basename(ran)), rel = path.relative(real(cwd), file);
+  return 'node ' + quoted(rel && !path.isAbsolute(rel) && rel.length <= file.length ? rel : file);
 }
 
 let cached = null;
 const program = () => (cached == null ? (cached = invocation()) : cached);
+const documentName = () => (program().startsWith('node ') ? CHECKOUT : program());
 
-module.exports = { invocation, program, CHECKOUT };
+module.exports = { invocation, program, documentName, CHECKOUT };

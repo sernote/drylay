@@ -353,6 +353,8 @@ test('case new from another cwd writes three files from the installed template; 
   assert.deepEqual(fs.readdirSync(target).sort(), CASE_FILES);
   assert.deepEqual(json(path.join(target, 'scenario.json')).nodes.map((n) => n.id), json(path.join(repo, 'scenarios', 'gateway.json')).nodes.map((n) => n.id));
   assert.equal(json(path.join(target, 'case.json')).scenario, 'scenario.json');
+  // The README is a document: it names the CLI as from the root of a checkout, never by the path this run used.
+  assert.ok(fs.readFileSync(path.join(target, 'README.md'), 'utf8').endsWith(`Run: \`node cli.js case run ${target}\`\n`));
   for (const name of CASE_FILES) assert.equal(mode(path.join(target, name)), 0o600, name);
   ok(cli(away, ['case', 'run', target, '--json']), 'the new case runs');
 

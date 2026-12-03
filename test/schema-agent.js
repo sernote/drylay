@@ -59,7 +59,7 @@ test('schema --json answers briefly with the contract version, the build and eve
   assert.equal(top.buildId, edition.buildId);
   assert.match(top.buildId, /^[0-9a-f]{64}$/);
   const ids = top.operations.map((o) => o.id);
-  assert.deepEqual(ids, ['run', 'compare', 'sweep', 'capacity', 'calibrate', 'backtest', 'schema', 'init', 'check', 'help', 'case.list', 'case.run', 'case.record', 'case.check', 'case.new']);
+  assert.deepEqual(ids, ['run', 'compare', 'sweep', 'capacity', 'calibrate', 'backtest', 'share', 'schema', 'init', 'check', 'help', 'case.list', 'case.run', 'case.record', 'case.check', 'case.new']);
   const capacity = top.operations.find((o) => o.id === 'capacity');
   assert.equal(capacity.topic, 'command.capacity');
   assert.equal(typeof capacity.summary, 'string');
@@ -283,6 +283,11 @@ test('the archive carries one brief skill, byte for byte, and runs a bundled cas
   assert.match(text, /\.agents\/skills\/drylay/);
   const ran = json(ask(official.bin, ['case', 'run', 'timestamp-in-prompt', '--json']));
   assert.equal(ran.ok, true);
+  // The installed command shares a scenario as the editor link of its edition, without the page sources it does not ship.
+  assert.equal(official.files.some((f) => f.startsWith('ui/')), false);
+  const shared = ask(official.bin, ['share', path.join(official.pkg, 'scenarios', 'gateway.json')]);
+  assert.equal(shared.status, 0, shared.stderr);
+  assert.match(shared.stdout, /^https:\/\/drylay\.tech\/#s=1g\.[A-Za-z0-9_-]+\n$/); // rename: keep
   // The installed command lists the cases its archive carries, and each listed name runs.
   const packed = [...new Set(official.files.filter((f) => /^cases\/[^/]+\/case\.json$/.test(f)).map((f) => f.split('/')[1]))].sort();
   assert.deepEqual(json(ask(official.bin, ['case', 'list', '--json'])).cases.map((c) => c.case), packed);

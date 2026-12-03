@@ -40,7 +40,8 @@ const agentFormat = require('./cli/agent-format.js');
 const { makeRecipe } = require('./cli/recipe.js');
 const { renderHelp } = require('./cli/help.js');
 const { fixed, pair, change, short } = require('./cli/format.js');
-const { program } = require('./cli/program.js');
+const { documentName } = require('./cli/program.js');
+const shareLink = require('./cli/share.js');
 function currentEdition() {
   if (fs.existsSync(path.join(__dirname, 'build.js'))) return require('./build.js').sourceEdition(__dirname);
   return require('./edition.js');
@@ -683,7 +684,7 @@ function cmdCase(pos, opt, agent) {
     if (fs.existsSync(dir)) die(msg("Directory {0} already exists", dir));
     const { g } = loadMeasured(opt.from || path.join(__dirname, 'scenarios', 'gateway.json'), { noTraces: true });
     const files = [['scenario.json', dumpScenario(g) + '\n'],
-      ['README.md', msg("# Case title\n\n**Question.** …\n\n**Comparison.** A — …, B — …\n\n**Result.** …\n\n**Model limitations.** …\n\nRun: `node cli.js case run ") + dir + '`\n'],
+      ['README.md', msg("# Case title\n\n**Question.** …\n\n**Comparison.** A — …, B — …\n\n**Result.** …\n\n**Model limitations.** …\n\nRun: `{0} case run ", documentName()) + dir + '`\n'],
       ['case.json', JSON.stringify({ title: msg("Case title"), question: msg("What question does the case answer?"), answer: msg("Summarize the answer in one or two sentences."), scenario: 'scenario.json',
         run: { duration: '600', seeds: 5 }, variants: { a: { label: msg("baseline"), set: [] }, b: { label: msg("with the change"), set: ['@router.strategy=rr'] } },
         claims: [{ metric: 'ttft95', on: 'ratio', max: 1.0, text: msg("TTFT p95 for B is no higher than for A") }] }, null, 1) + '\n']];
@@ -691,6 +692,39 @@ function cmdCase(pos, opt, agent) {
     return msg("Created {0} with scenario.json, case.json and README.md. Edit the question, variants and claims. Then run case run and case record.", dir);
   }
   die(msg("Commands: case list, case run <directory or bundled slug>, case record <directory>, case check [cases], case new <directory> --from <scenario>"));
+}
+
+// share: the link the editor of this edition opens. stdout holds the link alone; what it does not carry, or carries
+// for anyone who has it, goes to stderr. The link is written to -o only if that is not the scenario.
+const TOO_LARGE = {
+  nodes: (n) => msg("more than {0} nodes", n), edges: (n) => msg("more than {0} edges", n), events: (n) => msg("more than {0} events", n),
+  rows: (n) => msg("more than {0} embedded trace requests", n), bytes: (n) => msg("more than {0} bytes of JSON", n), chars: (n) => msg("the link would be longer than {0} characters", n),
+};
+function cmdShare(pos, opt) {
+  if (!pos[0]) die(msg("Supply a scenario file, e.g. node cli.js share scenarios/gateway.json"), missing('scenario'));
+  let base = null;
+  if (opt.base != null) {
+    base = shareLink.checkBase(opt.base);
+    if (base == null) die(msg("--base needs an absolute http(s) address without credentials, query or fragment, e.g. https://tools.example/drylay/. Got \"{0}\".", opt.base));
+  }
+  const { g, warn } = loadMeasured(pos[0], { noTraces: true });
+  if (opt.out) opt.protectedReportInputs = [{ file: pos[0], id: identity(pos[0]) }];
+  if (base == null) {
+    const edition = currentEdition();
+    if (!edition.offlineShareBase) die(msg("The edition {0} has no web address for links. Name the address of its editor page with --base, e.g. --base https://tools.example/drylay/, or send the scenario file.", edition.editionId));
+    base = edition.offlineShareBase;
+  }
+  let made;
+  try { made = shareLink.link(T.exportScenario(g), base); } catch (e) {
+    if (!(e instanceof shareLink.ShareError)) throw e;
+    die(msg("{0} is too large for a link: {1}. Send the JSON file instead.", pos[0], TOO_LARGE[e.reason](e.limit)));
+  }
+  const notes = [...warn];
+  for (const t of made.traceFiles) notes.push(msg("Client \"{0}\" replays the trace file {1}. The link carries only its path, so the browser cannot replay it. To share the requests, embed them in the scenario as a trace array.", t.node.name, t.path));
+  if (made.embedded) notes.push(msg("The link carries {0} embedded trace requests. Anyone with the link can read them.", made.embedded));
+  if (made.href.length > 8000) notes.push(msg("If a chat cuts off this link, send the JSON file instead."));
+  for (const n of notes) console.error(n);
+  return made.href;
 }
 
 // Каталог для schema --json: те же таблицы команд, нод и метрик, по которым CLI проверяет ввод, с подписями на языке вывода
@@ -744,7 +778,7 @@ function cmdSchema(pos, opt) {
     msg("- The peer is the least-loaded ready LLM node with the same `maxSeqs`. Unavailable, sleeping or warming nodes, nodes with different slot counts, and external APIs are excluded. With no eligible peer, the assigned node keeps the request."),
     msg("- Both thresholds must be strictly exceeded. With thresholds of 4 and 1.2, loads of 7/2 trigger spillover, while 6/2 and 30/25 keep the request on the assigned node. Ordinary `spill` still handles saturation."), '',
     msg("Spillover can reduce queueing and TTFT on the busy node at the cost of a cache miss on the peer. Compare both effects on the same traffic and seeds:"), '',
-    '```bash', program() + ' compare scenarios/gateway.json --set-b "@router.spillGap=4" --set-b "@router.spillRatio=1.2"', '```', '',
+    '```bash', documentName() + ' compare scenarios/gateway.json --set-b "@router.spillGap=4" --set-b "@router.spillRatio=1.2"', '```', '',
     msg("Compare TTFT p95 and the share of prompt tokens served from cache."), '');
   L.push(msg("## Metrics"), '', table([msg("Key"), msg("Description")], KEYS.map((k) => ['`' + k + '`', M[k][0] + (NOTE[k] ? ': ' + NOTE[k] : '')])), '',
     msg("Break-even is available per seed in `run --json` as `runs[].even` = `{ u, apiCall, ownCall, apiName, nApi }`. It is a pool-wide estimate. `u` is the utilization above which the LLM pool is cheaper than the external API. `ownCall` estimates cost per call on your pool and `apiCall` prices those tokens on the API. The first external API in `nodes[]` supplies prices. Its name is `apiName`, and `nApi` counts the APIs on the graph. The estimate assumes the provider would cache the same fraction of the prompt and charge `priceCached` for those tokens. Missing external API, no calls on your nodes, or zero prices give `even` = null. No cross-seed mean, SLO or `--metrics` selector is available for break-even."), '',
@@ -814,7 +848,7 @@ function cmdCheck(pos, opt, agent) {
 
 const help = () => renderHelp(OPERATIONS, GLOBAL, LANGUAGE);
 
-const CMDS = { case: cmdCase, run: cmdRun, compare: cmdCompare, sweep: cmdSweep, capacity: cmdCapacity, calibrate: cmdCalibrate, backtest: cmdBacktest, schema: cmdSchema, init: cmdInit, check: cmdCheck };
+const CMDS = { case: cmdCase, run: cmdRun, compare: cmdCompare, sweep: cmdSweep, capacity: cmdCapacity, calibrate: cmdCalibrate, backtest: cmdBacktest, share: cmdShare, schema: cmdSchema, init: cmdInit, check: cmdCheck };
 
 /* ---------- --format agent-v1 ---------- */
 // Явная пара --format agent-v1 включает ответ одним JSON и для ошибок. Сначала без чтения файлов отказываем командам,
