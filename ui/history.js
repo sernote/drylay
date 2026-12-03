@@ -33,7 +33,7 @@ function restore(g, state) {
 
 // The steps. record(before, after, {key, replace}) adds one unless nothing changed; a step with the key of the open
 // last step joins it, so typing a number is one step until seal() closes it. undo() and redo() return the step they
-// moved, or null. limit: the number of steps kept.
+// moved, or null. states() lists every state the steps keep, once each. limit: the number of steps kept.
 function createHistory(limit = 100) {
   let done = [], undone = [], open = null;
   return {
@@ -54,6 +54,7 @@ function createHistory(limit = 100) {
     undo() { open = null; const s = done.pop() || null; if (s) undone.push(s); return s; },
     redo() { open = null; const s = undone.pop() || null; if (s) done.push(s); return s; },
     has: (step) => done.includes(step),
+    states: () => [...new Set([...done, ...undone].flatMap((s) => [s.before, s.after]))],
     get canUndo() { return done.length > 0; },
     get canRedo() { return undone.length > 0; },
   };

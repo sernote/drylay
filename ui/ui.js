@@ -394,17 +394,26 @@ function labelLanguageButton() {
   languageButton.setAttribute('aria-label', languageButton.title);
 }
 labelLanguageButton();
+// The built-in templates, whose names follow the language while the diagram is the template exactly as the editor wrote it.
+const TEMPLATES = ['gateway', 'rag', 'agent', 'day'];
 languageButton.addEventListener('click', () => {
-  const lang = languageButton.lang, G = session.graph;
-  const snapshot = JSON.stringify(exportScenario(G));
-  const original = !sharedSession && !location.hash && ['gateway', 'rag', 'agent', 'day'].find((name) =>
-    JSON.stringify(exportScenario(template(name, G.dir))) === snapshot);
+  const lang = languageButton.lang;
+  // Each built-in template in both directions, in the language before the switch. A diagram renamed below is one of
+  // them exactly, the open one or one the undo history keeps; a changed name, value or position keeps every name. A
+  // diagram from a link keeps its names too.
+  const written = !sharedSession && !location.hash && TEMPLATES.flatMap((name) => ['h', 'v'].map((dir) => ({ name, dir, text: JSON.stringify(exportScenario(template(name, dir))) })));
   i18n.set(lang);
-  if (original) {
-    const localized = template(original, G.dir);
-    session.relabel((g) => { for (const n of g.nodes) n.name = localized.nodes.find((other) => other.id === n.id).name; });
-    if (!keptDraft) save();
+  let renamedOpen = false;
+  if (written) {
+    session.relabel((g) => {
+      const text = JSON.stringify(exportScenario(g)), found = written.find((t) => t.text === text);
+      if (!found) return;
+      const localized = template(found.name, found.dir);
+      for (const n of g.nodes) n.name = localized.nodes.find((other) => other.id === n.id).name;
+      if (g === session.graph) renamedOpen = true;
+    });
   }
+  if (renamedOpen && !keptDraft) save();
   try { localStorage.setItem('drylay.lang', lang); } catch { /* Storage is optional. */ }
   const url = new URL(location.href);
   if (url.searchParams.has('lang')) {
