@@ -2,6 +2,7 @@
 // Footer: every metric stays fully visible and never sits under the TTFT chart, which keeps a usable size.
 // Chart: the TTFT line is read back from the canvas pixels; it spans the plot from the first seconds of a run and fills
 // its height on the scale the chart label states.
+// Cards: the text of an LLM card stays inside the card and clear of the cache bar, for the widest value it can show.
 import assert from 'node:assert/strict';
 
 // Ten simulated minutes through the Fast-forward button of the run summary.
@@ -58,6 +59,16 @@ const chartLine = (page) => page.evaluate(() => {
 const recentPeak = (page) => page.evaluate(() => { const s = window.__drylay.sim; return Math.max(...s.hist.filter((p) => p.t >= s.t - 180 && p.ttft95 != null).map((p) => p.ttft95)); });
 const frame = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 
+// The cache row of every LLM card, in the card's own coordinates: the card, the cache bar track, the hit-rate text as
+// drawn and the width the widest hit rate (100 %) takes in the same text element.
+const cacheRows = (page) => page.evaluate(() => [...document.querySelectorAll('#nodes .node')].filter((g) => g.querySelector('.cachetx')).map((g) => {
+  const bb = (e) => { const b = e.getBBox(); return { left: b.x, right: b.x + b.width, top: b.y, bottom: b.y + b.height }; };
+  const text = g.querySelector('.cachetx'), probe = text.cloneNode(false);
+  probe.textContent = document.documentElement.lang === 'ru' ? 'попад. 100 %' : 'hit 100%';
+  text.after(probe); const widest = probe.getComputedTextLength(); probe.remove();
+  return { name: g.querySelector('.nm').textContent, value: text.textContent, card: bb(g.querySelector('.body')), track: bb(g.querySelector('.cachebar').previousElementSibling), text: bb(text), widest };
+}));
+
 // Representative data: the draft before a run, a case whose run reports errors and a case whose evidence label is the
 // longest one, each fast-forwarded through the page's own button.
 const DATA = [
@@ -93,9 +104,11 @@ export const checks = [
       await page.waitForFunction(() => window.__drylay.sim.t >= 20);
       await page.locator('#run').click();
       await frame(page);
-      const t = await page.evaluate(() => window.__drylay.sim.t), line = await chartLine(page);
+      // Samples come once a simulated second; the chart shows the run so far, from 0 to now, across its width.
+      const { t, last } = await page.evaluate(() => { const s = window.__drylay.sim; return { t: s.t, last: s.hist.filter((p) => p.ttft95 != null).at(-1).t }; });
+      const line = await chartLine(page), want = last / t * line.w;
       assert.ok(line.found, 'the line is drawn');
-      assert.ok(line.right >= line.w - 4, `the newest sample is at the right edge after ${t.toFixed(1)} s: ${JSON.stringify(line)}`);
+      assert.ok(Math.abs(line.right - want) <= 2.5, `the newest sample (${last.toFixed(1)} s of ${t.toFixed(1)} s) is drawn at ${want.toFixed(1)} px: ${JSON.stringify(line)}`);
       assert.ok(line.right - line.left >= 0.8 * line.w, `the line spans most of the chart after ${t.toFixed(1)} s: ${JSON.stringify(line)}`);
     },
   })),
@@ -112,6 +125,27 @@ export const checks = [
       const plot = line.h - 23, drawn = (line.h - 3 - line.top) / plot, stated = peak / scale;
       assert.ok(Math.abs(drawn - stated) * plot <= 2.5, `the peak ${peak} s is drawn at ${drawn.toFixed(2)} of the plot on the stated scale ${scale} s (${stated.toFixed(2)}): ${line.label}`);
       assert.ok(stated >= 1 / 3, `the peak ${peak} s fills at least a third of the plot on the scale ${scale} s: ${line.label}`);
+    },
+  })),
+  ...['en', 'ru'].map((language) => ({
+    name: `in ${language === 'en' ? 'English' : 'Russian'} the cache hit rate of an LLM card stays inside the card, clear of its bar`,
+    async run({ open }) {
+      // Opened in the language, and switched to it from the other one after the run.
+      for (const start of [language, language === 'en' ? 'ru' : 'en']) {
+        const { page } = await open({ viewport: { width: 1440, height: 900 }, hash: `?lang=${start}` });
+        await page.evaluate(() => document.fonts.ready);
+        await fastForward(page);
+        await setLanguage(page, language);
+        const rows = await cacheRows(page);
+        assert.ok(rows.length >= 3, 'the draft has LLM cards');
+        for (const r of rows) {
+          const at = `opened in ${start}, ${r.name}: “${r.value}” [${r.text.left.toFixed(1)}–${r.text.right.toFixed(1)}], bar [${r.track.left}–${r.track.right}], card width ${r.card.right}`;
+          assert.ok(r.value, `the card shows its hit rate: ${at}`);
+          assert.ok(r.text.right <= r.card.right - 10.5, `the hit rate ends inside the card padding: ${at}`);
+          assert.ok(r.text.left >= r.track.right + 3, `the hit rate starts after the cache bar: ${at}`);
+          assert.ok(r.track.right + 3 + r.widest <= r.card.right - 10.5, `a 100% hit rate (${r.widest.toFixed(1)} px) would fit too: ${at}`);
+        }
+      }
     },
   })),
   {
