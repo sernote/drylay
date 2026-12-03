@@ -4,6 +4,15 @@ drylay — **модель инфраструктуры для агентов**. 
 
 [Открыть симулятор](https://drylay.tech/?lang=ru) · [npm](https://www.npmjs.com/package/@ser_no/drylay) · [English](README.md)
 
+<a href="https://drylay.tech/showreel.mp4">
+  <picture>
+    <source media="(prefers-reduced-motion: no-preference)" srcset="docs/showreel-preview.webp">
+    <img src="docs/screenshot.png" alt="Роутер распределяет запросы между тремя репликами LLM. Одна из них отключается.">
+  </picture>
+</a>
+
+[Смотреть демо (56 секунд)](https://drylay.tech/showreel.mp4)
+
 ## Попробовать на примере
 
 Что изменится, если поставить метку времени в начало промпта? Запустите кейс в Node.js 18 или новее.

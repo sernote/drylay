@@ -4,6 +4,15 @@ drylay is an **infrastructure model for agents**. Give a coding agent a JSON dia
 
 [Open the simulator](https://drylay.tech/) · [npm](https://www.npmjs.com/package/@ser_no/drylay) · [Русский](README.ru.md)
 
+<a href="https://drylay.tech/showreel.mp4">
+  <picture>
+    <source media="(prefers-reduced-motion: no-preference)" srcset="docs/showreel-preview.webp">
+    <img src="docs/screenshot.png" alt="A router sends traffic to three LLM replicas as one goes offline.">
+  </picture>
+</a>
+
+[Watch the demo (56 seconds)](https://drylay.tech/showreel.mp4)
+
 ## Try a case
 
 How much can the position of a timestamp in a prompt matter? Run this case with Node.js 18 or later.

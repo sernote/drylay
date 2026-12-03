@@ -2,3 +2,4 @@
 *.png binary
 docs/SCHEMA.md linguist-generated=true
 docs/SCHEMA.ru.md linguist-generated=true
+docs/showreel.mp4 filter=lfs diff=lfs merge=lfs -text
