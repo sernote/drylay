@@ -108,6 +108,49 @@ export const checks = [
     },
   },
   {
+    name: 'a case undone to its original shows its variant as current again, in the page, after a reload and in Russian',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=timestamp-in-prompt&lang=en' });
+      const copy = catalog.copy('timestamp-in-prompt'), ru = inLang('ru', () => catalog.copy('timestamp-in-prompt'));
+      // The variant the card marks as current, and whether it says the case was changed.
+      const card = () => page.evaluate(() => {
+        const el = document.querySelector('#insp .case-card');
+        return { current: el.querySelector('.variants [aria-current]')?.textContent ?? null, changed: /You changed this case|Вы изменили кейс/.test(el.textContent) };
+      });
+      const original = { current: `A: ${copy.variants.a}`, changed: false }, changed = { current: null, changed: true };
+      assert.deepEqual(await card(), original);
+      await page.locator('#pal [data-type="service"]').click();
+      await page.locator('#cv').click({ position: { x: 5, y: 5 } });
+      assert.deepEqual(await card(), changed, 'an added node changes the case');
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await card(), original, 'the exact undo is variant A again');
+      assert.equal(await page.evaluate(() => history.state.drylayCase.edited), false);
+      await page.waitForTimeout(430);
+      await navigate(page, () => page.reload());
+      assert.deepEqual(await card(), original, 'and after a reload');
+      await page.locator('#language').click();
+      assert.deepEqual(await card(), { current: `A: ${ru.variants.a}`, changed: false }, 'and in Russian');
+      await page.locator('#language').click();
+      // A field typed back to its value leaves the case as it was; any other value changes it.
+      const name = await page.evaluate(() => window.__drylay.G.nodes[0].name);
+      await page.evaluate(() => window.__drylay.select({ kind: 'node', id: window.__drylay.G.nodes[0].id }));
+      await page.locator('#insp [data-name]').fill(name + ' Ω');
+      await page.waitForFunction(() => history.state.drylayCase.edited === true);
+      await page.locator('#insp [data-name]').fill(name);
+      await page.waitForFunction(() => history.state.drylayCase.edited === false);
+      await page.evaluate(() => window.__drylay.select(null));
+      assert.deepEqual(await card(), original, 'a name typed back is the original');
+      await page.locator('#pal [data-type="service"]').click();
+      await page.locator('#cv').click({ position: { x: 5, y: 5 } });
+      await page.keyboard.press('Control+z');
+      await page.keyboard.press('Control+Shift+z');
+      assert.deepEqual(await card(), changed, 'the redo is the edit again');
+      await navigate(page, () => page.reload());
+      assert.deepEqual(await card(), changed, 'and stays one after a reload');
+      assert.equal((await exported(page)).nodes.length, 7);
+    },
+  },
+  {
     name: 'a held Ctrl+Z writes the history entry once at its first press and once after its last repeat',
     async run({ open }) {
       const init = `{ const replace = history.replaceState; window.__writes = 0; history.replaceState = function (...a) { window.__writes++; return replace.apply(this, a); }; }`;
