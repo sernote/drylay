@@ -39,6 +39,32 @@ test('capacity identifies the smallest pool that meets both conditions on every 
   assert.deepEqual(samples, sizes.find((s) => s.nodes === minNodes).seeds.map(({ seed, ttft95, okShare }) => ({ seed, ttft95, okShare })));
 });
 
+// The bounded search of --node-range also answers without --format agent-v1: in Markdown and with --json, as the help says.
+test('capacity --node-range runs without the agent format and finds the same minimum in Markdown and JSON', () => {
+  const args = ['capacity', 'capacity/platform.json', '--find', 'nodes', '--slo', 'ttft95<=1.5,okShare>=99.5', '--set', 'traffic=2',
+    '--node-range', '1:5', '--duration', '600', '--warmup', '0', '--seed', '1', '--seeds', '3'];
+  const plain = (extra, lang = 'en') => spawnSync(process.execPath, [cli, ...args, ...extra], { cwd: fixtures, env: { ...process.env, DRYLAY_LANG: lang }, encoding: 'utf8' });
+  const { minNodes, sizes } = expected.capacity;
+  const json = plain(['--json']);
+  assert.equal(json.status, 0, json.stderr);
+  const doc = JSON.parse(json.stdout);
+  assert.deepEqual([doc.command, doc.find, doc.status, doc.range, doc.minNodes], ['capacity', 'nodes', 'minimum', { min: 1, max: 5 }, minNodes]);
+  assert.ok(doc.atMin.ttft95 <= 1.5 && doc.atMin.okShare >= 0.995, 'the metrics at the minimum meet the conditions');
+  assert.ok(doc.belowViolation.length > 0, 'one size fewer violates a condition');
+  assert.equal(sizes.find((s) => s.nodes === minNodes - 1).passes, false);
+  const en = plain([]);
+  assert.equal(en.status, 0, en.stderr);
+  assert.match(en.stdout, new RegExp(`Nodes needed: ${minNodes}\\.`));
+  assert.match(en.stdout, /every pool size from 1 to 4 violates a condition/i);
+  const ru = plain([], 'ru');
+  assert.equal(ru.status, 0, ru.stderr);
+  assert.match(ru.stdout, new RegExp(`Нужно нод: ${minNodes}\\.`));
+  // A range that cannot hold a pool is refused before anything runs, with the same words as the agent format gives.
+  const bad = spawnSync(process.execPath, [cli, ...args.map((a) => (a === '1:5' ? '0:5' : a))], { cwd: fixtures, env: { ...process.env, DRYLAY_LANG: 'en' }, encoding: 'utf8' });
+  assert.deepEqual([bad.status, bad.stdout], [2, '']);
+  assert.match(bad.stderr, /^Error: --node-range expects MIN:MAX, whole numbers from 1 to 256/);
+});
+
 test('routing comparison reports the paired latency and cost means for both policies', () => {
   const { basis, result } = answer(['compare', 'routing/routing.json', '--set-b', '@router.strategy=rr',
     '--duration', '300', '--warmup', '0', '--seed', '1', '--seeds', '3']);

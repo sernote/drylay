@@ -6,7 +6,7 @@ const fs = require('fs'), path = require('path');
 const locale = require('../i18n.js');
 const { getMetric } = require('../metrics/catalog.js');
 const { msg, die } = require('./message.js');
-const { loadMeasured, readJSON } = require('./load-scenario.js');
+const { loadMeasured, loadScenario, readJSON } = require('./load-scenario.js');
 
 const BUNDLED = path.join(__dirname, '..', 'cases');
 
@@ -54,4 +54,15 @@ function loadCase(dir, parse) {
   return { dir, file, c, g, warn, a, b, o, calibration, observed };
 }
 
-module.exports = { caseDirectory, caseDirectories, caseCopy, loadCase };
+// The cases this build carries, by name: [{slug, dir, title, question, basis}] with the text in the output language and
+// the evidence the scenario claims. Trace files are not read.
+function bundledCases() {
+  return caseDirectories(BUNDLED).map((dir) => {
+    const c = caseCopy(readJSON(path.join(dir, 'case.json'), { role: 'case' }));
+    const { g } = loadScenario(path.join(dir, c.scenario || 'scenario.json'), { noTraces: true });
+    return { slug: path.basename(dir), dir, title: c.title, question: c.question, basis: g.basis };
+  });
+}
+const bundledNames = () => caseDirectories(BUNDLED).map((dir) => path.basename(dir));
+
+module.exports = { caseDirectory, caseDirectories, caseCopy, loadCase, bundledCases, bundledNames };

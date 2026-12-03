@@ -55,15 +55,17 @@ const scenario = [{ name: 'scenario', required: true }];
 const op = (name, summary, args, flags, formats, writes = [], help = {}) => ({ id: name.replace(' ', '.'), name, summary, args, flags, formats, writes: [...writes, out], help });
 // One versioned JSON document on standard output. A report file is written only when named, never an input.
 const AGENT_FLAGS = [
-  value('format', 'agent-v1', msg("Answer with one versioned JSON document on standard output"), { values: ['agent-v1'] }),
-  value('report-file', 'file', msg("With --format agent-v1, also write the detailed result, the recipe and the full record to this file. It may not be one of the inputs")),
+  value('format', 'agent-v1', msg("Answer with one versioned JSON document on standard output"), { values: ['agent-v1'],
+    help: { section: 'output', text: msg("One versioned JSON document on standard output, errors included, for {commands}") } }),
+  value('report-file', 'file', msg("With --format agent-v1, also write the detailed result, the recipe and the full record to this file. It may not be one of the inputs"),
+    { help: { section: 'output', text: msg("With {--format} agent-v1, also write the full record to this file, never to an input") } }),
 ];
 const agentFormat = { id: 'agent-v1', flag: '--format agent-v1' };
 const agent = (o, result, { flags = [], ...more } = {}) => ({ ...o, formats: [...o.formats, agentFormat], writes: [...o.writes, { flag: '--report-file', target: msg("the file named after --report-file, beside the answer on standard output") }],
   agent: { format: agentFormat.id, flags: [...AGENT_FLAGS, ...flags], result, ...more } });
-// capacity in agent-v1: a bounded search of pool sizes or traffic multipliers, whose result says what it checked
+// capacity in agent-v1: a bounded search of pool sizes or traffic multipliers, whose result says what it checked.
+// --node-range is a flag of capacity in every format.
 const CAPACITY = {
-  flags: [value('node-range', 'MIN:MAX', msg("With --find nodes, check every pool size from MIN up to MAX, whole numbers from {0} to {1}, and stop at the first one that meets the conditions on every seed: the proven minimum of the range", LIMITS.minNodes, LIMITS.maxNodes))],
   limits: { nodes: { min: LIMITS.minNodes, max: LIMITS.maxNodes }, pairs: LIMITS.pairs, steps: LIMITS.steps, stepSeconds: STEP, samples: LIMITS.samples },
   outcomes: { nodes: ['minimum', 'feasible', 'incomplete', 'infeasible'], traffic: ['bracketed', 'no_failure_observed', 'no_pass_observed', 'incomplete'] },
 };
@@ -82,10 +84,11 @@ const OPERATIONS = freeze([
     { usage: msg("{name} <scenario> {--vary} ..."), text: msg("Sweep parameter combinations"), options: msg("{--vary} ... (repeatable), {--slo}, {--metrics} ttft95,perReq, {--best} perReq, {--csv}") }),
   agent(op('capacity', msg("Find the traffic limit or the minimum pool size that meets the conditions on every seed"), scenario,
     [...RUN(3), slo({ required: true }), value('find', 'traffic|nodes', msg("traffic finds the traffic multiplier, nodes the minimum pool size"), { default: 'traffic', values: ['traffic', 'nodes'] }),
-      value('pool', '@llm', msg("Pool selector for --find nodes"), { default: '@llm' }), value('traffic', '2', msg("Traffic multiplier for --find nodes"), { default: 1 }), json],
+      value('pool', '@llm', msg("Pool selector for --find nodes"), { default: '@llm' }), value('traffic', '2', msg("Traffic multiplier for --find nodes"), { default: 1 }),
+      value('node-range', 'MIN:MAX', msg("With --find nodes, check every pool size from MIN up to MAX, whole numbers from {0} to {1}, and stop at the first one that meets the conditions on every seed: the proven minimum of the range", LIMITS.minNodes, LIMITS.maxNodes)), json],
     [markdown, asJson], [],
     { usage: msg("{name} <scenario> {--slo} ..."), text: msg("Find the traffic limit or minimum pool size"),
-      options: msg("{--slo} (required), {--find} traffic|nodes. For nodes, use {--pool} \"@llm\" and {--traffic} 2") }),
+      options: msg("{--slo} (required), {--find} traffic|nodes. For nodes, use {--pool} \"@llm\", {--traffic} 2 and {--node-range} 1:8 to check every size from 1 to 8") }),
   ['find', 'pool', 'traffic', 'current', 'baseRps', 'seeds', 'conditions', 'search', 'budget', 'tested'], CAPACITY),
   op('calibrate', msg("Fit LLM node parameters to measurements"), [],
     [value('obs', 'observed-node.json', msg("Node measurements in Drylay format or a GuideLLM benchmarks.json report"), { required: true }),
@@ -108,6 +111,8 @@ const OPERATIONS = freeze([
   agent(op('check', msg("Validate a scenario and report what traffic cannot reach"), scenario, [], [markdown], [],
     { order: 0, usage: msg("{name} <scenario>"), text: msg("Validate a scenario") }), ['nodes', 'edges', 'events', 'diagnostics', 'traces']),
   op('help', msg("Show the command list"), [], [], [{ id: 'text', default: true }], [], false),
+  op('case list', msg("List the bundled cases: name, claimed evidence, title and question"), [], [json], [markdown, asJson], [],
+    { text: msg("List the bundled cases") }),
   agent(op('case run', msg("Run a local or bundled case and check its claims"), [{ name: 'case', required: true }], [json], [markdown, asJson], [],
     { usage: msg("{name} <directory or slug>"), text: msg("Run a local or bundled case, e.g. timestamp-in-prompt") }),
   ['title', 'question', 'ok', 'window', 'seeds', 'variants', 'claims', 'golden', 'evidence'],

@@ -26,8 +26,17 @@ ok('CLI language and bundled case lookup outside the project', () => {
   assert(passed(run('ru', '--lang', 'en', 'help')).includes('command line'));
   assert(passed(run(null, '--lang', 'ru', 'help')).includes('Флаги прогона'));
   for (const args of [['--lang'], ['--lang', 'xx', 'help']]) assert.strictEqual(run(null, ...args).status, 2);
+  const inRepo = (...args) => require('child_process').spawnSync(process.execPath, ['cli.js', ...args], { cwd: path.join(__dirname, '..'), encoding: 'utf8' });
+  const version = require('../package.json').version;
+  for (const args of [['--version'], ['-v'], ['--lang', 'ru', '--version']]) {
+    assert.deepStrictEqual([run(null, ...args).status, run(null, ...args).stdout], [0, version + '\n'], args.join(' '));
+    assert.strictEqual(inRepo(...args).stdout, version + '\n');
+  }
   for (const lang of ['en', 'ru']) {
-    assert(run(lang, 'run').stderr.includes('node cli.js run scenarios/gateway.json'));
+    // A hint names the command that works from the directory it was run in: the script by its path elsewhere.
+    assert(run(lang, 'run').stderr.includes(`node ${cli} run scenarios/gateway.json`), run(lang, 'run').stderr);
+    assert(!run(lang, 'help').stdout.includes('node cli.js'));
+    assert(inRepo('run').stderr.includes('node cli.js run scenarios/gateway.json'));
     const error = run(lang, 'run', S('gateway.json'), '--set', 'unknown.rps=1').stderr;
     assert.strictEqual(error.includes('«'), lang === 'ru', 'node names use localized quotes');
   }
@@ -50,6 +59,41 @@ ok('CLI language and bundled case lookup outside the project', () => {
     const out = passed(run(lang, 'case', 'run', slug));
     assert(out.includes(custom.title), 'local case has priority and its authored text survives formatting');
   }
+});
+
+ok('case list names every bundled case in Markdown and JSON, in both languages, from any directory', () => {
+  const cwd = tmp(), cli = path.join(__dirname, '..', 'cli.js');
+  const run = (lang, ...args) => require('child_process').spawnSync(process.execPath, [cli, ...args], { cwd, env: { ...process.env, DRYLAY_LANG: lang }, encoding: 'utf8' });
+  const bundled = fs.readdirSync(C()).filter((d) => fs.existsSync(C(path.join(d, 'case.json')))).sort();
+  assert(bundled.length >= 8 && bundled.includes('timestamp-in-prompt'));
+  for (const lang of ['en', 'ru']) {
+    const text = run(lang, 'case', 'list');
+    assert.strictEqual(text.status, 0, text.stderr);
+    for (const slug of bundled) assert(text.stdout.includes(`| ${slug} |`), `${lang} ${slug}`);
+    assert(text.stdout.includes(`node ${cli} case run timestamp-in-prompt`), text.stdout);
+    const json = run(lang, 'case', 'list', '--json');
+    assert.strictEqual(json.status, 0, json.stderr);
+    const doc = JSON.parse(json.stdout);
+    assert.strictEqual(doc.command, 'case list');
+    assert.deepStrictEqual(doc.cases.map((c) => c.case), bundled);
+    for (const c of doc.cases) {
+      const authored = JSON.parse(fs.readFileSync(C(path.join(c.case, 'case.json')), 'utf8'));
+      const tr = (lang === 'ru' && authored.translations && authored.translations.ru) || {};
+      assert.strictEqual(c.title, tr[authored.title] || authored.title, `${lang} ${c.case}`);
+      assert.strictEqual(c.question, tr[authored.question] || authored.question, `${lang} ${c.case}`);
+      assert(['assumed', 'calibrated', 'validated'].includes(c.basis), c.basis);
+      assert(text.stdout.includes(c.title), `${lang}: the Markdown table shows the title of ${c.case}`);
+    }
+    assert.strictEqual(doc.cases.find((c) => c.case === 'inferencex-glm5-decode').basis, 'validated');
+    // A slug that names nothing, and an unknown case command, point to the list.
+    const missing = run(lang, 'case', 'run', 'no-such-case');
+    assert.strictEqual(missing.status, 2);
+    assert(missing.stderr.includes('no-such-case') && missing.stderr.includes('timestamp-in-prompt') && missing.stderr.includes(`node ${cli} case list`), missing.stderr);
+    const unknown = run(lang, 'case', 'frobnicate');
+    assert.strictEqual(unknown.status, 2);
+    assert(unknown.stderr.includes('case list'), unknown.stderr);
+  }
+  assert.strictEqual(run('en', 'case', 'list', 'cases').status, 2, 'case list takes no directory');
 });
 
 ok('every CLI message has a Russian translation and preserves formatting placeholders', () => {
