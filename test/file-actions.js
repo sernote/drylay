@@ -21,9 +21,9 @@ const tree = (dir) => Object.fromEntries(fs.readdirSync(dir).sort().map((name) =
 
 /* ---------- the command line in a child process ---------- */
 
-// Fault plan for the preload: {op: 'write' | 'rename', match, nth, intrude?: {name: text}, watch?}. The nth write (or
-// rename onto a path) whose base name contains match fails: a write leaves half of its bytes and throws ENOSPC, a rename
-// throws EIO. intrude writes foreign files beside the failing path first, a foreign file replacing an existing name
+// Fault plan for the preload: {op: 'write' | 'rename' | 'link', match, nth, intrude?: {name: text}, watch?}. The nth write
+// (or rename or hard link onto a path) whose base name contains match fails: a write leaves half of its bytes and throws
+// ENOSPC, a rename throws EIO, a link throws EPERM as on a file system without hard links. intrude writes foreign files beside the failing path first, a foreign file replacing an existing name
 // with a new inode. watch names a directory: the first moment case.json exists there, the preload logs every file in it.
 // noOwnerIds removes process.getuid and process.getgid, as on a platform without POSIX user and group ids.
 // modes names a log file: at exit the preload writes [base name, permissions right after open] for every file opened.
@@ -70,7 +70,10 @@ fs.renameSync = function (from, to) {
   if (hits('rename', to)) { intrude(to); throw fault('EIO'); }
   const r = raw.rename.call(fs, from, to); observe(); return r;
 };
-fs.linkSync = function (from, to) { const r = raw.link.call(fs, from, to); observe(); return r; };
+fs.linkSync = function (from, to) {
+  if (hits('link', to)) throw fault('EPERM');
+  const r = raw.link.call(fs, from, to); observe(); return r;
+};
 `;
 let preloadFile;
 function preload() {
@@ -400,6 +403,80 @@ test('a failed case new removes only its own files: a foreign file in the direct
   failed(cli(dir, ['case', 'new', target], { fault: { op: 'write', match: '', nth: 2, intrude: { 'scenario.json': 'theirs' } } }), 'failing write after a swap');
   assert.deepEqual(Object.keys(tree(target)), ['scenario.json']);
   assert.equal(fs.readFileSync(path.join(target, 'scenario.json'), 'utf8'), 'theirs', 'a file with our name but not our inode stays');
+});
+
+/* ---------- init -o creates a new file and replaces one only with --force ---------- */
+
+const TEMPLATE = spawnSync(process.execPath, [cliFile, 'init', 'gateway'], { encoding: 'utf8' }).stdout;
+const EDITED = '{"my": "edited platform"}\n';
+
+test('init -o writes the template to a new file from another cwd and refuses an existing one untouched, in both languages', (t) => {
+  const dir = temp(t), away = mkdir(dir, 'away'), file = path.join(dir, 'platform.json');
+  const r = cli(away, ['init', 'gateway', '-o', file]); ok(r, 'init');
+  assert.equal(r.out, `Wrote ${file}\n`);
+  assert.equal(fs.readFileSync(file, 'utf8'), TEMPLATE, 'the file holds what init prints');
+  fs.writeFileSync(file, EDITED);
+  const again = cli(away, ['init', 'gateway', '-o', file]);
+  assert.deepEqual([again.status, again.out], [2, '']);
+  assert.equal(again.err, `Error: ${file} already exists. Choose another file name, or add --force to replace it with the template.\n`);
+  const ru = spawnSync(process.execPath, [cliFile, 'init', 'rag', '--out', file], { cwd: away, encoding: 'utf8', env: { ...process.env, DRYLAY_LANG: 'ru' } });
+  assert.equal(ru.status, 2);
+  assert.match(ru.stderr, /^Ошибка: .*уже есть.*--force/);
+  assert.equal(fs.readFileSync(file, 'utf8'), EDITED, 'an edited scenario survives a repeated init');
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['away', 'platform.json'], 'and no temporary file stays');
+});
+
+test('init -o refuses a link, a dangling link and a directory at the path, and changes none of them', (t) => {
+  const dir = temp(t), target = path.join(dir, 'target.json'), link = path.join(dir, 'link.json'), dangling = path.join(dir, 'dangling.json'), folder = mkdir(dir, 'folder');
+  fs.writeFileSync(target, EDITED); fs.symlinkSync(target, link); fs.symlinkSync(path.join(dir, 'missing.json'), dangling);
+  for (const out of [link, dangling, folder]) {
+    const r = cli(dir, ['init', 'gateway', '-o', out]);
+    assert.equal(r.status, 2, out);
+    assert.match(r.err, /already exists/, out);
+  }
+  assert.equal(fs.readFileSync(target, 'utf8'), EDITED);
+  assert.equal(fs.readlinkSync(dangling), path.join(dir, 'missing.json'));
+  assert.equal(fs.existsSync(path.join(dir, 'missing.json')), false, 'a dangling link is not followed to create its target');
+  assert.deepEqual(fs.readdirSync(folder), []);
+});
+
+test('init -o --force replaces an existing file with the template, keeping its permissions; --force needs -o and belongs to init', (t) => {
+  const dir = temp(t), file = path.join(dir, 'platform.json');
+  fs.writeFileSync(file, EDITED); fs.chmodSync(file, 0o600);
+  const r = cli(dir, ['init', 'agent', '-o', file, '--force']); ok(r, 'init --force');
+  assert.equal(fs.readFileSync(file, 'utf8'), spawnSync(process.execPath, [cliFile, 'init', 'agent'], { encoding: 'utf8' }).stdout);
+  assert.equal(mode(file), 0o600);
+  assert.deepEqual(fs.readdirSync(dir), ['platform.json']);
+  const alone = cli(dir, ['init', 'agent', '--force']);
+  assert.deepEqual([alone.status, alone.out, alone.err], [2, '', 'Error: --force replaces the file named by -o. Add -o <file>, or drop --force to print the template.\n']);
+  const other = cli(dir, ['run', file, '--force', '-o', path.join(dir, 'x.json')]);
+  assert.deepEqual([other.status, other.err], [2, 'Error: Flag --force does not apply to run. Supported commands: init\n']);
+});
+
+test('simultaneous init -o for one new file: exactly one writes it, completely', async (t) => {
+  const dir = temp(t), file = path.join(dir, 'race.json');
+  const runs = await Promise.all(Array.from({ length: 8 }, () => cliAsync(dir, ['init', 'day', '-o', file])));
+  assert.deepEqual(runs.map((r) => r.status).sort(), [0, 2, 2, 2, 2, 2, 2, 2], runs.map((r) => r.err).join(''));
+  assert.equal(fs.readFileSync(file, 'utf8'), spawnSync(process.execPath, [cliFile, 'init', 'day'], { encoding: 'utf8' }).stdout);
+  assert.deepEqual(fs.readdirSync(dir), ['race.json']);
+});
+
+test('init -o that fails while writing leaves neither the file nor a temporary one, and a repeat succeeds', (t) => {
+  const dir = temp(t), file = path.join(dir, 'platform.json');
+  failed(cli(dir, ['init', 'gateway', '-o', file], { fault: { op: 'write', match: 'platform.json' } }), 'failing write');
+  assert.deepEqual(fs.readdirSync(dir), []);
+  ok(cli(dir, ['init', 'gateway', '-o', file]), 'init repeated');
+  assert.equal(fs.readFileSync(file, 'utf8'), TEMPLATE);
+});
+
+test('init -o on a file system without hard links still creates the file once, and still refuses a taken path', (t) => {
+  const dir = temp(t), file = path.join(dir, 'platform.json'), noLinks = { op: 'link', match: 'platform.json' };
+  ok(cli(dir, ['init', 'gateway', '-o', file], { fault: noLinks }), 'init without links');
+  assert.equal(fs.readFileSync(file, 'utf8'), TEMPLATE);
+  assert.deepEqual(fs.readdirSync(dir), ['platform.json'], 'no temporary file stays');
+  fs.writeFileSync(file, EDITED);
+  assert.equal(cli(dir, ['init', 'gateway', '-o', file], { fault: noLinks }).status, 2);
+  assert.equal(fs.readFileSync(file, 'utf8'), EDITED);
 });
 
 test('the file actions module ships in the package and the suite runs with npm test', () => {

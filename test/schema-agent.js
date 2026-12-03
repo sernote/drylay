@@ -59,7 +59,7 @@ test('schema --json answers briefly with the contract version, the build and eve
   assert.equal(top.buildId, edition.buildId);
   assert.match(top.buildId, /^[0-9a-f]{64}$/);
   const ids = top.operations.map((o) => o.id);
-  assert.deepEqual(ids, ['run', 'compare', 'sweep', 'capacity', 'calibrate', 'backtest', 'schema', 'init', 'check', 'help', 'case.run', 'case.record', 'case.check', 'case.new']);
+  assert.deepEqual(ids, ['run', 'compare', 'sweep', 'capacity', 'calibrate', 'backtest', 'schema', 'init', 'check', 'help', 'case.list', 'case.run', 'case.record', 'case.check', 'case.new']);
   const capacity = top.operations.find((o) => o.id === 'capacity');
   assert.equal(capacity.topic, 'command.capacity');
   assert.equal(typeof capacity.summary, 'string');
@@ -85,7 +85,8 @@ test('command.capacity describes its inputs, defaults, units, conditions, format
   assert.deepEqual([flag('--seed').default, flag('--seeds').default], [7, 3], 'capacity runs three seeds unless told');
   assert.deepEqual([flag('--duration').default, flag('--duration').unit], [600, 's']);
   assert.equal(flag('--set').repeatable, true);
-  assert.deepEqual(c.flags.map((f) => f.flag), ['--duration', '--warmup', '--seed', '--seeds', '--set', '--event', '--slo', '--find', '--pool', '--traffic', '--json', '-o']);
+  assert.deepEqual(c.flags.map((f) => f.flag), ['--duration', '--warmup', '--seed', '--seeds', '--set', '--event', '--slo', '--find', '--pool', '--traffic', '--node-range', '--json', '-o']);
+  assert.deepEqual([flag('--node-range').value, flag('--node-range').default], ['MIN:MAX', undefined], 'a range is asked for, not assumed');
   assert.deepEqual(c.conditions.operators, ['<=', '>=', '<', '>']);
   assert.ok(c.conditions.metrics.includes('ttft95') && c.conditions.metrics.includes('okShare'));
   assert.deepEqual(c.formats, [{ id: 'markdown', default: true }, { id: 'json', flag: '--json' }, { id: 'agent-v1', flag: '--format agent-v1' }]);
@@ -178,7 +179,7 @@ test('the catalog is immutable: a caller changing one answer does not change the
 // commands with --json now names schema, and schema lists its two new flags.
 test('the legacy interface keeps its text, except where schema now takes --json and --topic', () => {
   const r = (lang, ...args) => { const x = ask(official.bin, args, lang); return [x.status, x.stderr]; };
-  const json = 'run, compare, sweep, capacity, calibrate, backtest, schema, case run, case record, case check';
+  const json = 'run, compare, sweep, capacity, calibrate, backtest, schema, case list, case run, case record, case check';
   assert.deepEqual(r('en', 'help', '--json'), [2, `Error: Flag --json does not apply to help. Supported commands: ${json}\n`]);
   assert.deepEqual(r('en', 'check', 'x.json', '--json'), [2, `Error: Flag --json does not apply to check. Supported commands: ${json}\n`]);
   assert.deepEqual(r('ru', 'help', '--json'), [2, `Ошибка: Флаг --json не действует в команде help. Он есть у: ${json}\n`]);
@@ -189,25 +190,79 @@ test('the legacy interface keeps its text, except where schema now takes --json 
   // Unchanged: the flags of other commands, inapplicable flags and the --topic of schema without --json.
   assert.deepEqual(r('en', 'run', 'x', '--bogus'), [2, 'Error: Unknown flag --bogus. Flags for run: --duration, --warmup, --seed, --seeds, --set, --event, --json, -o.\n']);
   assert.deepEqual(r('en', 'run', 'x', '--slo', 'a'), [2, 'Error: Flag --slo does not apply to run. Supported commands: compare, sweep, capacity\n']);
-  assert.deepEqual(r('en', 'schema', '--topic', 'node.llm'), [2, 'Error: --topic needs --json, e.g. node cli.js schema --json --topic node.llm\n']);
-  assert.deepEqual(r('ru', 'schema', '--topic', 'node.llm'), [2, 'Ошибка: --topic работает только с --json, например node cli.js schema --json --topic node.llm\n']);
-  // Markdown schema and help are the same bytes as the checkout's in both languages.
+  // The installed command names itself where the checkout says node cli.js.
+  assert.deepEqual(r('en', 'schema', '--topic', 'node.llm'), [2, 'Error: --topic needs --json, e.g. drylay schema --json --topic node.llm\n']);
+  assert.deepEqual(r('ru', 'schema', '--topic', 'node.llm'), [2, 'Ошибка: --topic работает только с --json, например drylay schema --json --topic node.llm\n']);
+  // Markdown schema and help are the bytes of the checkout's in both languages, with the command named as it was run.
   for (const lang of ['en', 'ru']) for (const args of [['schema'], ['help']]) {
-    assert.equal(ask(official.bin, args, lang).stdout, execFileSync(process.execPath, ['cli.js', ...args], { cwd: repo, encoding: 'utf8', env: { ...process.env, DRYLAY_LANG: lang } }), `${lang} ${args}`);
+    const checkout = execFileSync(process.execPath, ['cli.js', ...args], { cwd: repo, encoding: 'utf8', env: { ...process.env, DRYLAY_LANG: lang } });
+    assert.equal(ask(official.bin, args, lang).stdout, args[0] === 'help' ? relabel(checkout, 'drylay') : checkout.split('node cli.js').join('drylay'), `${lang} ${args}`);
   }
+});
+
+// The help of a checkout, as the command named instead would print it: its rows keep one column for the descriptions.
+function relabel(help, command) {
+  const lines = help.split('\n'), rows = lines.map((l) => /^ {2}node cli\.js (.*?)( {3,})(\S.*)$/.exec(l));
+  const width = Math.max(...rows.filter(Boolean).map((m) => `${command} ${m[1]}`.length));
+  return lines.map((l, i) => (rows[i] ? `  ${`${command} ${rows[i][1]}`.padEnd(width)}   ${rows[i][3]}` : l.split('node cli.js').join(command))).join('\n');
+}
+
+// The installed command answers under its own name: the version of its package, and help, usage and hints that name
+// the command a reader typed, never a path inside a checkout.
+test('the installed command prints its version and names itself in help, usage and hints', () => {
+  const version = JSON.parse(fs.readFileSync(path.join(official.pkg, 'package.json'), 'utf8')).version;
+  const result = (r) => [r.status, r.stdout, r.stderr];
+  for (const lang of ['en', 'ru']) {
+    for (const args of [['--version'], ['-v'], ['--lang', lang, '--version'], ['--lang', lang, '-v']]) assert.deepEqual(result(ask(official.bin, args, lang)), [0, version + '\n', ''], `${lang} ${args}`);
+    const help = ask(official.bin, ['help'], lang);
+    assert.equal(help.status, 0, help.stderr);
+    assert.doesNotMatch(help.stdout, /node cli\.js/, lang);
+    assert.match(help.stdout, /\n {2}drylay run <[^>]+> {3,}\S/, lang);
+    assert.match(help.stdout, /\n {2}-v, --version {3,}\S/, lang);
+    const usage = ask(official.bin, ['run'], lang);
+    assert.equal(usage.status, 2);
+    assert.match(usage.stderr, /drylay run scenarios\/gateway\.json/, lang);
+    assert.doesNotMatch(usage.stderr, /node cli\.js/, lang);
+    const agent = JSON.parse(ask(official.bin, ['--format', 'agent-v1'], lang).stdout);
+    assert.match(agent.error.hint, /drylay run scenarios\/gateway\.json --format agent-v1/, lang);
+    const unknown = ask(official.bin, ['frobnicate'], lang);
+    assert.equal(unknown.status, 2);
+    assert.match(unknown.stderr, /\n {2}drylay schema /, 'the usage after an unknown command names the command too');
+  }
+  // A launcher that runs the script by its path, as the Windows shims of npm do, names the installed command as well.
+  const direct = spawnSync(process.execPath, [path.join(official.pkg, 'cli.js'), 'help'], { cwd: elsewhere, encoding: 'utf8' });
+  assert.equal(direct.status, 0, direct.stderr);
+  assert.match(direct.stdout, /\n {2}drylay run <scenario> /);
 });
 
 test('every command and flag the help text names is in the catalog, and the catalog adds only discovery', () => {
   const { OPERATIONS } = require('../cli/operations.js');
   const { main } = require('../cli.js');
   const help = main(['help']);
-  const named = new Set([...help.matchAll(/--[a-z][a-z-]*/g)].map((m) => m[0]).filter((f) => f !== '--help' && f !== '--lang' && f !== '--out'));
-  const catalog = new Set(OPERATIONS.flatMap((o) => o.flags.map((f) => f.flag)).filter((f) => f !== '-o'));
+  // --lang and --version come before any command, as -h, --help and -o, --out apply to all of them.
+  const named = new Set([...help.matchAll(/--[a-z][a-z-]*/g)].map((m) => m[0]).filter((f) => !['--help', '--lang', '--out', '--version'].includes(f)));
+  const catalog = new Set(OPERATIONS.flatMap((o) => [...o.flags, ...(o.agent ? o.agent.flags || [] : [])].map((f) => f.flag)).filter((f) => f !== '-o'));
   assert.deepEqual([...named].filter((f) => !catalog.has(f)), [], 'the help names no flag the CLI rejects');
   assert.deepEqual([...catalog].filter((f) => !named.has(f)), ['--topic'], 'only the discovery flag is missing from the legacy help');
   for (const o of OPERATIONS.filter((x) => x.name !== 'help')) {
     const [command, sub] = o.name.split(' ');
     assert.match(help, new RegExp(`node cli\\.js ${command}${sub ? ` [a-z|]*\\b${sub}\\b` : '\\b'}`), o.name);
+  }
+});
+
+// The flags of the agent format and the capacity range are in the help of either language, with the commands that take
+// them, as the catalog lists them.
+test('the help names --format agent-v1, --report-file and --node-range in both languages', () => {
+  const ops = Object.fromEntries(JSON.parse(schema().stdout).operations.map((o) => [o.id, o]));
+  const agentCommands = Object.values(ops).filter((o) => o.formats.includes('agent-v1')).map((o) => o.id.replace('.', ' '));
+  assert.deepEqual(agentCommands, ['run', 'compare', 'capacity', 'check', 'case run']);
+  for (const lang of ['en', 'ru']) {
+    const help = ask(official.bin, ['help'], lang).stdout;
+    const format = /\n {2}--format agent-v1 {3,}(\S.*)\n/.exec(help);
+    assert.ok(format, `${lang}: ${help}`);
+    for (const name of agentCommands) assert.match(format[1], new RegExp(`(^|[ ,:])${name}(,|$| )`), `${lang}: ${name}`);
+    assert.match(help, /\n {2}--report-file file {3,}\S.*--format agent-v1/, lang);
+    assert.match(help, /\n {2}capacity {3}.*--node-range 1:8/, lang);
   }
 });
 
@@ -228,6 +283,10 @@ test('the archive carries one brief skill, byte for byte, and runs a bundled cas
   assert.match(text, /\.agents\/skills\/drylay/);
   const ran = json(ask(official.bin, ['case', 'run', 'timestamp-in-prompt', '--json']));
   assert.equal(ran.ok, true);
+  // The installed command lists the cases its archive carries, and each listed name runs.
+  const packed = [...new Set(official.files.filter((f) => /^cases\/[^/]+\/case\.json$/.test(f)).map((f) => f.split('/')[1]))].sort();
+  assert.deepEqual(json(ask(official.bin, ['case', 'list', '--json'])).cases.map((c) => c.case), packed);
+  assert.match(ask(official.bin, ['case', 'list']).stdout, /drylay case run timestamp-in-prompt/);
 });
 
 // Run the commands a reader can copy from a checkout or the scoped npm quickstart.
@@ -346,5 +405,9 @@ test('a renamed fork packs its skill under the new name and its CLI answers unde
   assert.equal(/\bdrylay\b/.test(text), false, 'the instruction calls the CLI by its new name only');
   const top = json(ask(fork.bin, ['schema', '--json']));
   assert.equal(top.editionId, 'fork-sim');
+  const help = ask(fork.bin, ['help']);
+  assert.match(help.stdout, /\n {2}fork-sim run <scenario> /, 'the help names the command of the fork');
+  assert.equal(/\bdrylay\b|node cli\.js/.test(help.stdout), false, help.stdout);
+  assert.equal(ask(fork.bin, ['--version']).stdout, pkg.version + '\n');
   assert.equal(top.buildId, require(path.join(fork.pkg, 'edition.js')).buildId);
 });
