@@ -17,6 +17,7 @@ const { createResults } = require('./results.js');
 const edition = require('../edition.js');
 const { draftStore } = require('./storage.js');
 const { createCaseCatalog } = require('./cases.js');
+const { shortcutOf, keysOf } = require('./shortcuts.js');
 // The data block build.js writes from cases/; see ui/case-pack.js.
 const cases = createCaseCatalog(JSON.parse(document.querySelector('#case-data').textContent));
 
@@ -68,6 +69,7 @@ function persistDraft() {
   }
 }
 function save() {
+  renderHistoryButtons();
   if (sharedSession && location.hash.startsWith('#s=')) return persistDraft();
   clearTimeout(saveT);
   saveT = setTimeout(persistDraft, 300);
@@ -152,7 +154,7 @@ let speed = 1;
 const selected = () => sel;
 const forget = () => { sel = null; };
 const diagram = createGraphView({
-  session, selected, forget, select, save, toast,
+  session, selected, forget, select, save, toast, undoUntil,
   renderInspector: () => inspector.render(), renderLive,
 });
 const results = createResults({
@@ -164,16 +166,43 @@ const inspector = createInspector({
   renderStand: () => results.renderStand(),
 });
 
-function select(s) { sel = s; diagram.markSel(); inspector.render(); renderLive(true); if (s && s.kind === 'node' && narrow()) requestAnimationFrame(() => diagram.reveal(s.id)); }
-// Import, a template or undoing a replacement: a new paused run of the new diagram.
+function select(s) { session.sealEdit(); sel = s; diagram.markSel(); inspector.render(); renderLive(true); if (s && s.kind === 'node' && narrow()) requestAnimationFrame(() => diagram.reveal(s.id)); }
+// Import or a template: a new paused run of the new diagram, one undo step, returned.
 function setGraph(g, keepSel) {
   if (!g.cfg) g.cfg = { thr: 75 };
   openCase = null;
-  session.replaceGraph(g);
+  const step = session.replaceGraph(g);
   if (!keepSel) sel = null;
   diagram.forgetLink();
   diagram.renderNodes(); diagram.renderEdges(); inspector.render(); renderLive(true); save();
+  return step;
 }
+
+/* ---------- undo and redo ---------- */
+// The diagram after an undo or redo: an input edit was restored in place and the run goes on; a replacement made a new
+// paused run, so the view fits it and the Run button follows.
+function showHistory(result) {
+  if (!result) return;
+  diagram.setLink(null); diagram.forgetLink();
+  diagram.renderNodes(); diagram.renderEdges(); inspector.render();
+  if (result.replaced) { renderRunButton(); diagram.fit(); }
+  renderLive(true); save();
+}
+function undo() { showHistory(session.undo()); }
+function redo() { showHistory(session.redo()); }
+// Undoes a step that a toast offers to take back, with the steps made after it.
+function undoUntil(step) { showHistory(session.undoUntil(step)); }
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+function renderHistoryButtons() {
+  for (const [id, can, label, action] of [['#undo', session.canUndo, tr('Undo', 'Отменить'), 'undo'], ['#redo', session.canRedo, tr('Redo', 'Повторить'), 'redo']]) {
+    const b = $(id);
+    b.disabled = !can;
+    b.title = `${label} (${keysOf(action, MAC)})`;
+  }
+}
+$('#undo').addEventListener('click', undo);
+$('#redo').addEventListener('click', redo);
+
 function renderLive(force) {
   const started = session.sim.t > 0;
   $('#stage').classList.toggle('paused', !session.running); document.body.classList.toggle('started', started);
@@ -257,8 +286,10 @@ const menu = $('#menu');
 menu.addEventListener('click', (ev) => {
   const b = ev.target.closest('.pop button'); if (!b) return; menu.open = false;
   if (b.dataset.tpl != null) {
-    const prev = session.graph; setRunning(false); setGraph(b.dataset.tpl ? template(b.dataset.tpl, narrow() ? 'v' : 'h') : { dir: narrow() ? 'v' : 'h', basis: 'assumed', cfg: { thr: 75 }, nodes: [], edges: [] }); diagram.fit();
-    if (prev.nodes.length) toast(() => tr('Diagram replaced', 'Схема заменена'), () => tr('Undo', 'Вернуть прежнюю'), () => { setRunning(false); setGraph(prev); diagram.fit(); });
+    const prev = session.graph; setRunning(false);
+    const step = setGraph(b.dataset.tpl ? template(b.dataset.tpl, narrow() ? 'v' : 'h') : { dir: narrow() ? 'v' : 'h', basis: 'assumed', cfg: { thr: 75 }, nodes: [], edges: [] }); diagram.fit();
+    // The replaced diagram stays one step back: the toast and Ctrl+Z both bring it back.
+    if (prev.nodes.length) toast(() => tr('Diagram replaced', 'Схема заменена'), () => tr('Undo', 'Вернуть прежнюю'), () => undoUntil(step));
   } else if (b.dataset.dlg === 'json') openJSON();
   else if (b.dataset.dlg === 'model') $('#dlg-model').showModal();
   else if (b.dataset.stand != null) select({ kind: 'stand' });
@@ -309,6 +340,7 @@ function refreshUILocale() {
   renderCaseMenu();
   inspector.renderPalette();
   renderRunButton();
+  renderHistoryButtons();
   diagram.renderNodes();
   diagram.renderEdges();
   inspector.render();
@@ -318,12 +350,16 @@ function refreshUILocale() {
   if (refreshToast) refreshToast();
 }
 
+// The editor's keys act outside text fields and dialogs; a field keeps its own editing keys, Ctrl+Z included.
 document.addEventListener('keydown', (ev) => {
-  const tag = (ev.target.tagName || '').toLowerCase(); if (tag === 'input' || tag === 'textarea' || tag === 'select' || document.querySelector('dialog[open]')) return;
-  if (ev.key === 'Escape') { if (diagram.linking) diagram.setLink(null); else if (sel) select(null); }
-  else if ((ev.key === 'Delete' || ev.key === 'Backspace') && sel) { ev.preventDefault(); diagram.removeSel(); }
-  else if (ev.key === ' ' && tag !== 'button' && tag !== 'summary' && tag !== 'a') { ev.preventDefault(); setRunning(!session.running); }
-  else if ((ev.key === 'd' || ev.key === 'в') && (ev.ctrlKey || ev.metaKey) && sel) { ev.preventDefault(); diagram.duplicate(); }
+  const tag = (ev.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || ev.target.isContentEditable || document.querySelector('dialog[open]')) return;
+  const action = shortcutOf(ev);
+  if (action === 'escape') { if (diagram.linking) diagram.setLink(null); else if (sel) select(null); }
+  else if (action === 'delete' && sel) { ev.preventDefault(); diagram.removeSel(); }
+  else if (action === 'run' && tag !== 'button' && tag !== 'summary' && tag !== 'a') { ev.preventDefault(); setRunning(!session.running); }
+  else if (action === 'duplicate' && sel) { ev.preventDefault(); diagram.duplicate(); }
+  else if (action === 'undo' || action === 'redo') { ev.preventDefault(); session.sealEdit(); (action === 'undo' ? undo : redo)(); }
 });
 
 const languageButton = $('#language');
@@ -402,7 +438,7 @@ $('#share-json').addEventListener('click', () => { $('#dlg-share').close(); open
 window.addEventListener('hashchange', () => { clearTimeout(saveT); saveT = 0; location.reload(); });
 
 /* ---------- запуск ---------- */
-renderCaseMenu();
+renderCaseMenu(); renderHistoryButtons();
 diagram.renderNodes(); diagram.renderEdges(); inspector.render(); diagram.fit(); renderLive(true);
 if (rejected) toast(() => (startMessage ? startMessage + ' ' : '') + rejectedText(), showRejectedLabel, showRejected);
 else if (startMessage) toast(startMessage);

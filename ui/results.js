@@ -194,7 +194,7 @@ function createResults(ctx) {
   insp.addEventListener('input', (ev) => {
     if (ev.target.id !== 'cfg-thr') return;
     const v = parseFloat(ev.target.value); if (!isFinite(v)) return;
-    session.editInputs((G) => { G.cfg.thr = Math.min(100, Math.max(10, v)); });
+    session.editInputs((G) => { G.cfg.thr = Math.min(100, Math.max(10, v)); }, { key: 'cfg:thr' });
     renderStandLive(true); ctx.save();
   });
   insp.addEventListener('click', (ev) => {

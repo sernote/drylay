@@ -119,21 +119,22 @@ function createInspector(ctx) {
 
   insp.addEventListener('input', (ev) => {
     const sel = ctx.selected(), n = sel && sel.kind === 'node' && nodeById(sel.id); if (!n) return; const el = ev.target;
-    if (el.hasAttribute('data-name')) { session.editInputs(() => { n.name = el.value || TYPES[n.type].label; }); diagram.fitName(n); ctx.save(); return; }
-    const k = el.dataset.k; if (!k) return; const f = TYPES[n.type].fields.find((x) => x.k === k);
-    if (f.bool) { session.editInputs(() => { n.p[k] = el.checked; }); if (TYPES[n.type].fields.some((x) => x.showIf)) render(); }   // флажок может показать или скрыть зависимые поля
+    // Typing in one field is one undo step: its key joins the edits until the field commits its value (change).
+    if (el.hasAttribute('data-name')) { session.editInputs(() => { n.name = el.value || TYPES[n.type].label; }, { key: 'name:' + n.id }); diagram.fitName(n); ctx.save(); return; }
+    const k = el.dataset.k; if (!k) return; const f = TYPES[n.type].fields.find((x) => x.k === k), key = 'field:' + n.id + ':' + k;
+    if (f.bool) { session.editInputs(() => { n.p[k] = el.checked; }, { key }); if (TYPES[n.type].fields.some((x) => x.showIf)) render(); }   // флажок может показать или скрыть зависимые поля
     else if (f.ref !== undefined) {
       // Two reference fields of a node never name the same node: picking the other field's node swaps the two.
       session.editInputs(() => {
         const was = n.p[k];
         for (const o of TYPES[n.type].fields) if (o.ref !== undefined && o.k !== k && el.value !== '' && n.p[o.k] === el.value) n.p[o.k] = was;
         n.p[k] = el.value;
-      });
+      }, { key });
       diagram.renderEdges(); render();
     }
     else if (f.options) {
       const hidden = TYPES[n.type].fields.filter((x) => x.ref !== undefined && x.showIf && !x.showIf(n.p));
-      session.editInputs(() => { n.p[k] = el.value; fillRefs(n, hidden); });
+      session.editInputs(() => { n.p[k] = el.value; fillRefs(n, hidden); }, { key });
       diagram.renderEdges(); render();
     }
     else {
@@ -142,13 +143,14 @@ function createInspector(ctx) {
         n.p[k] = clamp(v, f);
         if (!f.calibration || !G.basis || G.basis === 'assumed') return false;
         G.basis = 'assumed'; delete G.basisNote; return true;
-      });
+      }, { key });
       if (f.rebuild) diagram.rebuildNode(n);
       diagram.markSel();
       if (reset) ctx.toast(tr('Editing model parameters changed the evidence level to “assumed”.', 'Параметры модели ноды изменены вручную: основание чисел теперь «выдумано»'));
     }
     ctx.renderLive(true); ctx.save();
   });
+  insp.addEventListener('change', () => session.sealEdit());
   insp.addEventListener('click', (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
     const act = b.dataset.act, ch = b.dataset.chaos, sel = ctx.selected();

@@ -28,6 +28,8 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
     <button data-sp="1" aria-pressed="true">1×</button><button data-sp="4" aria-pressed="false">4×</button><button data-sp="16" aria-pressed="false">16×</button>
   </div>
   <button id="reset" class="btn" title="Reset the clock and metrics" data-ru-title="Обнулить время и метрики" data-ru="Сбросить">Reset</button>
+  <button id="undo" class="btn ibtn hist" disabled aria-label="Undo" data-ru-aria-label="Отменить"><svg class="i" viewBox="0 0 18 18" aria-hidden="true"><path d="M6.5 3.5 3 7l3.5 3.5M3.5 7H11a4 4 0 0 1 0 8H8"/></svg></button>
+  <button id="redo" class="btn ibtn hist" disabled aria-label="Redo" data-ru-aria-label="Повторить"><svg class="i" viewBox="0 0 18 18" aria-hidden="true"><path d="M11.5 3.5 15 7l-3.5 3.5M14.5 7H7a4 4 0 0 0 0 8h3"/></svg></button>
   <span id="clock" class="clock" title="Simulated time" data-ru-title="Модельное время">0:00</span>
   <span class="grow"></span>
   <button id="language" class="btn" lang="ru" title="Switch to Russian" data-ru-title="Переключить на английский">RU</button>

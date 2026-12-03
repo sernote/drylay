@@ -64,7 +64,8 @@ function liveText(n, r, t) {
 }
 
 // ctx: session; selected() → {kind:'node'|'edge', id} | {kind:'stand'} | null; select(s); forget(): drop the selection
-// without redrawing; renderInspector(); renderLive(force); save(); toast(text).
+// without redrawing; renderInspector(); renderLive(force); save(); toast(text, action, fn); undoUntil(step): undoes a
+// step of the session's history and the steps after it.
 function createGraphView(ctx) {
   const { session } = ctx;
   const $ = (s) => document.querySelector(s);
@@ -229,6 +230,10 @@ function createGraphView(ctx) {
       else g.edges = g.edges.filter((e) => e.id !== sel.id);
     });
     ctx.forget(); renderNodes(); renderEdges(); ctx.renderInspector(); ctx.save();
+    // A deletion can take calls with it: the toast offers the way back as well as Ctrl+Z.
+    const step = session.lastStep;
+    ctx.toast(() => (sel.kind === 'node' ? tr('Node deleted with its calls', 'Узел удалён вместе с вызовами') : tr('Call deleted', 'Вызов удалён')),
+      () => tr('Undo', 'Отменить'), () => ctx.undoUntil(step));
   }
   function duplicate() {
     const sel = ctx.selected(), n = sel && sel.kind === 'node' && nodeById(sel.id); if (!n) return;
@@ -287,8 +292,9 @@ function createGraphView(ctx) {
       view.x = mode.vx + ev.clientX - mode.sx; view.y = mode.vy + ev.clientY - mode.sy; applyView();
     } else if (mode.type === 'drag') {
       if (!mode.moved && Math.abs(ev.clientX - mode.sx) + Math.abs(ev.clientY - mode.sy) < 5) return;
-      // The position is an input: a fast-forward is cancelled before the card first moves.
-      if (!mode.moved) session.cancelReplay();
+      // The position is an input: a fast-forward is cancelled before the card first moves. The drag is one undo step
+      // from where the card was.
+      if (!mode.moved) { mode.before = session.snapshot(); session.cancelReplay(); }
       mode.moved = true;
       // The card follows the pointer; the run takes the new call order when the drag ends.
       const n = nodeById(mode.id), w = toWorld(ev.clientX, ev.clientY); if (!n) return;
@@ -309,7 +315,7 @@ function createGraphView(ctx) {
     if (m.type === 'pinch') { if (ptrs.size < 2) mode = null; return; }
     mode = null;
     if (m.type === 'pan' && !m.moved) { if (linkFrom) setLink(null); else if (ctx.selected()) ctx.select(null); }
-    if (m.type === 'drag' && m.moved) { session.editInputs(() => {}); renderEdges(); ctx.renderLive(true); ctx.save(); }
+    if (m.type === 'drag' && m.moved) { session.editInputs(() => {}, { before: m.before }); renderEdges(); ctx.renderLive(true); ctx.save(); }
     if (m.type === 'link') {
       draft.setAttribute('d', ''); document.querySelectorAll('.node.target').forEach((el) => el.classList.remove('target'));
       const over = document.elementFromPoint(ev.clientX, ev.clientY), tn = over && over.closest && over.closest('.node');
