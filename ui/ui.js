@@ -223,6 +223,7 @@ function renderHistoryButtons() {
     const b = $(id);
     b.disabled = !can;
     b.title = `${label} (${keysOf(action, MAC)})`;
+    $('#menu-' + action).disabled = !can;
   }
 }
 $('#undo').addEventListener('click', () => undo());
@@ -333,7 +334,9 @@ menu.addEventListener('click', (ev) => {
     const step = setGraph(b.dataset.tpl ? template(b.dataset.tpl, narrow() ? 'v' : 'h') : { dir: narrow() ? 'v' : 'h', basis: 'assumed', cfg: { thr: 75 }, nodes: [], edges: [] }); diagram.fit();
     // The replaced diagram stays one step back: the toast and Ctrl+Z both bring it back.
     if (prev.nodes.length) toast(() => tr('Diagram replaced', 'Схема заменена'), () => tr('Undo', 'Вернуть прежнюю'), () => undoUntil(step));
-  } else if (b.dataset.dlg === 'json') openJSON();
+  } else if (b.id === 'menu-undo') undo();
+  else if (b.id === 'menu-redo') redo();
+  else if (b.dataset.dlg === 'json') openJSON();
   else if (b.dataset.dlg === 'model') $('#dlg-model').showModal();
   else if (b.dataset.dlg === 'keys') openKeys();
   else if (b.dataset.stand != null) select({ kind: 'stand' });
