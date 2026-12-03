@@ -1,5 +1,7 @@
 // Suite "layout": geometry of the editor as Chromium draws it, in English and Russian, with the bundled cases as data.
 // Footer: every metric stays fully visible and never sits under the TTFT chart, which keeps a usable size.
+// Chart: the TTFT line is read back from the canvas pixels; it spans the plot from the first seconds of a run and fills
+// its height on the scale the chart label states.
 import assert from 'node:assert/strict';
 
 // Ten simulated minutes through the Fast-forward button of the run summary.
@@ -38,6 +40,24 @@ function assertFooter(f, where) {
   assert.ok(f.chart.right <= f.viewport.width + 0.5 && f.chart.bottom <= f.viewport.height + 0.5, `the chart is inside the window at ${at}`);
 }
 
+// The TTFT line as drawn on the canvas: the extent of its pixels (the --flow colour) in CSS pixels of the chart.
+const chartLine = (page) => page.evaluate(() => {
+  const c = document.querySelector('#chart'), x = c.getContext('2d'), dpr = c.width / c.clientWidth;
+  const hex = getComputedStyle(document.documentElement).getPropertyValue('--flow').trim().replace('#', '');
+  const want = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const { data, width, height } = x.getImageData(0, 0, c.width, c.height);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let y = 0; y < height; y++) for (let i = 0; i < width; i++) {
+    const o = (y * width + i) * 4;
+    if (data[o + 3] < 200 || Math.hypot(data[o] - want[0], data[o + 1] - want[1], data[o + 2] - want[2]) > 40) continue;
+    if (i < x0) x0 = i; if (i > x1) x1 = i; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  return { w: c.clientWidth, h: c.clientHeight, found: x1 >= 0, left: x0 / dpr, right: (x1 + 1) / dpr, top: y0 / dpr, bottom: (y1 + 1) / dpr, label: document.querySelector('#ch-label').textContent };
+});
+// The highest TTFT p95 among the samples of the last three simulated minutes, the window the chart shows.
+const recentPeak = (page) => page.evaluate(() => { const s = window.__drylay.sim; return Math.max(...s.hist.filter((p) => p.t >= s.t - 180 && p.ttft95 != null).map((p) => p.ttft95)); });
+const frame = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
 // Representative data: the draft before a run, a case whose run reports errors and a case whose evidence label is the
 // longest one, each fast-forwarded through the page's own button.
 const DATA = [
@@ -63,6 +83,37 @@ export const checks = [
       }
     },
   }))),
+  ...['en', 'ru'].map((language) => ({
+    name: `in ${language === 'en' ? 'English' : 'Russian'} the TTFT line spans the chart from the first seconds of a run`,
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 1440, height: 900 }, hash: `?lang=${language}` });
+      await setLanguage(page, language);
+      await page.locator('[data-sp="16"]').click();
+      await page.locator('#run').click();
+      await page.waitForFunction(() => window.__drylay.sim.t >= 20);
+      await page.locator('#run').click();
+      await frame(page);
+      const t = await page.evaluate(() => window.__drylay.sim.t), line = await chartLine(page);
+      assert.ok(line.found, 'the line is drawn');
+      assert.ok(line.right >= line.w - 4, `the newest sample is at the right edge after ${t.toFixed(1)} s: ${JSON.stringify(line)}`);
+      assert.ok(line.right - line.left >= 0.8 * line.w, `the line spans most of the chart after ${t.toFixed(1)} s: ${JSON.stringify(line)}`);
+    },
+  })),
+  ...['en', 'ru'].map((language) => ({
+    name: `in ${language === 'en' ? 'English' : 'Russian'} a small TTFT fills the chart height on the scale its label states`,
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 1440, height: 900 }, hash: `?lang=${language}&case=percentiles-keep-outcomes` });
+      await setLanguage(page, language);
+      await fastForward(page);
+      await frame(page);
+      const line = await chartLine(page), peak = await recentPeak(page);
+      const scale = Number(/(\d+(?:[.,]\d+)?)\s*(?:s|с)(?!\p{L})/u.exec(line.label)[1].replace(',', '.'));
+      // The plot runs from 3 px above the bottom edge to 20 px below the top, under the label.
+      const plot = line.h - 23, drawn = (line.h - 3 - line.top) / plot, stated = peak / scale;
+      assert.ok(Math.abs(drawn - stated) * plot <= 2.5, `the peak ${peak} s is drawn at ${drawn.toFixed(2)} of the plot on the stated scale ${scale} s (${stated.toFixed(2)}): ${line.label}`);
+      assert.ok(stated >= 1 / 3, `the peak ${peak} s fills at least a third of the plot on the scale ${scale} s: ${line.label}`);
+    },
+  })),
   {
     name: 'a 390×844 window keeps the chart as a full-width strip above the metrics',
     async run({ open }) {

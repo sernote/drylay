@@ -210,10 +210,12 @@ function createResults(ctx) {
     const dpr = window.devicePixelRatio || 1; if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
     const x = c.getContext('2d'), cs = getComputedStyle(document.documentElement), col = (v) => cs.getPropertyValue(v).trim();
     x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
-    const day = sim.dayMode(), span = day ? DAY : 180, t1 = Math.max(span, sim.t), t0 = t1 - span, X = (t) => (t - t0) / span * w;
+    // The last `span` seconds of the run. A shorter run fills the width with what it has (at least 10 s), so the line
+    // spans the chart from its first samples instead of a sliver at the left.
+    const day = sim.dayMode(), span = day ? DAY : 180, t1 = Math.max(10, sim.t), t0 = Math.max(0, t1 - span), shown = t1 - t0, X = (t) => (t - t0) / shown * w;
     const H = sim.hist.filter((p) => p.t >= t0); let max = 0, maxR = 0; for (const p of H) { if (p.ttft95 > max) max = p.ttft95; if (p.rps > maxR) maxR = p.rps; }
-    const top = max <= 0 ? 1 : [0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300].find((v) => v >= max * 1.15) || max * 1.2;
-    const y0 = 20, Y = (v) => h - 3 - (v / top) * (h - y0 - 3), bw = Math.max(1, w / span);
+    const top = max <= 0 ? 1 : [0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300].find((v) => v >= max * 1.15) || max * 1.2;
+    const y0 = 20, Y = (v) => h - 3 - (v / top) * (h - y0 - 3), bw = Math.max(1, w / shown);
     if (maxR > 0) {                          // фон: входящий трафик
       x.fillStyle = col('--ink-2'); x.globalAlpha = 0.16; x.beginPath(); x.moveTo(X(H[0].t), h);
       const sm = day ? 30 : 5; let acc = 0, q = [];
