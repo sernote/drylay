@@ -290,7 +290,7 @@
   "baseline": "как есть",
   "with the change": "с изменением",
   "TTFT p95 for B is no higher than for A": "TTFT p95 у B не хуже, чем у A",
-  "# Case title\n\n**Question.** …\n\n**Comparison.** A — …, B — …\n\n**Result.** …\n\n**Model limitations.** …\n\nRun: `node cli.js case run ": "# Название кейса\n\n**Вопрос.** …\n\n**Что сравниваем.** A — …, B — …\n\n**Что видно.** …\n\n**Чего модель здесь не учитывает.** …\n\nЗапуск: `node cli.js case run ",
+  "# Case title\n\n**Question.** …\n\n**Comparison.** A — …, B — …\n\n**Result.** …\n\n**Model limitations.** …\n\nRun: `{0} case run ": "# Название кейса\n\n**Вопрос.** …\n\n**Что сравниваем.** A — …, B — …\n\n**Что видно.** …\n\n**Чего модель здесь не учитывает.** …\n\nЗапуск: `{0} case run ",
   "Created {0} with scenario.json, case.json and README.md. Edit the question, variants and claims. Then run case run and case record.": "Создал {0}: scenario.json, case.json, README.md. Дальше: поправьте вопрос, варианты и утверждения, запустите case run, затем case record.",
   "Commands: case list, case run <directory or bundled slug>, case record <directory>, case check [cases], case new <directory> --from <scenario>": "Команды: case list, case run <папка или имя встроенного кейса>, case record <папка>, case check [cases], case new <папка> --from <сценарий>",
   "# drylay scenario format": "# Формат сценария drylay",

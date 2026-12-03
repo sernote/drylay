@@ -39,7 +39,7 @@ const { describe, near } = require('./cli/schema.js');
 const agentFormat = require('./cli/agent-format.js');
 const { makeRecipe } = require('./cli/recipe.js');
 const { renderHelp } = require('./cli/help.js');
-const { program } = require('./cli/program.js');
+const { documentName } = require('./cli/program.js');
 const shareLink = require('./cli/share.js');
 function currentEdition() {
   if (fs.existsSync(path.join(__dirname, 'build.js'))) return require('./build.js').sourceEdition(__dirname);
@@ -669,7 +669,7 @@ function cmdCase(pos, opt, agent) {
     if (fs.existsSync(dir)) die(msg("Directory {0} already exists", dir));
     const { g } = loadMeasured(opt.from || path.join(__dirname, 'scenarios', 'gateway.json'), { noTraces: true });
     const files = [['scenario.json', dumpScenario(g) + '\n'],
-      ['README.md', msg("# Case title\n\n**Question.** …\n\n**Comparison.** A — …, B — …\n\n**Result.** …\n\n**Model limitations.** …\n\nRun: `node cli.js case run ") + dir + '`\n'],
+      ['README.md', msg("# Case title\n\n**Question.** …\n\n**Comparison.** A — …, B — …\n\n**Result.** …\n\n**Model limitations.** …\n\nRun: `{0} case run ", documentName()) + dir + '`\n'],
       ['case.json', JSON.stringify({ title: msg("Case title"), question: msg("What question does the case answer?"), answer: msg("Summarize the answer in one or two sentences."), scenario: 'scenario.json',
         run: { duration: '600', seeds: 5 }, variants: { a: { label: msg("baseline"), set: [] }, b: { label: msg("with the change"), set: ['@router.strategy=rr'] } },
         claims: [{ metric: 'ttft95', on: 'ratio', max: 1.0, text: msg("TTFT p95 for B is no higher than for A") }] }, null, 1) + '\n']];
@@ -763,7 +763,7 @@ function cmdSchema(pos, opt) {
     msg("- The peer is the least-loaded ready LLM node with the same `maxSeqs`. Unavailable, sleeping or warming nodes, nodes with different slot counts, and external APIs are excluded. With no eligible peer, the assigned node keeps the request."),
     msg("- Both thresholds must be strictly exceeded. With thresholds of 4 and 1.2, loads of 7/2 trigger spillover, while 6/2 and 30/25 keep the request on the assigned node. Ordinary `spill` still handles saturation."), '',
     msg("Spillover can reduce queueing and TTFT on the busy node at the cost of a cache miss on the peer. Compare both effects on the same traffic and seeds:"), '',
-    '```bash', program() + ' compare scenarios/gateway.json --set-b "@router.spillGap=4" --set-b "@router.spillRatio=1.2"', '```', '',
+    '```bash', documentName() + ' compare scenarios/gateway.json --set-b "@router.spillGap=4" --set-b "@router.spillRatio=1.2"', '```', '',
     msg("Compare TTFT p95 and the share of prompt tokens served from cache."), '');
   L.push(msg("## Metrics"), '', table([msg("Key"), msg("Description")], KEYS.map((k) => ['`' + k + '`', M[k][0] + (NOTE[k] ? ': ' + NOTE[k] : '')])), '',
     msg("Break-even is available per seed in `run --json` as `runs[].even` = `{ u, apiCall, ownCall, apiName, nApi }`. It is a pool-wide estimate. `u` is the utilization above which the LLM pool is cheaper than the external API. `ownCall` estimates cost per call on your pool and `apiCall` prices those tokens on the API. The first external API in `nodes[]` supplies prices. Its name is `apiName`, and `nApi` counts the APIs on the graph. The estimate assumes the provider would cache the same fraction of the prompt and charge `priceCached` for those tokens. Missing external API, no calls on your nodes, or zero prices give `even` = null. No cross-seed mean, SLO or `--metrics` selector is available for break-even."), '',

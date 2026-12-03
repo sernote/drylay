@@ -34,8 +34,16 @@ ok('CLI language and bundled case lookup outside the project', () => {
   }
   for (const lang of ['en', 'ru']) {
     // A hint names the command that works from the directory it was run in: the script by its path elsewhere.
-    assert(run(lang, 'run').stderr.includes(`node ${cli} run scenarios/gateway.json`), run(lang, 'run').stderr);
+    const hint = / node (\S+) run scenarios\/gateway\.json/.exec(run(lang, 'run').stderr);
+    assert(hint && fs.realpathSync(path.resolve(cwd, hint[1])) === fs.realpathSync(cli), run(lang, 'run').stderr);
     assert(!run(lang, 'help').stdout.includes('node cli.js'));
+    // From a folder beside the checkout the shorter relative path, computed on real paths, is the one shown.
+    const beside = path.join(path.dirname(path.join(__dirname, '..')), 'drylay-beside-' + process.pid);
+    fs.mkdirSync(beside);
+    try {
+      const near = require('child_process').spawnSync(process.execPath, [cli, 'run'], { cwd: beside, encoding: 'utf8', env: { ...process.env, DRYLAY_LANG: lang } }).stderr;
+      assert(near.includes(`node ../${path.basename(path.join(__dirname, '..'))}/cli.js run scenarios/gateway.json`), near);
+    } finally { fs.rmdirSync(beside); }
     assert(inRepo('run').stderr.includes('node cli.js run scenarios/gateway.json'));
     const error = run(lang, 'run', S('gateway.json'), '--set', 'unknown.rps=1').stderr;
     assert.strictEqual(error.includes('«'), lang === 'ru', 'node names use localized quotes');
@@ -70,7 +78,8 @@ ok('case list names every bundled case in Markdown and JSON, in both languages, 
     const text = run(lang, 'case', 'list');
     assert.strictEqual(text.status, 0, text.stderr);
     for (const slug of bundled) assert(text.stdout.includes(`| ${slug} |`), `${lang} ${slug}`);
-    assert(text.stdout.includes(`node ${cli} case run timestamp-in-prompt`), text.stdout);
+    const example = / node (\S+) case run timestamp-in-prompt/.exec(text.stdout);
+    assert(example && fs.realpathSync(path.resolve(cwd, example[1])) === fs.realpathSync(cli), text.stdout);
     const json = run(lang, 'case', 'list', '--json');
     assert.strictEqual(json.status, 0, json.stderr);
     const doc = JSON.parse(json.stdout);
@@ -88,7 +97,7 @@ ok('case list names every bundled case in Markdown and JSON, in both languages, 
     // A slug that names nothing, and an unknown case command, point to the list.
     const missing = run(lang, 'case', 'run', 'no-such-case');
     assert.strictEqual(missing.status, 2);
-    assert(missing.stderr.includes('no-such-case') && missing.stderr.includes('timestamp-in-prompt') && missing.stderr.includes(`node ${cli} case list`), missing.stderr);
+    assert(missing.stderr.includes('no-such-case') && missing.stderr.includes('timestamp-in-prompt') && / node \S+ case list/.test(missing.stderr), missing.stderr);
     const unknown = run(lang, 'case', 'frobnicate');
     assert.strictEqual(unknown.status, 2);
     assert(unknown.stderr.includes('case list'), unknown.stderr);
