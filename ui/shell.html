@@ -59,6 +59,9 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
     <summary class="btn" data-ru="Схема">Scenario</summary>
     <div class="pop">
       <div class="col">
+      <button id="menu-undo" class="hist-m" disabled data-ru="Отменить">Undo</button>
+      <button id="menu-redo" class="hist-m" disabled data-ru="Повторить">Redo</button>
+      <hr class="hist-m">
       <p data-ru="Начать с шаблона">Start with a template</p>
       <button data-tpl="gateway" data-ru="LLM-шлюз и пул нод">LLM gateway and node pool</button>
       <button data-tpl="rag">RAG</button>

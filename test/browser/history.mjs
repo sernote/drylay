@@ -1,4 +1,4 @@
-// Suite "history": undo and redo of diagram edits from the keyboard and the header. Ctrl+Z / Cmd+Z undo, Ctrl+Shift+Z / Cmd+Shift+Z / Ctrl+Y redo. A text field keeps its own
+// Suite "history": undo and redo of diagram edits from the keyboard, the header and, on a narrow screen, the Scenario menu. Ctrl+Z / Cmd+Z undo, Ctrl+Shift+Z / Cmd+Shift+Z / Ctrl+Y redo. A text field keeps its own
 // undo: the editor takes these keys only outside fields and dialogs. An input edit undone keeps the run, as the edit did.
 import assert from 'node:assert/strict';
 
@@ -192,6 +192,38 @@ export const checks = [
       assert.deepEqual(await names(page), custom);
       await page.keyboard.press('Control+z');
       assert.deepEqual(await names(page), NAMES.gateway.en);
+    },
+  },
+  {
+    name: 'a narrow touchscreen window offers Undo and Redo in the Scenario menu, off when there is nothing to do, in both languages',
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 390, height: 844 } });
+      const pop = page.locator('#menu .pop');
+      const item = (name) => pop.getByRole('button', { name, exact: true });
+      const state = async (undo, redo) => [await item(undo).isVisible(), await item(undo).isDisabled(), await item(redo).isVisible(), await item(redo).isDisabled()];
+      assert.deepEqual([await page.locator('#undo').isVisible(), await page.locator('#redo').isVisible()], [false, false], 'the header has no room for its buttons');
+      await page.locator('#menu summary').click();
+      assert.deepEqual(await state('Undo', 'Redo'), [true, true, true, true], 'both are on offer and off before any change');
+      await page.locator('#menu summary').click();
+      const start = await graph(page);
+      await page.locator('#pal [data-type="service"]').click();
+      const added = await graph(page);
+      await page.locator('#menu summary').click();
+      assert.deepEqual(await state('Undo', 'Redo'), [true, false, true, true]);
+      await item('Undo').click();
+      assert.equal(await graph(page), start, 'Undo takes the new node back');
+      assert.equal(await page.locator('#menu').evaluate((d) => d.open), false, 'the menu closes, as after every command');
+      await page.locator('#menu summary').click();
+      assert.deepEqual(await state('Undo', 'Redo'), [true, true, true, false]);
+      await item('Redo').click();
+      assert.equal(await graph(page), added, 'Redo brings it back');
+      await page.locator('#language').click();
+      await page.locator('#menu summary').click();
+      assert.deepEqual(await state('Отменить', 'Повторить'), [true, false, true, true], 'the same commands in Russian');
+      const { page: wide } = await open();
+      await wide.locator('#menu summary').click();
+      assert.deepEqual([await wide.locator('#menu .pop').getByRole('button', { name: 'Undo', exact: true }).isVisible(), await wide.locator('#undo').isVisible()], [false, true],
+        'a wide window keeps them in the header only');
     },
   },
 ];
