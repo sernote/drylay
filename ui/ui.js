@@ -68,10 +68,12 @@ function persistDraft() {
     toast(() => tr('Could not save the draft. Export its JSON to keep your edits.', 'Не удалось сохранить черновик. Экспортируйте JSON, чтобы сохранить правки.'));
   }
 }
-// Every change to the diagram passes here: an edit, a new diagram, an undo or a redo.
-function save() {
+// Every change to the diagram passes here: an edit, a new diagram, an undo or a redo. now: a committed change (a node
+// or call added or removed, a card dropped, a new diagram, an undo or a redo) is saved at once, because a history
+// entry written while the page unloads is lost on a reload. Typing, and the repeats of a held key, wait for a pause.
+function save(now = false) {
   renderHistoryButtons(); renderRunHint();
-  if (sharedSession && location.hash.startsWith('#s=')) return persistDraft();
+  if (now || (sharedSession && location.hash.startsWith('#s='))) return persistDraft();
   clearTimeout(saveT);
   saveT = setTimeout(persistDraft, 300);
 }
@@ -157,7 +159,7 @@ let speed = 1;
 const selected = () => sel;
 const forget = () => { sel = null; };
 const diagram = createGraphView({
-  session, selected, forget, select, save, toast, undoUntil,
+  session, selected, forget, select, save: () => save(true), toast, undoUntil,
   renderInspector: () => inspector.render(), renderLive,
 });
 const results = createResults({
@@ -177,22 +179,22 @@ function setGraph(g, keepSel) {
   const step = session.replaceGraph(g);
   if (!keepSel) sel = null;
   diagram.forgetLink();
-  diagram.renderNodes(); diagram.renderEdges(); inspector.render(); renderLive(true); save();
+  diagram.renderNodes(); diagram.renderEdges(); inspector.render(); renderLive(true); save(true);
   return step;
 }
 
 /* ---------- undo and redo ---------- */
 // The diagram after an undo or redo: an input edit was restored in place and the run goes on; a replacement made a new
-// paused run, so the view fits it and the Run button follows.
-function showHistory(result) {
+// paused run, so the view fits it and the Run button follows. held: a repeat of a held key, saved after the last one.
+function showHistory(result, held = false) {
   if (!result) return;
   diagram.setLink(null); diagram.forgetLink();
   diagram.renderNodes(); diagram.renderEdges(); inspector.render();
   if (result.replaced) { renderRunButton(); diagram.fit(); }
-  renderLive(true); save();
+  renderLive(true); save(!held);
 }
-function undo() { showHistory(session.undo()); }
-function redo() { showHistory(session.redo()); }
+function undo(held) { showHistory(session.undo(), held); }
+function redo(held) { showHistory(session.redo(), held); }
 // Undoes a step that a toast offers to take back, with the steps made after it.
 function undoUntil(step) { showHistory(session.undoUntil(step)); }
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -203,8 +205,8 @@ function renderHistoryButtons() {
     b.title = `${label} (${keysOf(action, MAC)})`;
   }
 }
-$('#undo').addEventListener('click', undo);
-$('#redo').addEventListener('click', redo);
+$('#undo').addEventListener('click', () => undo());
+$('#redo').addEventListener('click', () => redo());
 function openKeys() {
   $('#keys-list').innerHTML = shortcutRows(MAC).map((r) => `<tr><td>${esc(r.keys)}</td><td>${esc(r.text)}</td></tr>`).join('');
   if (!$('#dlg-keys').open) $('#dlg-keys').showModal();
@@ -383,7 +385,7 @@ document.addEventListener('keydown', (ev) => {
   else if (action === 'delete' && sel) { ev.preventDefault(); diagram.removeSel(); }
   else if (action === 'run' && tag !== 'button' && tag !== 'summary' && tag !== 'a') { ev.preventDefault(); setRunning(!session.running); }
   else if (action === 'duplicate' && sel) { ev.preventDefault(); diagram.duplicate(); }
-  else if (action === 'undo' || action === 'redo') { ev.preventDefault(); session.sealEdit(); (action === 'undo' ? undo : redo)(); }
+  else if (action === 'undo' || action === 'redo') { ev.preventDefault(); session.sealEdit(); (action === 'undo' ? undo : redo)(ev.repeat); }
   else if (action === 'help') { ev.preventDefault(); openKeys(); }
 });
 

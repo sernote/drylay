@@ -84,6 +84,48 @@ export const checks = [
     },
   },
   {
+    // Chromium drops a history.replaceState made while the page unloads for a reload, so a committed change must reach
+    // the history entry when it is made, not at pagehide.
+    name: 'an undo in an edited case is kept by a reload made right after it, and the saved draft stays as it was',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=timestamp-in-prompt&lang=en' });
+      const original = opened(catalog.document('timestamp-in-prompt'));
+      assert.equal(original.nodes.length, 6);
+      const mine = await draft(page);
+      await page.locator('#pal [data-type="service"]').click();
+      await page.waitForFunction(() => history.state?.drylayCase?.edited === true && history.state.drylaySharedDraft.nodes.length === 7);
+      await page.locator('#cv').click({ position: { x: 5, y: 5 } });
+      await page.keyboard.press('Control+z');
+      assert.equal(await page.evaluate(() => window.__drylay.G.nodes.length), 6, 'the undo restored the case in the page');
+      await navigate(page, () => page.reload());
+      assert.deepEqual(await exported(page), original, 'the reload shows the undone case, not the edit before it');
+      await page.keyboard.press('Control+Shift+z');
+      assert.equal(await page.evaluate(() => window.__drylay.G.nodes.length), 6, 'the reload starts a new undo history');
+      await page.locator('#pal [data-type="service"]').click();
+      await navigate(page, () => page.reload());
+      assert.equal((await exported(page)).nodes.length, 7, 'a node added right before a reload is kept');
+      assert.equal(await draft(page), mine, 'the saved draft never holds the case');
+    },
+  },
+  {
+    name: 'a held Ctrl+Z writes the history entry once at its first press and once after its last repeat',
+    async run({ open }) {
+      const init = `{ const replace = history.replaceState; window.__writes = 0; history.replaceState = function (...a) { window.__writes++; return replace.apply(this, a); }; }`;
+      const { page } = await open({ hash: '?case=timestamp-in-prompt&lang=en', init });
+      for (let i = 0; i < 6; i++) await page.locator('#pal [data-type="service"]').click();
+      await page.locator('#cv').click({ position: { x: 5, y: 5 } });
+      const before = await page.evaluate(() => window.__writes);
+      await page.keyboard.down('Control');
+      for (let i = 0; i < 6; i++) await page.keyboard.down('z');
+      await page.keyboard.up('z');
+      await page.keyboard.up('Control');
+      assert.equal(await page.evaluate(() => window.__drylay.G.nodes.length), 6, 'the held key undid every added node');
+      assert.equal(await page.evaluate(() => window.__writes) - before, 1, 'the repeats wait for a pause');
+      await page.waitForFunction(() => history.state.drylaySharedDraft.nodes.length === 6);
+      assert.equal(await page.evaluate(() => window.__writes) - before, 2, 'the last repeat is saved after the pause');
+    },
+  },
+  {
     name: 'a deep link opens either variant; the run summary names the case, its question, both variants and the CLI check',
     async run({ open }) {
       const { page } = await open({ hash: '?case=timestamp-in-prompt&variant=b' });
