@@ -26,6 +26,21 @@ function roleLabel(role) {
   }
 }
 
+// An LLM card is marked while one resource has been this busy over the last few seconds.
+const BOUND_AT = 0.85;
+// The mark of a card held back by its slots or its prefill, and its explanation for hover and assistive technology.
+function boundText(kind) {
+  if (kind === 'prefill') return [tr('prefill bound', 'упор: prefill'), message(
+    'Prefill bound: prefill has been at least {0} busy over the last few seconds. New prompts may wait for prefill before generation starts.',
+    'Упор в prefill: последние секунды prefill занят не меньше чем на {0}. Новые промпты могут ждать prefill, прежде чем начнётся генерация.',
+    percent(BOUND_AT * 100))];
+  if (kind === 'slot') return [tr('slot bound', 'упор: слоты'), message(
+    'Slot bound: at least {0} of decode slots have been busy over the last few seconds. New requests may wait in the queue for a free slot.',
+    'Упор в слоты: последние секунды заняты не меньше {0} слотов decode. Новые запросы могут ждать свободный слот в очереди.',
+    percent(BOUND_AT * 100))];
+  return ['', ''];
+}
+
 // The status line of a card before the run starts: what the node is set to do.
 function idleText(n) {
   if (typeof n.trace === 'string') return traceFileStatus();
@@ -84,7 +99,7 @@ function createGraphView(ctx) {
       for (let i = 0; i < cells; i++) c += `<rect class="cell" x="${(i % 16) * 10}" y="${Math.floor(i / 16) * 10}" width="8" height="8" rx="1"/>`;
       extra = `<g class="slots" transform="translate(11,49)">${c}</g>
       <rect class="bar-bg cachebg" x="11" y="77" width="96" height="5" rx="2.5"/><rect class="bar cachebar" x="11" y="77" width="0" height="5" rx="2.5"/>
-      <text class="st cachetx" x="${W - 11}" y="83" text-anchor="end"></text><text class="st" x="11" y="96">${tr('cache', 'кэш')}</text><text class="st bindtx" x="${W - 11}" y="96" text-anchor="end"></text>`;
+      <text class="st cachetx" x="${W - 11}" y="83" text-anchor="end"></text><text class="st" x="11" y="96">${tr('cache', 'кэш')}</text><g class="bind"><title></title><text class="st bindtx" x="${W - 11}" y="96" text-anchor="end"></text></g>`;
     } else if (SVC(n.type)) {
       extra = `<rect class="bar-bg" x="11" y="49" width="${W - 22}" height="4" rx="2"/><rect class="bar loadbar" x="11" y="49" width="0" height="4" rx="2"/>`;
     }
@@ -364,7 +379,10 @@ function createGraphView(ctx) {
         const key = dc + '/' + bc + '/' + pc;
         if (n._c !== key || force) { n._c = key; cells.forEach((c, i) => c.setAttribute('class', 'cell' + (i < dc ? ' dec' : i < dc + bc ? ' bat' : i < dc + bc + pc ? ' pre' : ''))); }
         const top = Math.max(r.eSlot, r.ePre);
-        setText(el.querySelector('.bindtx'), !r.down && !r.asleep && top >= 0.85 ? (r.ePre > r.eSlot ? tr('prefill bound', 'упор: prefill') : tr('slot bound', 'упор: слоты')) : '');
+        const [mark, why] = boundText(!r.down && !r.asleep && top >= BOUND_AT ? (r.ePre > r.eSlot ? 'prefill' : 'slot') : '');
+        setText(el.querySelector('.bindtx'), mark); setText(el.querySelector('.bind > title'), why);
+        if (!why) el.removeAttribute('aria-description');
+        else if (el.getAttribute('aria-description') !== why) el.setAttribute('aria-description', why);
         const cap = n.p.cacheK * 1000;
         const track = +el.querySelector('.cachebg').getAttribute('width');
         el.querySelector('.cachebar').setAttribute('width', cap > 0 ? Math.min(track, track * r.cacheUsed / cap) : 0);

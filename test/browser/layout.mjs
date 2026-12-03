@@ -5,6 +5,7 @@
 // Cards: the text of an LLM card stays inside the card and clear of the cache bar, for the widest value it can show.
 // A node name is shown in full when it fits at a slightly smaller size; a longer one is shortened with an ellipsis and
 // stays whole in the card's hover title and accessible name.
+// The "slot bound" / "prefill bound" mark of an LLM card explains itself on hover and to assistive technology.
 import assert from 'node:assert/strict';
 
 // Ten simulated minutes through the Fast-forward button of the run summary.
@@ -91,6 +92,25 @@ async function rename(page, id, name) {
   await page.locator('#insp [data-name]').fill(name);
   await page.evaluate(() => window.__drylay.select(null));
 }
+
+// What the bound mark of an LLM card says when pointed at, and the card's accessible description, per marked card.
+const BOUND = {
+  en: {
+    slot: ['slot bound', 'Slot bound: at least 85% of decode slots have been busy over the last few seconds. New requests may wait in the queue for a free slot.'],
+    prefill: ['prefill bound', 'Prefill bound: prefill has been at least 85% busy over the last few seconds. New prompts may wait for prefill before generation starts.'],
+  },
+  ru: {
+    slot: ['упор: слоты', 'Упор в слоты: последние секунды заняты не меньше 85 % слотов decode. Новые запросы могут ждать свободный слот в очереди.'],
+    prefill: ['упор: prefill', 'Упор в prefill: последние секунды prefill занят не меньше чем на 85 %. Новые промпты могут ждать prefill, прежде чем начнётся генерация.'],
+  },
+};
+const bounds = (page) => page.evaluate(() => [...document.querySelectorAll('#nodes .node')].filter((g) => g.querySelector('.bindtx')).map((g) => {
+  const t = g.querySelector('.bindtx'), r = t.getBoundingClientRect();
+  const hit = r.width ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
+  let tip = null;
+  for (let e = hit; e && !tip; e = e.parentElement) tip = [...e.children].find((c) => c.tagName === 'title') || null;
+  return { id: g.dataset.id, mark: t.textContent, hover: tip ? tip.textContent : null, description: g.getAttribute('aria-description') };
+}));
 
 // Representative data: the draft before a run, a case whose run reports errors and a case whose evidence label is the
 // longest one, each fast-forwarded through the page's own button.
@@ -209,6 +229,54 @@ export const checks = [
       assert.equal(c.shown, 'LLM-A');
       assert.equal(c.hover, null, 'a name shown in full drops the hover title');
       assert.ok(c.label.endsWith(' LLM-A'), `the label follows the rename: ${c.label}`);
+    },
+  })),
+  ...['en', 'ru'].map((language) => ({
+    name: `in ${language === 'en' ? 'English' : 'Russian'} the bound mark of an LLM card explains itself on hover and to assistive technology`,
+    async run({ open }) {
+      // Opened in the language, and switched to it from the other one after the run.
+      for (const start of [language, language === 'en' ? 'ru' : 'en']) {
+        const { page } = await open({ viewport: { width: 1440, height: 900 }, hash: `?lang=${start}` });
+        await fastForward(page);
+        await setLanguage(page, language);
+        await frame(page);
+        const cards = await bounds(page), marked = cards.filter((c) => c.mark);
+        assert.ok(marked.length > 0, `after ten minutes the draft has a bound LLM card: ${JSON.stringify(cards)}`);
+        const ax = await axCards(page);
+        for (const c of cards) {
+          const kind = Object.keys(BOUND[language]).find((k) => BOUND[language][k][0] === c.mark);
+          if (!c.mark) { assert.equal(c.description, null, `an unmarked card has no bound description (opened in ${start})`); continue; }
+          assert.ok(kind, `the mark “${c.mark}” is one of the known marks`);
+          const want = BOUND[language][kind][1];
+          assert.equal(c.hover, want, `pointing at “${c.mark}” shows its explanation (opened in ${start})`);
+          assert.equal(c.description, want, `the card describes “${c.mark}” (opened in ${start})`);
+          assert.ok(ax.some((b) => b.description.includes(want)), `Chromium exposes the explanation of “${c.mark}” to assistive technology (opened in ${start})`);
+        }
+      }
+    },
+  })),
+  ...['en', 'ru'].map((language) => ({
+    name: `in ${language === 'en' ? 'English' : 'Russian'} the prefill bound mark explains itself after the prompt grows by 20k tokens`,
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 1440, height: 900 }, hash: `?lang=${language}` });
+      await setLanguage(page, language);
+      await page.locator('[data-sp="16"]').click();
+      await page.locator('#run').click();
+      await page.waitForFunction(() => window.__drylay.sim.t > 5);
+      await page.evaluate(() => window.__drylay.select({ kind: 'node', id: window.__drylay.G.nodes.find((n) => n.type === 'source').id }));
+      await page.locator('#insp [data-chaos="bloat"]').click();
+      await page.evaluate(() => window.__drylay.select(null));
+      const [mark, want] = BOUND[language].prefill;
+      await page.waitForFunction((mark) => [...document.querySelectorAll('.bindtx')].some((t) => t.textContent === mark), mark, { timeout: 30000 });
+      await page.locator('#run').click();
+      await frame(page);
+      const marked = (await bounds(page)).filter((c) => c.mark === mark), ax = await axCards(page);
+      assert.ok(marked.length > 0, `a card is marked “${mark}”`);
+      for (const c of marked) {
+        assert.equal(c.hover, want, `pointing at “${mark}” shows its explanation`);
+        assert.equal(c.description, want, `the card describes “${mark}”`);
+      }
+      assert.ok(ax.some((b) => b.description.includes(want)), `Chromium exposes the explanation of “${mark}” to assistive technology`);
     },
   })),
   {

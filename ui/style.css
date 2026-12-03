@@ -125,7 +125,8 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 .node .cell.dec { fill: var(--flow); stroke: var(--flow); }
 .node .cell.pre { fill: var(--prefill); stroke: var(--prefill); }
 .node .cell.bat { fill: var(--ink-2); stroke: var(--ink-2); }
-.node .bindtx { fill: var(--warn); font-weight: 700; }
+/* The bound mark takes the pointer so its title explains it. */
+.node .bindtx { fill: var(--warn); font-weight: 700; pointer-events: auto; cursor: help; }
 .node.is-asleep .body { stroke: var(--line); stroke-dasharray: 2 4; }
 .node.is-asleep .ico, .node.is-asleep .nm, .node.is-asleep .slots { opacity: .45; }
 .node .bar-bg { fill: var(--grid); }
