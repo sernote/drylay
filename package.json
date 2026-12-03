@@ -1,7 +1,11 @@
 {
   "name": "@ser_no/drylay",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Simulate LLM traffic, latency, capacity and cost in your browser or terminal.",
+  "author": {
+    "name": "Sergey Notevskiy",
+    "url": "https://github.com/sernote"
+  },
   "bin": {
     "drylay": "cli.js"
   },
@@ -16,6 +20,9 @@
     "node": ">=18"
   },
   "homepage": "https://drylay.tech/",
+  "bugs": {
+    "url": "https://github.com/sernote/drylay/issues"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/sernote/drylay.git"
