@@ -50,6 +50,17 @@ let rejected = null, keptDraft = false;
 // its edits stay in that entry and the saved draft stays as it was. openCase: {slug, variant, edited} while the diagram
 // came from ?case=<slug>[&variant=b] and was not replaced since.
 let sharedSession = false, openCase = null;
+// The text of the open case's variant as the editor exports it right after opening it, kept for the comparison below.
+let caseText = null;
+// Whether a diagram, as exported, is the open case's variant exactly: an undo or an edit typed back is the original.
+function isOriginalCase(graph) {
+  const key = openCase.slug + '/' + openCase.variant;
+  if (!caseText || caseText.key !== key) {
+    const doc = cases.document(openCase.slug, openCase.variant);
+    caseText = { key, text: doc && JSON.stringify(exportScenario(openDocument(doc))) };
+  }
+  return caseText.text === JSON.stringify(graph);
+}
 let saveT = 0;
 function persistDraft() {
   clearTimeout(saveT); saveT = 0;
@@ -58,7 +69,15 @@ function persistDraft() {
     if (sharedSession) {
       // A colleague's copy belongs to this history entry, not the recipient's workspace.
       const url = new URL(location.href); url.hash = '';
-      if (openCase) openCase.edited = true;
+      if (openCase) {
+        const edited = !isOriginalCase(graph);
+        if (edited !== openCase.edited) {
+          openCase.edited = edited;
+          // Only the card is redrawn, so a field of the run summary keeps its focus.
+          const card = $('#insp .case-card');
+          if (card) card.outerHTML = caseCard();
+        }
+      }
       history.replaceState({ ...history.state, drylaySharedDraft: graph, drylayCase: openCase }, '', url.href);
     } else {
       drafts.write(JSON.stringify({ graph }));
