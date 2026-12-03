@@ -61,4 +61,25 @@ export const checks = [
       assert.equal(await hint(returning), null, 'a returning visitor with a draft sees no hint');
     },
   },
+  {
+    name: 'a visit through a case link or a shared link shows no first-visit hint',
+    async run({ open }) {
+      const { page: linkedCase } = await open({ hash: '?case=timestamp-in-prompt' });
+      assert.equal(await hint(linkedCase), null, 'a ?case= link opens a prepared case, not a first visit');
+      const missingCase = await open({ hash: '?case=no-such-case' });
+      assert.equal(await hint(missingCase.page), null, 'an unknown ?case= is still a link visit');
+      const graph = { dir: 'h', cfg: { thr: 75 }, nodes: [{ id: 'c', type: 'source', name: 'Shared', x: 40, y: 40 }, { id: 'd', type: 'source', name: 'Extra', x: 40, y: 240 }], edges: [] };
+      const { page: shared } = await open({ hash: '#s=1j.' + Buffer.from(JSON.stringify(graph)).toString('base64url') });
+      assert.equal(await shared.locator('.node').count(), 2, 'the shared diagram opens');
+      assert.equal(await hint(shared), null, 'a #s= link opens a shared diagram, not a first visit');
+      // An edit keeps the shared copy in this tab's history entry and drops the fragment; a reload opens that copy.
+      await shared.locator('.node[data-id="d"]').click();
+      await shared.keyboard.press('Delete');
+      await shared.waitForFunction(() => !location.hash && history.state && history.state.drylaySharedDraft);
+      await shared.reload();
+      await shared.waitForFunction(() => window.__drylay && !document.body.inert);
+      assert.equal(await shared.locator('.node').count(), 1, 'the edited shared copy reopens');
+      assert.equal(await hint(shared), null, 'and the reloaded shared tab stays without the hint');
+    },
+  },
 ];
