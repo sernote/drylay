@@ -16,7 +16,7 @@ Drylay simulates LLM traffic, latency, capacity and cost in your browser or term
 [Watch the demo (56 seconds)](https://drylay.tech/showreel.mp4)
 
 - **One engine everywhere.** The browser simulator, the `drylay` CLI and the agent skill run the same deterministic engine. A scenario and a seed give the same numbers in each.
-- **A/B on the same traffic.** Both variants replay identical requests through gateways, caches, routers, tools and model replicas, across several seeds. It runs in Node.js or a browser tab, without Python or a GPU.
+- **A/B on the same traffic.** With the same seed and the same traffic settings, both variants receive requests at the same times and sizes, so a change to gateways, caches, routers, tools or model replicas is measured on identical requests across several seeds. A variant that changes the traffic itself, such as `traffic=0.5`, receives a different request stream. It runs in Node.js or a browser tab, without Python or a GPU.
 - **Evidence on every result.** A scenario is `assumed` until you fit its nodes to measurements (`calibrated`) and check it against observed traffic (`validated`). Reports carry that label.
 
 ## Try a case
@@ -42,7 +42,7 @@ The excerpt comes from the current source. The 0.1.0 package on npm prints the s
 
 ## Cases
 
-Seven cases replay the same requests through variants A and B and use assumed parameters. The GLM-5 case runs a single variant fitted to measurements and checks it against a held-out benchmark. CI checks the claims of all eight.
+Seven cases compare variants A and B with assumed parameters. Six keep the traffic, so with the same seeds both variants receive the same requests. [Stream speed](cases/stream-speed-limit) compares two traffic levels instead: half of current traffic in A, current traffic in B. The GLM-5 case runs a single variant fitted to measurements and checks it against a held-out benchmark. CI checks the claims of all eight.
 
 | Case | Result | Demo |
 | --- | --- | --- |

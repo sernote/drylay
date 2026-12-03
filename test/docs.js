@@ -43,6 +43,20 @@ for (const [file, query] of [['README.md', ''], ['README.ru.md', 'lang=ru&'], ['
   });
 }
 
+// With the same seed, variants receive the same requests only while the traffic stays as it is. A case whose variants set
+// different traffic compares two workloads, so the paragraph that counts the comparisons must name it instead of folding
+// it into the cases that replay the same requests.
+const traffic = (v) => ((v && v.set) || []).filter((s) => /^traffic=/.test(s)).join(',');
+const trafficCases = cases.filter((c) => { const v = JSON.parse(read(`cases/${c}/case.json`)).variants; return v.b && traffic(v.a) !== traffic(v.b); });
+for (const file of ['README.md', 'README.ru.md', 'cases/README.md', 'cases/README.ru.md']) {
+  test(`${file} names the comparisons that change the traffic`, () => {
+    assert.deepEqual(trafficCases, ['stream-speed-limit']);
+    const prefix = file.startsWith('cases/') ? '' : 'cases/', intro = read(file).split('\n\n').find((p) => /Seven cases|Семь кейсов/.test(p));
+    assert.ok(intro, 'the paragraph that counts the comparisons');
+    for (const c of trafficCases) assert.ok(intro.includes(`](${prefix}${c})`), `${c} is named where the comparisons are counted`);
+  });
+}
+
 // GitHub's anchor for a Markdown heading.
 const slug = (heading) => heading.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s/g, '-');
 const DOCS = ['README.md', 'README.ru.md', 'cases/README.md', 'cases/README.ru.md', 'docs/MODEL.md', 'docs/MODEL.ru.md', 'docs/ROADMAP.md', 'docs/ROADMAP.ru.md', 'cases/timestamp-in-prompt/README.md'];
