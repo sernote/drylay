@@ -274,6 +274,13 @@ test('a renamed fork keeps a matching pair, follows the new name and invents no 
   for (const generated of [page, text]) assert.equal(generated.includes('fork-sim.tech'), false);
   assert.ok(page.includes('href="https://github.com/sernote/drylay"'), 'a fork links to the upstream source'); // rename: keep
   assert.ok(!page.includes('https://github.com/sernote/fork-sim'), 'renaming does not invent a repository');
+  // A person who opens the fork reads its own name, capitalized as a name, and never the upstream product name.
+  const title = /<title data-ru="([^"]*)">([^<]*)<\/title>/.exec(page);
+  assert.deepEqual([title[2], title[1]], ['Fork-sim — AI platform simulator', 'Fork-sim — стенд для AI-платформы']);
+  assert.match(page, /<span class="brand">Fork-sim<\/span>/);
+  assert.match(page, /<h2 id="about-heading" data-ru="О проекте Fork-sim">About Fork-sim<\/h2>/);
+  assert.doesNotMatch(page, /\bDrylay\b/, 'the fork page does not show the upstream product name');
+  assert.equal(read(dir, 'README.md').split('\n')[0], '# Fork-sim');
   const storage = require(path.join(dir, 'ui/storage.js')), share = require(path.join(dir, 'ui/share.js'));
   for (const href of ['https://tools.example/one/', 'file:///opt/fork-sim/fork-sim.html']) {
     assert.match(storage.draftKey(edition.editionId, href), /^fork-sim\.v1:/, href);

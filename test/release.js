@@ -16,6 +16,8 @@ const read = (file) => fs.readFileSync(path.join(repo, file), 'utf8');
 const pkg = JSON.parse(read('package.json'));
 const [, owner, name] = /github\.com\/([^/]+)\/([^/.]+)\.git$/.exec(pkg.repository.url);
 const handoff = () => read('docs/RELEASING.md');
+// The product name a person reads: the first heading of both READMEs. The command, package and files stay lowercase.
+const PRODUCT = /^# (.+)\n/.exec(read('README.md'))[1];
 // The value after a bold label in docs/RELEASING.md, e.g. **Description:** text.
 const field = (label) => { const m = new RegExp(`\\*\\*${label}:\\*\\* (.+)`).exec(handoff()); assert.ok(m, `docs/RELEASING.md gives the ${label}`); return m[1].trim(); };
 
@@ -45,8 +47,8 @@ test('the version is new on npm and has release notes in English and Russian', (
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
   assert.equal(PUBLISHED.includes(pkg.version), false, `${pkg.version} is already on npm and cannot be published again`);
   const en = read(`docs/releases/v${pkg.version}.md`), ru = read(`docs/releases/v${pkg.version}.ru.md`);
-  assert.equal(en.split('\n')[0], `# drylay ${pkg.version}`);
-  assert.equal(ru.split('\n')[0], `# drylay ${pkg.version}`);
+  assert.equal(en.split('\n')[0], `# ${PRODUCT} ${pkg.version}`);
+  assert.equal(ru.split('\n')[0], `# ${PRODUCT} ${pkg.version}`);
   const pinned = (file) => `(https://github.com/${owner}/${name}/blob/v${pkg.version}/docs/releases/${file})`;
   assert.ok(en.includes(pinned(`v${pkg.version}.ru.md`)) && ru.includes(pinned(`v${pkg.version}.md`)), 'each language links the other at the tag');
   for (const notes of [en, ru]) {
@@ -72,6 +74,14 @@ test('the publication steps use the package description, the preview image and t
   assert.ok(fs.existsSync(path.join(repo, preview)), `${preview} exists`);
   assert.ok(handoff().includes(`docs/releases/v${pkg.version}.md`), 'the release body comes from the notes of this version');
   assert.ok(handoff().includes(`node scripts/release-assets.js v${pkg.version}`), 'the asset check uses the tag of this version');
+});
+
+test('the READMEs, the release steps, the tag and the GitHub release title use one product name', () => {
+  assert.equal(PRODUCT, 'Drylay');
+  assert.equal(read('README.ru.md').split('\n')[0], `# ${PRODUCT}`);
+  assert.equal(handoff().split('\n')[0], `# Releasing ${PRODUCT}`);
+  assert.ok(handoff().includes(`git tag -a v${pkg.version} -m "${PRODUCT} ${pkg.version}"`), 'the tag message names the product');
+  assert.ok(handoff().includes(`gh release create v${pkg.version} --verify-tag --title "${PRODUCT} ${pkg.version}"`), 'the release title names the product');
 });
 
 // Any badge the READMEs show points at an existing workflow, the npm package or this repository, and a static license

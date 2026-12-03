@@ -3,25 +3,25 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title data-ru="drylay — стенд для AI-платформы">drylay — AI platform simulator</title>
+<title data-ru="Drylay — стенд для AI-платформы">Drylay — AI platform simulator</title>
 <meta name="description" content="Simulate LLM traffic, latency, capacity and cost in your browser or terminal.">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%2318263A%22/%3E%3Cpath d=%22M8 16h6m0 0 6-7m-6 7h6m-6 0 6 7%22 fill=%22none%22 stroke=%22%23F6F8F9%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/%3E%3Ccircle cx=%228%22 cy=%2216%22 r=%223%22 fill=%22%23F6F8F9%22/%3E%3Crect x=%2220%22 y=%226.5%22 width=%226%22 height=%225%22 rx=%221.2%22 fill=%22%236EA0F5%22/%3E%3Crect x=%2220%22 y=%2213.5%22 width=%226%22 height=%225%22 rx=%221.2%22 fill=%22%236EA0F5%22/%3E%3Crect x=%2220%22 y=%2220.5%22 width=%226%22 height=%225%22 rx=%221.2%22 fill=%22%236EA0F5%22/%3E%3C/svg%3E">
 <!--share-preview-->
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="drylay">
-<meta property="og:title" content="drylay — AI platform simulator">
+<meta property="og:site_name" content="Drylay">
+<meta property="og:title" content="Drylay — AI platform simulator">
 <meta property="og:description" content="Simulate LLM traffic, latency, capacity and cost in your browser or terminal.">
 <meta property="og:url" content="https://drylay.tech/">
 <meta property="og:image" content="https://drylay.tech/og.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="The drylay editor: a router splits traffic between three LLM replicas, with their queues and prefix-cache hits, the run cost and latency metrics.">
+<meta property="og:image:alt" content="The Drylay editor: a router splits traffic between three LLM replicas, with their queues and prefix-cache hits, the run cost and latency metrics.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="drylay — AI platform simulator">
+<meta name="twitter:title" content="Drylay — AI platform simulator">
 <meta name="twitter:description" content="Simulate LLM traffic, latency, capacity and cost in your browser or terminal.">
 <meta name="twitter:image" content="https://drylay.tech/og.png">
-<meta name="twitter:image:alt" content="The drylay editor: a router splits traffic between three LLM replicas, with their queues and prefix-cache hits, the run cost and latency metrics.">
+<meta name="twitter:image:alt" content="The Drylay editor: a router splits traffic between three LLM replicas, with their queues and prefix-cache hits, the run cost and latency metrics.">
 <!--/share-preview-->
 <!--web-font-->
 <script>
@@ -41,7 +41,7 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
 </head>
 <body inert>
 <header id="top">
-  <span class="brand">drylay</span>
+  <span class="brand">Drylay</span>
   <button id="run" class="btn primary" aria-pressed="false" data-ru="Пуск">Run</button>
   <div class="seg" role="group" aria-label="Simulation speed" data-ru-aria-label="Скорость симуляции">
     <button data-sp="1" aria-pressed="true">1×</button><button data-sp="4" aria-pressed="false">4×</button><button data-sp="16" aria-pressed="false">16×</button>
@@ -50,7 +50,7 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
   <span id="clock" class="clock" title="Simulated time" data-ru-title="Модельное время">0:00</span>
   <span class="grow"></span>
   <button id="language" class="btn" lang="ru" title="Switch to Russian" data-ru-title="Переключить на английский">RU</button>
-  <button id="about" class="btn ibtn" data-about aria-haspopup="dialog" aria-label="About drylay" data-ru-aria-label="О проекте drylay" title="About drylay" data-ru-title="О проекте drylay"><svg class="i" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7.2"/><path d="M9 8v5M9 5.2v.1"/></svg><span class="lbl" data-ru="О проекте">About</span></button>
+  <button id="about" class="btn ibtn" data-about aria-haspopup="dialog" aria-label="About Drylay" data-ru-aria-label="О проекте Drylay" title="About Drylay" data-ru-title="О проекте Drylay"><svg class="i" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7.2"/><path d="M9 8v5M9 5.2v.1"/></svg><span class="lbl" data-ru="О проекте">About</span></button>
   <a id="github" class="btn ibtn" target="_blank" rel="noopener noreferrer" aria-label="Source code on GitHub" data-ru-aria-label="Исходный код на GitHub" title="Source code on GitHub" data-ru-title="Исходный код на GitHub"
     href="https://github.com/sernote/drylay"><!-- rename: keep: the upstream repository --><svg class="gh" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a>
   <details id="menu" class="menu">
@@ -131,8 +131,8 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
 </dialog>
 
 <dialog id="dlg-about" aria-labelledby="about-heading">
-  <h2 id="about-heading" data-ru="О проекте drylay">About drylay</h2>
-  <p data-ru="drylay моделирует трафик на LLM-платформе. Поменяйте стратегию роутера или число LLM-нод, прогоните тот же трафик и сравните очереди, задержку, загрузку и стоимость запроса.">drylay simulates traffic through an LLM platform. Change the routing policy or the number of LLM nodes, replay the same requests and compare queues, latency, utilization and cost.</p>
+  <h2 id="about-heading" data-ru="О проекте Drylay">About Drylay</h2>
+  <p data-ru="Drylay моделирует трафик на LLM-платформе. Поменяйте стратегию роутера или число LLM-нод, прогоните тот же трафик и сравните очереди, задержку, загрузку и стоимость запроса.">Drylay simulates traffic through an LLM platform. Change the routing policy or the number of LLM nodes, replay the same requests and compare queues, latency, utilization and cost.</p>
   <p data-ru="Схему можно нарисовать здесь и прогнать тот же JSON из терминала. Открытый код, лицензия MIT.">Draw a scenario here and run the same JSON file from the command line. Open source under the MIT license.</p>
   <p><a class="repo" target="_blank" rel="noopener noreferrer" data-ru="Исходный код на GitHub"
     href="https://github.com/sernote/drylay">Source code on GitHub</a></p><!-- rename: keep: the upstream repository -->
