@@ -123,6 +123,20 @@ test('the headline cache claim checks at most 0.01 % of prompt tokens, below whi
   assert.ok(c.golden.b.hit < hit.max, 'the recorded baseline stays strictly below the threshold');
 });
 
+test('the headline answer reports the measured peaks and the sizing target they cross, in both languages', () => {
+  const dir = path.join(repo, 'cases', 'timestamp-in-prompt');
+  const c = JSON.parse(fs.readFileSync(path.join(dir, 'case.json'), 'utf8'));
+  const thr = JSON.parse(fs.readFileSync(path.join(dir, c.scenario), 'utf8')).cfg.thr;
+  const peak = rows(caseRun('timestamp-in-prompt'), 'Metric').find(([label]) => label === 'Peak one-minute pool load, %').slice(1, 3).map(Number);
+  assert.ok(peak[0] < thr && peak[1] > thr, `peak ${peak.join(' → ')} % crosses the ${thr} % sizing target`);
+  const [a, b] = peak.map(Math.round), ru = c.translations.ru[c.answer];
+  assert.ok(ru, 'the Russian answer is keyed by the English answer');
+  assert.ok(c.answer.endsWith(`from about ${a}% to ${b}%, past the ${thr}% sizing target.`), c.answer);
+  assert.ok(ru.endsWith(`примерно с ${a} до ${b} %, выше порога закупки в ${thr} %.`), ru);
+  assert.ok(caseRun('timestamp-in-prompt').includes(`Author’s answer: ${c.answer}\n`));
+  assert.ok(caseRun('timestamp-in-prompt', 'ru').includes(`Ответ автора: ${ru}\n`));
+});
+
 test('compare prints the same changes as case run', () => {
   const text = cli('en', 'compare', 'scenarios/gateway.json', '--set-b', 'traffic=1.3', '--seed', '1', '--seeds', '5', '--duration', '300');
   assert.doesNotMatch(text, /-0\.0 %/);
