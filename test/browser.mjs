@@ -11,7 +11,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const SUITES = { baseline: './browser/baseline.mjs', modules: './browser/modules.mjs', service: './browser/service.mjs', metrics: './browser/metrics.mjs', scenario: './browser/scenario.mjs', editor: './browser/editor.mjs', edition: './browser/edition.mjs', delivery: './browser/delivery.mjs', release: './browser/release.mjs', scale: './browser/scale.mjs', cases: './browser/cases.mjs' };
+const SUITES = { baseline: './browser/baseline.mjs', modules: './browser/modules.mjs', service: './browser/service.mjs', metrics: './browser/metrics.mjs', scenario: './browser/scenario.mjs', editor: './browser/editor.mjs', edition: './browser/edition.mjs', delivery: './browser/delivery.mjs', release: './browser/release.mjs', scale: './browser/scale.mjs', cases: './browser/cases.mjs', history: './browser/history.mjs', guide: './browser/guide.mjs' };
 // Suites that run only when named with --suite: measurements, not checks every change must pass.
 const OPT_IN = new Set(['scale']);
 const repo = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
