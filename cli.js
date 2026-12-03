@@ -200,6 +200,8 @@ function abCells(k, a, b) {
 const changeNote = (column) => msg("{0} is the relative change of the means over seeds, (B − A) / A. For a metric in %, it is not a difference in percentage points. {1} is the mean over seeds of the smallest whole number of nodes that keeps the peak one-minute load at or below the sizing target, so it can be fractional.", column, quote(M.need[0]));
 // A claim value or threshold: a share in % (a or b) or in percentage points (diff), anything else as a plain number
 const claimNum = (q, v) => (v == null ? '—' : q.on === 'ratio' || getMetric(q.metric).unit !== 'share' ? short(v, 4) : short(v * 100, 2) + (q.on === 'diff' ? ' ' + msg("pp") : ' %'));
+// The requirement of a claim as printed. need in --json keeps the stored units
+const claimNeed = (q) => [q.min != null ? '≥ ' + claimNum(q, q.min) : null, q.max != null ? '≤ ' + claimNum(q, q.max) : null].filter(Boolean).join(msg(" and "));
 const needNote = (r, file, set) => (r.needAtLeast ? msg("Nodes needed is a lower bound. The pool reached {0} % peak load and rejected work or timed out queued requests. Utilization omits unmet demand. To size for an SLO, run node cli.js capacity {1} --find nodes --pool \"@llm\" --slo \"okShare>=99\"{2}", fmt('peak', r.mean.peak), file, (set || []).map((x) => (/^traffic=/.test(x) ? ` --traffic ${x.slice(8)}` : ` --set "${x}"`)).join('')) + '.' : null);
 function nodeMeans(runs) {
   return runs[0].nodes.map((n, i) => {
@@ -572,7 +574,7 @@ const PROOF = {                                // причина неподтв�
 // codes хранит исходные расхождения с эталоном и причины основания для agent-v1
 function runCase(k) {
   const r = local(() => evaluateCase({ case: k.c, graph: k.g, run: k.o, a: k.a, b: k.b, calibration: k.calibration, observed: k.observed }), 'variants');
-  const need = (q) => [q.min != null ? '≥ ' + claimNum(q, q.min) : null, q.max != null ? '≤ ' + claimNum(q, q.max) : null].filter(Boolean).join(msg(" and "));
+  const need = (q) => [q.min != null ? '≥ ' + q.min : null, q.max != null ? '≤ ' + q.max : null].filter(Boolean).join(msg(" and "));
   return { ...r, k, codes: { gold: r.gold, proof: r.proof }, claims: r.claims.map((q) => ({ ...q, need: need(q) })),
     gold: r.gold.map((x) => msg("{0}, {1}: expected {2}, got {3}", x.side.toUpperCase(), M[x.metric][0], fmt(x.metric, x.want), fmt(x.metric, x.got))),
     proof: r.proof.map((p) => PROOF[p.code](p)), fact: r.fact && { ...r.fact, rows: factRows(r.fact.metrics) } };
@@ -583,7 +585,7 @@ function caseText(r) {
   const L = [msg("# Case: {0}", k.c.title), '', msg("Question: {0}", k.c.question), ...(k.c.answer ? [msg("Author’s answer: {0}", k.c.answer)] : []), '',
     msg("Evidence: {0}. {1}.", T.BASIS[r.basis], T.BASIS_HINT[r.basis]), head(k.file, { duration: r.duration, warmup: r.warmup }, { ...k.o, events: [] }), ...k.warn.map((w) => '> ' + w), '',
     b ? table([msg("Metric"), 'A: ' + k.a.label, 'B: ' + k.b.label, msg("B vs. A")], keys.map((m) => [M[m][0], ...abCells(m, a, b), rel(m)])) : table([msg("Metric"), msg("Value")], keys.map((m) => [M[m][0], fmtR(a, m, a.mean[m])])), '', ...(b ? [changeNote(msg("B vs. A")), ''] : [])];
-  if (r.claims.length) L.push(msg("Claims:"), ...r.claims.map((q) => msg("- {0}: {1} ({2} = {3}, requires {4})", q.ok ? msg("pass") : msg("FAILED"), q.text || q.metric, q.on === 'ratio' ? 'B/A' : q.on === 'diff' ? 'B − A' : q.on.toUpperCase(), claimNum(q, q.value), q.need)), '');
+  if (r.claims.length) L.push(msg("Claims:"), ...r.claims.map((q) => msg("- {0}: {1} ({2} = {3}, requires {4})", q.ok ? msg("pass") : msg("FAILED"), q.text || q.metric, q.on === 'ratio' ? 'B/A' : q.on === 'diff' ? 'B − A' : q.on.toUpperCase(), claimNum(q, q.value), claimNeed(q))), '');
   else L.push(msg("This case has no claims to check."), '');
   L.push(r.goldOk == null ? msg("No baseline recorded. Record one with node cli.js case record ") + k.dir : r.goldOk ? msg("Baseline matches within {0} % tolerance.", ((k.c.golden.tolerance != null ? k.c.golden.tolerance : 0.1) * 100).toFixed(0)) : msg("Baseline mismatch:\n") + r.gold.map((x) => '- ' + x).join('\n'));
   if (r.fact) L.push('', table([msg("Metric"), msg("Observed"), msg("Model"), msg("Error"), msg("Verdict")], r.fact.rows));
@@ -598,7 +600,7 @@ function caseOutcome(k, r, detail) {
   const reasons = r.codes.proof.map(({ error: unread, ...p }, i) => ({ ...p, message: r.proof[i] }));
   const failedClaims = r.claims.filter((q) => !q.ok);
   const error = !r.proven ? { code: 'evidence_unconfirmed', field: 'basis', message: r.proof.join(' ') }
-    : failedClaims.length ? { code: 'claim_failed', field: 'claims', message: failedClaims.map((q) => msg("Claim failed: {0} (got {1}, requires {2}).", q.text || q.metric, claimNum(q, q.value), q.need)).join(' ') }
+    : failedClaims.length ? { code: 'claim_failed', field: 'claims', message: failedClaims.map((q) => msg("Claim failed: {0} (got {1}, requires {2}).", q.text || q.metric, claimNum(q, q.value), claimNeed(q))).join(' ') }
       : r.goldOk === false ? { code: 'golden_mismatch', field: 'golden', message: r.gold.join('; ') } : null;
   const variant = (v, x) => ({ label: v.label, metrics: metricTable(KEYS, x) }), scenario = path.resolve(k.dir, k.c.scenario || 'scenario.json');
   const sides = r.b ? ['a', 'b'] : ['a'], each = (f) => Object.fromEntries(sides.map((id) => [id, f(k[id])]));
@@ -631,7 +633,7 @@ function cmdCase(pos, opt, agent) {
     if (opt.json) return JSON.stringify({ command: 'case check', ok: res.every((r) => r.ok), cases: res.map((r) => ({ case: r.k.dir, basis: r.basis, ok: r.ok, claims: r.claims.map((q) => ({ text: q.text, ok: q.ok, value: q.value })), goldenOk: r.goldOk, goldenDiff: r.gold, proof: r.proof })) }, null, 1);
     const bad = res.filter((r) => !r.ok);
     return [msg("# Case checks"), '', table([msg("Case"), msg("Evidence"), msg("Claims"), msg("Baseline"), msg("Result")], res.map((r) => [path.basename(r.k.dir), T.BASIS[r.basis], msg("{0} of {1}", r.claims.filter((q) => q.ok).length, r.claims.length), r.goldOk == null ? msg("no") : r.goldOk ? msg("match") : msg("differs"), r.ok ? msg("pass") : msg("failed")])),
-      ...bad.flatMap((r) => ['', `## ${path.basename(r.k.dir)}`, ...r.claims.filter((q) => !q.ok).map((q) => msg("- claim failed: {0} (got {1}, requires {2})", q.text || q.metric, claimNum(q, q.value), q.need)), ...r.gold.map((x) => msg("- baseline: ") + x), ...r.proof.map((x) => msg("- evidence: ") + x)]),
+      ...bad.flatMap((r) => ['', `## ${path.basename(r.k.dir)}`, ...r.claims.filter((q) => !q.ok).map((q) => msg("- claim failed: {0} (got {1}, requires {2})", q.text || q.metric, claimNum(q, q.value), claimNeed(q))), ...r.gold.map((x) => msg("- baseline: ") + x), ...r.proof.map((x) => msg("- evidence: ") + x)]),
       '', bad.length ? msg("{0} of {1} cases failed. If you changed the model intentionally, record the new baseline (case record) and explain the changes in the same PR.", bad.length, res.length) : msg("All {0} cases passed.", res.length)].join('\n');
   }
   if (sub === 'new') {

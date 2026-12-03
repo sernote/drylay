@@ -133,3 +133,8 @@ test('compare prints the same changes as case run', () => {
   }
   assert.match(text, /relative change of the means over seeds/);
 });
+
+test('case run --json keeps each claim requirement in stored units, as before the printed form changed', () => {
+  const r = JSON.parse(cli('en', 'case', 'run', 'timestamp-in-prompt', '--json'));
+  assert.deepEqual(r.claims.map((q) => q.need), ['≤ 0.0001', '≥ 3', '≥ 0.05', '≥ 0.999 and ≤ 1.001', '≥ 0.99']);
+});
