@@ -406,7 +406,9 @@ test('the file actions module ships in the package and the suite runs with npm t
   const pkg = json(path.join(repo, 'package.json'));
   assert.ok(pkg.files.includes('cli/'));
   assert.ok(fs.existsSync(path.join(repo, 'cli', 'file-actions.js')));
-  assert.match(pkg.scripts.test, /node test\/file-actions\.js/);
+  assert.equal(pkg.scripts.test, 'node test/run.js');
+  const suites = require('node:child_process').execFileSync(process.execPath, [path.join(repo, 'test', 'run.js'), '--list'], { encoding: 'utf8' });
+  assert.ok(suites.split('\n').includes('file-actions'), 'npm test runs this suite');
 });
 
 test('GuideLLM observations survive output path aliases and allow in-place scenario calibration', (t) => {
