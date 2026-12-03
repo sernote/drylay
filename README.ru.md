@@ -52,8 +52,4 @@ node cli.js --lang ru capacity platform.json --find nodes --pool "@llm" --traffi
 - [Сверка с метриками vLLM из Prometheus](docs/VLLM.md)
 - [Допущения модели](docs/MODEL.ru.md) · [Формат сценария](docs/SCHEMA.ru.md) · [Другие кейсы](cases)
 
-## drylay и Vidur
-
-Vidur по профилям моделей и GPU рассчитывает задержки при разных стратегиях планирования и распараллеливания инференса. Для запуска нужно настроить среду Python через mamba, venv или conda. В drylay можно проследить путь запроса через шлюз, кэш, инструменты и реплики модели. Кейс запускается одной командой через `npx`, а схему можно открыть и отредактировать в браузере. [Vidur](https://github.com/microsoft/vidur)
-
 [Своя установка и частные редакции](docs/EDITIONS.ru.md) · [Участие в разработке](CONTRIBUTING.md) · [Лицензия MIT](LICENSE)

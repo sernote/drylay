@@ -52,8 +52,4 @@ In the [InferenceX GLM-5 case](cases/inferencex-glm5-decode), drylay predicts me
 - [Backtest against vLLM metrics from Prometheus](docs/VLLM.md)
 - [Model assumptions](docs/MODEL.md) · [Scenario schema](docs/SCHEMA.md) · [More cases](cases)
 
-## drylay and Vidur
-
-Vidur uses model and GPU profiles to study scheduling, parallelism and latency inside an inference deployment. Its Python setup supports mamba, venv and conda. drylay models the request path across gateways, caches, tools and model replicas. Run a case with `npx` or edit a scenario in the standalone browser simulator. [Vidur](https://github.com/microsoft/vidur)
-
 [Self-hosting and private editions](docs/EDITIONS.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
