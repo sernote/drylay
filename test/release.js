@@ -143,11 +143,16 @@ test('the archive installed offline elsewhere ships the tracked distribution and
   execFileSync('npm', ['install', '--offline', '--no-audit', '--no-fund', tgz], { cwd: project, stdio: 'ignore' });
   const installed = path.join(project, 'node_modules', ...pkg.name.split('/'));
   assert.equal(JSON.parse(fs.readFileSync(path.join(installed, 'package.json'), 'utf8')).version, pkg.version);
+  // The shipped reference names the CLI as from the root of a checkout, node cli.js; the installed CLI names itself by
+  // the command its package installs, everywhere the reference writes node cli.js (cli/program.js).
+  const [command] = Object.keys(pkg.bin);
   for (const [lang, file] of [['en', 'docs/SCHEMA.md'], ['ru', 'docs/SCHEMA.ru.md']]) {
-    const r = spawnSync(path.join(project, 'node_modules', '.bin', 'drylay'), ['schema'], { cwd: elsewhere, encoding: 'utf8', env: { ...process.env, DRYLAY_LANG: lang } });
+    const r = spawnSync(path.join(project, 'node_modules', '.bin', command), ['schema'], { cwd: elsewhere, encoding: 'utf8', env: { ...process.env, DRYLAY_LANG: lang } });
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.stdout, fs.readFileSync(path.join(installed, file), 'utf8'), `${file} in the archive matches the installed CLI`);
-    assert.equal(r.stdout, read(file), `${file} in the archive matches the checkout`);
+    const shipped = fs.readFileSync(path.join(installed, file), 'utf8');
+    assert.equal(shipped, read(file), `${file} in the archive matches the checkout`);
+    assert.ok(shipped.includes('node cli.js '), `${file} shows a command line`);
+    assert.equal(r.stdout, shipped.split('node cli.js').join(command), `${file} in the archive matches the installed CLI under its installed command`);
   }
 });
 
