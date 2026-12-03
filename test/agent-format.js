@@ -938,6 +938,8 @@ test('a report named after an input saved by an editor during the run is refused
   const root = temp(), dir = path.join(root, 'case'), file = path.join(dir, 'scenario.json'), hard = path.join(dir, 'hard.json'), preload = path.join(temp(), 'editor.cjs');
   fs.cpSync(path.join(repo, 'cases', 'timestamp-in-prompt'), dir, { recursive: true });
   const c = JSON.parse(fs.readFileSync(path.join(dir, 'case.json'), 'utf8')); c.run = { duration: '60', seeds: 1 }; delete c.golden;
+  // The cache claim (at most 0.01 %) holds over the case's 600 s window, not over this shortened one.
+  c.claims = c.claims.filter((q) => q.metric !== 'hit');
   fs.writeFileSync(path.join(dir, 'case.json'), JSON.stringify(c));
   fs.linkSync(file, hard); fs.symlinkSync('scenario.json', path.join(dir, 'soft.json'));
   const old = fs.statSync(file).ino, consumed = sha256(fs.readFileSync(file)), mark = path.join(root, 'saved');

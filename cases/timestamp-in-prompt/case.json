@@ -24,8 +24,8 @@
   {
    "metric": "hit",
    "on": "b",
-   "max": 0.01,
-   "text": "No prompt tokens come from cache"
+   "max": 0.0001,
+   "text": "At most 0.01 % of prompt tokens come from cache"
   },
   {
    "metric": "ttft95",
@@ -88,7 +88,7 @@
    "The bill stays the same but headroom disappears. The prefix cache stops helping, prefill processes every prompt token, TTFT p95 rises severalfold, and peak utilization approaches the sizing target.": "Счёт не меняется, а запас исчезает: кэш обнуляется, весь промпт идёт через prefill, TTFT p95 растёт в разы, пик загрузки поднимается к порогу закупки.",
    "stable prefix": "стабильный префикс",
    "timestamp at the start": "метка времени в начале",
-   "No prompt tokens come from cache": "Из кэша не берётся ничего",
+   "At most 0.01 % of prompt tokens come from cache": "Из кэша берётся не больше 0,01 % промпта",
    "TTFT p95 is at least three times worse": "TTFT p95 хуже минимум втрое",
    "Peak pool load rises by at least 5 percentage points": "Пик загрузки пула выше минимум на 5 п. п.",
    "Hourly cost stays the same": "Счёт в час не меняется",

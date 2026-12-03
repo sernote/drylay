@@ -530,5 +530,7 @@
   "## Primary / standby destinations": "## Основной и резервный узлы",
   "Requests received counts every request the node received in the window, from all its callers.": "«Получено запросов» — все запросы, которые узел получил за окно от всех, кто его вызывает.",
   "Requests received": "Получено запросов",
-  "{0} of \"{1}\"": "{0} у «{1}»"
+  "{0} of \"{1}\"": "{0} у «{1}»",
+  "{0} is the relative change of the means over seeds, (B − A) / A. For a metric in %, it is not a difference in percentage points. {1} is the mean over seeds of the smallest whole number of nodes that keeps the peak one-minute load at or below the sizing target, so it can be fractional.": "{0} — относительное изменение средних по seed, (B − A) / A. Для метрики в процентах это не разница в процентных пунктах. {1} — среднее по seed наименьшего целого числа нод, при котором пик загрузки за минуту не выше порога закупки, поэтому число бывает дробным.",
+  "pp": "п. п."
 }
