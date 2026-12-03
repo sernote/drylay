@@ -229,6 +229,17 @@ test('the installed command prints its version and names itself in help, usage a
     assert.equal(unknown.status, 2);
     assert.match(unknown.stderr, /\n {2}drylay schema /, 'the usage after an unknown command names the command too');
   }
+  // Documents it writes name the installed command and no path of this machine: a colleague can run what they say.
+  const made = path.join(elsewhere, 'cases', 'mine');
+  assert.equal(ask(official.bin, ['case', 'new', 'cases/mine']).status, 0);
+  const readme = fs.readFileSync(path.join(made, 'README.md'), 'utf8');
+  fs.rmSync(path.join(elsewhere, 'cases'), { recursive: true });
+  assert.ok(readme.endsWith('Run: `drylay case run cases/mine`\n'), readme);
+  for (const lang of ['en', 'ru']) {
+    const reference = ask(official.bin, ['schema'], lang).stdout;
+    assert.match(reference, /\ndrylay compare scenarios\/gateway\.json /, lang);
+    for (const local of [official.pkg, elsewhere, os.tmpdir(), os.homedir()]) assert.equal(reference.includes(local), false, `${lang}: ${local}`);
+  }
   // A launcher that runs the script by its path, as the Windows shims of npm do, names the installed command as well.
   const direct = spawnSync(process.execPath, [path.join(official.pkg, 'cli.js'), 'help'], { cwd: elsewhere, encoding: 'utf8' });
   assert.equal(direct.status, 0, direct.stderr);

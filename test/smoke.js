@@ -37,6 +37,8 @@ ok('CLI language and bundled case lookup outside the project', () => {
     const hint = / node (\S+) run scenarios\/gateway\.json/.exec(run(lang, 'run').stderr);
     assert(hint && fs.realpathSync(path.resolve(cwd, hint[1])) === fs.realpathSync(cli), run(lang, 'run').stderr);
     assert(!run(lang, 'help').stdout.includes('node cli.js'));
+    // The schema reference is a document: run by path from elsewhere it is still the committed one, without local paths.
+    assert.strictEqual(run(lang, 'schema').stdout, fs.readFileSync(path.join(__dirname, '..', 'docs', lang === 'ru' ? 'SCHEMA.ru.md' : 'SCHEMA.md'), 'utf8'), lang);
     // From a folder beside the checkout the shorter relative path, computed on real paths, is the one shown.
     const beside = path.join(path.dirname(path.join(__dirname, '..')), 'drylay-beside-' + process.pid);
     fs.mkdirSync(beside);
