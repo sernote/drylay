@@ -19,16 +19,26 @@ const track = (list) => { journal = list; };
 // scenario being the absolute path of the scenario a trace belongs to. reference is the path as another file names it:
 // a trace path as its scenario holds it, or a case file name joined to the case directory base. The file's identity is
 // kept beside it for the CLI. Throws what the read throws.
-function readText(file, input) {
-  let id = null;
-  if (journal) try { const st = fs.statSync(file); id = { dev: st.dev, ino: st.ino }; } catch (e) { /* the read reports it */ }
-  const bytes = fs.readFileSync(file);
+function readText(file, input, captureIdentity) {
+  let id = null, bytes;
+  if (captureIdentity) {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const stat = fs.fstatSync(fd);
+      id = { dev: stat.dev, ino: stat.ino };
+      captureIdentity(id);
+      bytes = fs.readFileSync(fd);
+    } finally { fs.closeSync(fd); }
+  } else {
+    if (journal) try { const st = fs.statSync(file); id = { dev: st.dev, ino: st.ino }; } catch (e) { /* the read reports it */ }
+    bytes = fs.readFileSync(file);
+  }
   if (journal) journal.push({ ...input, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), file: path.resolve(file), id });
   return bytes.toString('utf8');
 }
 
-function readJSON(file, input = { role: 'input' }) {
-  let txt; try { txt = readText(file, input); } catch (e) { die(msg("Could not read file {0}", file), { code: 'file_unreadable', field: input.role }); }
+function readJSON(file, input = { role: 'input' }, captureIdentity) {
+  let txt; try { txt = readText(file, input, captureIdentity); } catch (e) { die(msg("Could not read file {0}", file), { code: 'file_unreadable', field: input.role }); }
   try { return JSON.parse(txt); } catch (e) { die(msg("{0}: invalid JSON ({1})", file, e.message), { code: 'invalid_json', field: input.role }); }
 }
 

@@ -8,7 +8,7 @@
   {
    "id": "n1",
    "type": "source",
-   "name": "Частые вопросы",
+   "name": "FAQ",
    "x": 40,
    "y": 60,
    "p": {
@@ -27,7 +27,7 @@
   {
    "id": "n2",
    "type": "cache",
-   "name": "Кэш ответов",
+   "name": "Response cache",
    "x": 280,
    "y": 60,
    "p": {
@@ -38,7 +38,7 @@
   {
    "id": "n3",
    "type": "source",
-   "name": "Чат",
+   "name": "Chat",
    "x": 40,
    "y": 240,
    "p": {

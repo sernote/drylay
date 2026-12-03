@@ -26,7 +26,7 @@ function temp(t) {
 // The source inputs of the checkout in a clean directory, as a fresh checkout has them.
 function checkout(t, name = 'src') {
   const dir = path.join(temp(t), name);
-  fs.cpSync(repo, dir, { recursive: true, filter: (src) => !SKIP.has(path.basename(src)) });
+  fs.cpSync(repo, dir, { recursive: true, filter: (src) => !SKIP.has(path.basename(src)) && !['drylay.html', 'edition.js'].includes(path.relative(repo, src)) });
   return dir;
 }
 const run = (cwd, args, env = {}) => spawnSync(process.execPath, args, { cwd, encoding: 'utf8', env: { ...process.env, ...env } });
@@ -61,15 +61,17 @@ function pageModules(html) {
   return out.load;
 }
 
-test('node build.js writes the official edition at its public address, and the clean checkout holds that module', (t) => {
+test('the source CLI and the built official page identify the same edition in a clean checkout', (t) => {
   const dir = checkout(t);
+  const schema = run(dir, ['cli.js', 'schema', '--json']);
+  assert.equal(schema.status, 0, schema.stderr);
   build(dir);
   const text = read(dir, 'edition.js'), edition = editionOf(text);
   assert.deepEqual(Object.keys(edition), ['editionId', 'buildId', 'offlineShareBase']);
   assert.equal(edition.editionId, 'drylay');
   assert.match(edition.buildId, /^[0-9a-f]{64}$/);
   assert.equal(edition.offlineShareBase, OFFICIAL_BASE);
-  assert.equal(text, read(repo, 'edition.js'), 'rebuild and commit edition.js');
+  assert.equal(JSON.parse(schema.stdout).buildId, edition.buildId);
   assert.ok(embeds(read(dir, 'drylay.html'), text), 'the page embeds the same edition.js');
   assert.match(read(dir, 'drylay.html'), /fonts\.googleapis\.com/, 'the official page keeps its optional web font');
 });
@@ -84,7 +86,6 @@ test('the npm scope of the package name changes neither the edition, the page fi
     const manifest = path.join(dir, 'package.json');
     fs.writeFileSync(manifest, read(dir, 'package.json').replace(`"name": "${NPM_NAME}"`, `"name": "${name}"`));
     assert.equal(JSON.parse(read(dir, 'package.json')).name, name);
-    for (const file of ['edition.js', 'drylay.html']) fs.rmSync(path.join(dir, file));
     const r = build(dir);
     assert.match(r.stdout, /^Built drylay\.html \(\d+ bytes\) and edition\.js: drylay, build [0-9a-f]{12}\n$/, name);
     const edition = editionOf(read(dir, 'edition.js'));
@@ -102,6 +103,10 @@ test('a private edition takes its ID and address from explicit flags, without on
   build(dir, ACME);
   const configured = editionOf(read(dir, 'edition.js'));
   assert.equal(configured.editionId, 'acme');
+  const schema = run(dir, ['cli.js', 'schema', '--json']);
+  assert.equal(schema.status, 0, schema.stderr);
+  assert.equal(JSON.parse(schema.stdout).editionId, 'acme');
+  assert.equal(JSON.parse(schema.stdout).buildId, configured.buildId);
   assert.equal(configured.offlineShareBase, 'https://tools.example/drylay/');
   const html = read(dir, 'drylay.html');
   build(dir, ['--edition', 'acme']);
@@ -224,7 +229,9 @@ test('the identity encodes the length of each path and content, so moved bytes g
 test('build.js --check finds a stale pair after a CLI-only change and accepts the rebuilt one', (t) => {
   const { bundle } = require('../build.js');
   const dir = checkout(t);
-  assert.equal(run(dir, ['build.js', '--check']).status, 0, 'the committed pair is current');
+  assert.equal(run(dir, ['build.js', '--check']).status, 1, 'the generated files are missing');
+  build(dir);
+  assert.equal(run(dir, ['build.js', '--check']).status, 0);
   assert.equal(bundle('ui/ui.js', dir).includes('"replicas.js"'), false, 'replicas.js is not in the page');
   const file = path.join(dir, 'replicas.js'), source = read(dir, 'replicas.js');
   assert.match(source, /const LIMITS = \[0\.15, 0\.3\];/);
@@ -235,8 +242,11 @@ test('build.js --check finds a stale pair after a CLI-only change and accepts th
   assert.match(stale.stderr, /edition\.js/);
   assert.match(stale.stderr, /drylay\.html/);
   assert.deepEqual({ module: read(dir, 'edition.js'), page: read(dir, 'drylay.html') }, before, '--check writes nothing');
+  const schema = run(dir, ['cli.js', 'schema', '--json']);
+  assert.equal(schema.status, 0, schema.stderr);
   build(dir);
   assert.notEqual(editionOf(read(dir, 'edition.js')).buildId, editionOf(before.module).buildId);
+  assert.equal(JSON.parse(schema.stdout).buildId, editionOf(read(dir, 'edition.js')).buildId, 'the source CLI identifies the edited inputs');
   assert.equal(run(dir, ['build.js', '--check']).status, 0);
   // An edition is checked against its own configuration.
   build(dir, ['--edition', 'acme']);
@@ -292,7 +302,7 @@ test('a rename keeps an npm scope that contains the project name', (t) => {
   assert.equal(editionOf(read(dir, 'edition.js')).editionId, 'fork-sim');
   const readme = read(dir, 'README.md'), skill = read(dir, '.claude/skills/fork-sim/SKILL.md');
   assert.match(readme, new RegExp(`npx ${SCOPE}/fork-sim case run timestamp-in-prompt`));
-  assert.match(readme, new RegExp(`node_modules/${SCOPE}/fork-sim/\\.claude/skills/fork-sim/SKILL\\.md`));
+  assert.ok(readme.includes('--skill fork-sim --agent claude-code codex cursor'), 'the installer selects the renamed skill');
   assert.match(skill, new RegExp(`node_modules/${SCOPE}/fork-sim/\\.claude/skills/fork-sim/SKILL\\.md`));
   for (const [file, text] of [['package.json', JSON.stringify(pkg)], ['README.md', readme], ['README.ru.md', read(dir, 'README.ru.md')], ['SKILL.md', skill]]) {
     assert.equal(text.includes('@fork-sim-labs'), false, `${file} keeps the publisher's scope`);
@@ -306,7 +316,6 @@ test('the official and a private archive install apart from the sources, each wi
   const acme = privateEdition({ args: ACME });
   t.after(acme.remove);
   const official = checkout(t);
-  build(official);
   const graph = {
     dir: 'h', cfg: { thr: 75 },
     nodes: [
@@ -322,7 +331,7 @@ test('the official and a private archive install apart from the sources, each wi
   for (const [name, src] of [['official', official], ['acme', acme.dir]]) {
     const out = path.join(where, name);
     fs.mkdirSync(out);
-    const [{ filename }] = JSON.parse(execFileSync('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', out], { cwd: src, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+    const [{ filename }] = JSON.parse(execFileSync('npm', ['pack', '--json', '--pack-destination', out], { cwd: src, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
     fs.writeFileSync(path.join(out, 'package.json'), '{"private":true}\n');
     execFileSync('npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', path.join(out, path.basename(filename))], { cwd: out, stdio: 'ignore' });
     const pkg = path.join(out, 'node_modules', ...NPM_NAME.split('/'));
@@ -396,7 +405,7 @@ test('a private edition with its own types ships their catalog rules in its CLI 
   const pair = pagePair(dir);
   assert.equal(pair.problem, null);
   assert.deepEqual([pair.module.editionId, pair.module.offlineShareBase], ['acme', 'https://tools.example/drylay/']);
-  const ids = new Set([pair.module.buildId, editionOf(read(plain.dir, 'edition.js')).buildId, editionOf(read(repo, 'edition.js')).buildId]);
+  const ids = new Set([pair.module.buildId, editionOf(read(plain.dir, 'edition.js')).buildId, require('../build.js').sourceEdition(repo, {}).buildId]);
   assert.equal(ids.size, 3, 'each set of types is a build of its own');
   assert.equal(run(dir, ['build.js', '--check', ...ACME]).status, 0);
   const page = read(dir, 'drylay.html');

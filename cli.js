@@ -24,6 +24,8 @@ const V = require('./experiments/variants.js');
 const { parseDuration, plan, runSeeds, violations } = require('./experiments/run.js');
 const X = { compare: require('./experiments/compare.js'), sweep: require('./experiments/sweep.js'), capacity: require('./experiments/capacity.js') };
 const { linfit, fitNode } = require('./evidence/calibration.js');
+const { isGuideReport } = require('./evidence/guidellm.js');
+const { isPrometheus } = require('./evidence/vllm.js');
 const { basisOf, fromUser, backtestGraph, proposeMark } = require('./evidence/backtest.js');
 const { GOLD, CLAIM_AGGREGATION, evaluateCase } = require('./experiments/cases.js');
 
@@ -37,7 +39,10 @@ const { describe, near } = require('./cli/schema.js');
 const agentFormat = require('./cli/agent-format.js');
 const { makeRecipe } = require('./cli/recipe.js');
 const { renderHelp } = require('./cli/help.js');
-const edition = require('./edition.js');
+function currentEdition() {
+  if (fs.existsSync(path.join(__dirname, 'build.js'))) return require('./build.js').sourceEdition(__dirname);
+  return require('./edition.js');
+}
 const VERSION = require('./package.json').version;
 let exitCode = 0;                             // 1 — кейс не держится: для CI
 
@@ -110,8 +115,28 @@ const INPUT = {
   decode_intercept: () => msg("decode fit produced a nonpositive time per token for a single request. Check the measurements"),
   prefill_points: () => msg("prefill needs at least two {uncached_tokens, ttft_ms} measurements at different prompt lengths"),
   prefill_slope: () => msg("prefill: TTFT does not increase with prompt length. Check that uncached_tokens only counts tokens that missed cache"),
+  guidellm_points: () => msg("GuideLLM calibration needs successful streaming inter-token latency at multiple measured concurrency levels or in a serial run, or serial TTFT rows with known cache misses at different prompt lengths."),
+  guidellm_version: (d) => msg("Unsupported GuideLLM report schema version {0}. Supported versions are 1 and 2.", d.version),
+  guidellm_range: (d) => msg("The GuideLLM fit gives {0} = {1}, outside the simulator's supported range.", d.key, d.value),
   invalid_duration: (d) => invalidDuration(d.value),
   replica_duration: (d) => msg("Measurement duration {0} ({1} s) differs from the combined replica windows: {2} × {3} = {4} s", d.source === 'observations' ? msg("in the observations") : msg("in --duration"), d.duration, d.windows, d.interval, d.total),
+  vllm_samples: (d) => msg("Expected at least two raw counter samples for {0}.", d.series),
+  vllm_counter: (d) => msg("Invalid counter sample in {0}.", d.series),
+  vllm_timestamps: (d) => msg("Expected strictly increasing Unix timestamps in {0}.", d.series),
+  vllm_reset: (d) => msg("Counter reset in {0}. Select a window within one process lifetime.", d.series),
+  vllm_alignment: (d) => msg("The timestamps of {0} differ from the other selected series.", d.series),
+  vllm_bound: (d) => msg("Invalid histogram bucket boundary in {0}.", d.series),
+  vllm_buckets: (d) => msg("Histogram {0} needs a finite bucket and a +Inf bucket.", d.series),
+  vllm_cumulative: (d) => msg("Histogram counts in {0} must be cumulative across bucket boundaries.", d.series),
+  vllm_unbounded: (d) => msg("The percentile falls in the unbounded bucket of {0}. Export larger finite buckets.", d.series),
+  vllm_response: () => msg("Expected a successful Prometheus query response."),
+  vllm_matrix: () => msg("Expected a Prometheus matrix of raw vLLM series."),
+  vllm_warnings: () => msg("Prometheus returned query warnings. Resolve them before importing the window."),
+  vllm_population: () => msg("Select one vLLM target, model and engine with matching labels."),
+  vllm_duplicate: (d) => msg("Duplicate series for {0}.", d.series),
+  vllm_empty: () => msg("No supported vLLM measurements in this window."),
+  vllm_duration: (d) => msg("The requested duration must match the vLLM window of {0} seconds.", d.series),
+  vllm_cache: () => msg("Cache measurements need both prefix cache counters, with hits at most equal to queries."),
   no_known_metrics: () => msg("The observations contain no known metrics. Supported: {0}", KEYS.join(', ')),
 };
 // Ошибка входа из операции становится ошибкой CLI с прежним текстом; ошибки окон реплик уже написаны на языке вывода.
@@ -426,6 +451,7 @@ function capacityOutcome(pos, opt) {
 /* ---------- замеры: калибровка и сверка с фактом ---------- */
 // Подгонку, сверку и решение о метке делает evidence/; здесь — файлы, слова и запись.
 const FIT = {                                  // диагностика подгонки → строка отчёта
+  decode_baseline: (d) => msg("Single-request decode speed: {0} tokens/s. Measure additional concurrency levels to fit the batch slowdown.", d.decodeTps),
   decode_fit: (d) => msg("Decode measurements: {0}. Single-request speed: {1} tokens/s. Slowdown per additional request in the batch: {2} %.", d.points, d.decodeTps, d.batchPenalty) + (d.r2 != null ? ` R² = ${d.r2.toFixed(3)}.` : ''),
   decode_few_points: () => msg("> Fewer than three decode measurements. Measure time per token at 3–4 concurrency levels to estimate batch slowdown."),
   decode_poor_fit: () => msg("> R² is below 0.9. The linear slowdown model fits the data poorly, so predictions at high concurrency are approximate."),
@@ -435,14 +461,15 @@ const FIT = {                                  // диагностика под�
 };
 function cmdCalibrate(pos, opt) {
   if (!opt.obs) die(msg("Supply measurements, e.g. node cli.js calibrate --obs examples/observed-node.json [--apply scenario.json --node \"@llm\" -o out.json]"));
-  const { fitted, sets, diagnostics } = local(() => fitNode(readJSON(opt.obs))), lines = [msg("# Calibrate an LLM node from measurements"), '', ...diagnostics.map((d) => FIT[d.code](d))];
+  const obs = readEvidence(opt, isGuideReport);
+  const { fitted, sets, diagnostics } = local(() => fitNode(obs)), lines = [msg("# Calibrate an LLM node from measurements"), '', ...diagnostics.map((d) => FIT[d.code](d))];
   if (!sets.length) die(msg("The file contains neither decode nor prefill observations. See examples/observed-node.json for the format"));
   const sel = opt.node || '@llm';
   lines.push('', msg("Scenario overrides:"), '', ...sets.map(([k, v]) => `    --set "${sel}.${k}=${v}"`));
   if (opt.apply) {
     const { g } = loadMeasured(opt.apply, { noTraces: true }); for (const [k, v] of sets) applySet(g, `${sel}.${k}=${v}`);
     g.lowered = false; g.basis = 'calibrated'; g.basisNote = msg("Calibrated on {0} using {1}", today(), path.basename(opt.obs));
-    const out = opt.out || opt.apply; replaceDocument(out, dumpScenario(g)); opt.out = null;
+    const out = opt.out || opt.apply; writeOutput(out, dumpScenario(g), opt.protectedObservations); opt.out = null;
     lines.push('', msg("Wrote {0}, covering {2} nodes: {1}. Evidence is now calibrated.", out, sel, find(g, sel).length),
       msg("If the pool has different node types, calibrate each group against its own measurements."));
   }
@@ -481,7 +508,7 @@ const MARK = {                                 // причина не стави
 };
 function cmdBacktest(pos, opt) {
   if (!pos[0] || !opt.obs) die(msg("Usage: node cli.js backtest scenario.json --obs examples/observed-window.json [--mark]"));
-  const obs = readJSON(opt.obs); const { g: g0 } = loadMeasured(pos[0]);
+  const obs = readEvidence(opt, isPrometheus, pos[0]); const { g: g0 } = loadMeasured(pos[0]);
   if (!isPlainObj(obs)) die(msg("{0}: expected an object with metrics and/or replicas", opt.obs));
   const o = common(opt), g = withSets(g0, opt.set);
   const res = local(() => backtestGraph(g, obs, o)), { run: r, metrics, replicas: rep, windows, worst, idle } = res, rows = factRows(metrics);
@@ -490,7 +517,7 @@ function cmdBacktest(pos, opt) {
   if (opt.mark) {
     const p = proposeMark(g0, res, opt.set);
     if (!p.allowed) mark = MARK[p.reason](p);
-    else { const { g: w } = loadMeasured(pos[0], { noTraces: true }); w.basis = 'validated'; w.basisNote = msg("Validated on {0} against {1}, worst error {2} %", today(), path.basename(opt.obs), (p.worst * 100).toFixed(0)); replaceDocument(pos[0], dumpScenario(w)); mark = msg("Evidence in {0} is now validated.", pos[0]); }
+    else { const { g: w } = loadMeasured(pos[0], { noTraces: true }); w.basis = 'validated'; w.basisNote = msg("Validated on {0} against {1}, worst error {2} %", today(), path.basename(opt.obs), (p.worst * 100).toFixed(0)); writeOutput(pos[0], dumpScenario(w), opt.protectedObservations); mark = msg("Evidence in {0} is now validated.", pos[0]); }
   }
   if (opt.json) return JSON.stringify({ command: 'backtest', scenario: pos[0], obs: opt.obs, basis: basisOf(g), duration: r.duration, seeds: o.seeds, metrics: factJSON(metrics), worstError: worst, verdict, mark,
     ...(rep ? { replicas: replicaJSON(names, rep, windows) } : {}) }, null, 1);
@@ -609,7 +636,7 @@ const catalog = () => ({
 function cmdSchema(pos, opt) {
   if (opt.topic != null && !opt.json) die(msg("--topic needs --json, e.g. node cli.js schema --json --topic node.llm"));
   if (opt.json) {
-    const answer = describe(opt.topic, catalog(), edition);
+    const answer = describe(opt.topic, catalog(), currentEdition());
     if (answer.error) throw new Fail(answer.error.message + ' ' + answer.error.hint, JSON.stringify(answer, null, 1));
     return JSON.stringify(answer, null, 1);
   }
@@ -716,10 +743,40 @@ function placesOf(file) {
 // files = [{file, id?}]: an input path stays reserved even when an editor has since saved a new file under it, and so
 // does every link to the bytes that were read (id) or to the file there now. place is the report path or the destination
 // a write resolved it to, target the identity of the file there
-function refuseCollision(report, files, place = report, target = identity(place)) {
+function collidesWithInput(files, place, target = identity(place)) {
   const places = new Set(placesOf(place));
-  if (files.some((f) => placesOf(f.file).some((p) => places.has(p)) || (target && (sameFile(target, f.id) || sameFile(target, identity(f.file))))))
+  return files.some((f) => placesOf(f.file).some((p) => places.has(p)) || (target && (sameFile(target, f.id) || sameFile(target, identity(f.file)))));
+}
+function refuseCollision(report, files, place = report, target = identity(place)) {
+  if (collidesWithInput(files, place, target))
     die(msg("The report file {0} is an input of this call. Name a new file.", report), { code: 'report_collision', field: '--report-file' });
+}
+
+function checkEvidenceOutput(file, inputs, place = file, stat = identity(place)) {
+  if (collidesWithInput(inputs, place, stat))
+    die(msg("The output {0} is also an input file. Choose another output path.", file));
+}
+
+// Reserve native observations for the entire command. A backtest report must also stay separate
+// from the scenario it describes. Check both destinations before allowing an in-place mark.
+function readEvidence(opt, isNative, backtestScenario) {
+  if (!opt.apply && !opt.mark && !opt.out) return readJSON(opt.obs);
+  const measurement = { file: opt.obs };
+  const doc = readJSON(opt.obs, { role: 'input' }, (id) => { measurement.id = id; });
+  if (!isNative(doc)) return doc;
+  opt.protectedObservations = [measurement];
+  opt.protectedReportInputs = backtestScenario
+    ? [measurement, { file: backtestScenario, id: identity(backtestScenario) }] : [measurement];
+  if (opt.out) checkEvidenceOutput(opt.out, opt.protectedReportInputs);
+  if (opt.mark) checkEvidenceOutput(backtestScenario, opt.protectedObservations);
+  if (opt.apply && !opt.out) checkEvidenceOutput(opt.apply, opt.protectedObservations);
+  return doc;
+}
+
+// Recheck the resolved destination at publication, including the inode of a hard-linked target.
+function writeOutput(file, bytes, inputs) {
+  if (!inputs) return replaceDocument(file, bytes);
+  publishReport(file, bytes, (place, stat) => checkEvidenceOutput(file, inputs, place, stat));
 }
 function agentMain(argv) {
   let operation = argv[0] === undefined || isFlag(argv[0]) ? null : argv[0];
@@ -754,7 +811,7 @@ function agentMain(argv) {
     if (report != null) refuseCollision(report, [...files.values()].map((file) => ({ file })));
     const outcome = CMDS[cmd](pos, opt, true);
     const reports = new Set(argv.flatMap((a, i) => (i > 0 && argv[i - 1] === '--report-file' ? [i] : [])));
-    const recipe = makeRecipe({ ...outcome.recipe, operation, argv, files, reports, inputs, edition, version: VERSION, basis: outcome.basis });
+    const recipe = makeRecipe({ ...outcome.recipe, operation, argv, files, reports, inputs, edition: currentEdition(), version: VERSION, basis: outcome.basis });
     const answer = agentFormat.formatOutcome(operation, outcome, recipe);
     if (report != null) {
       // The check is of the destination the write resolved, so a link changed meanwhile cannot lead it to an input
@@ -777,7 +834,7 @@ function main(argv) {
   const { pos, opt, seen } = parseArgs(argv.slice(1), cmd);
   checkFlags(cmd === 'case' ? 'case ' + pos[0] : cmd, seen);   // сначала флаги: неприменимый — ошибка и рядом с --help
   const out = cmd === 'help' || opt.help ? help() : CMDS[cmd](pos, opt);
-  if (opt.out) { replaceDocument(opt.out, out + '\n'); return msg("Wrote {0}", opt.out); }
+  if (opt.out) { writeOutput(opt.out, out + '\n', opt.protectedReportInputs); return msg("Wrote {0}", opt.out); }
   return out;
 }
 if (require.main === module) {

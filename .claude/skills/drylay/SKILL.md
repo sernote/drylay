@@ -7,9 +7,15 @@ description: Model LLM traffic, latency, throughput, GPU utilization and cost. U
 
 The CLI and the offline editor run the same engine. A scenario is a JSON file. The CLI requires Node.js 18 or later.
 
-In a checkout, run `node cli.js <command>`. In a project with the package installed, use `npx --no-install drylay <command>`. To run the published package directly, use its scoped name, for example `npx @ser_no/drylay help`. Read the installed version's catalog before selecting flags. For Russian output, put `--lang ru` before the command.
+In a project with only the skill installed, get the current CLI catalog from the source repository.
 
-This file ships at `node_modules/@ser_no/drylay/.claude/skills/drylay/SKILL.md`. Copy it into your project's `.claude/skills/drylay/` or `.agents/skills/drylay/` directory as appropriate for your client.
+```sh
+npm exec --yes --package=github:sernote/drylay -- drylay schema --json
+```
+
+Use that same prefix for subsequent commands, replacing `schema --json` with the desired operation. In a checkout, use `node cli.js`. In a project with a matching CLI installed, use `npx --no-install drylay` as in the examples below. If the installed version rejects `schema --json`, use the source command above. The published package can replay the quickstart with `npx @ser_no/drylay case run timestamp-in-prompt`. For Russian output, put `--lang ru` before the command.
+
+The project-local installer uses `.agents/skills/drylay/` for Codex and Cursor and links the skill for Claude Code. The npm archive includes the skill at `node_modules/@ser_no/drylay/.claude/skills/drylay/SKILL.md`.
 
 ## Choose a command
 
@@ -23,7 +29,7 @@ An unknown topic returns exit code 2 and suggestions in `error.near`. Use `capac
 
 ## Interpret the evidence
 
-Read `basis` before reporting a forecast. With `assumed` parameters, compare alternatives and label the assumptions. `calibrated` parameters come from node measurements. A `validated` scenario has also been checked against observed traffic. Give absolute latency or cost forecasts only for calibrated or validated inputs, with their evidence and limitations. Ask for missing rates, prices, concurrency or prefix distribution. See `docs/MODEL.md` for the model assumptions.
+Read `basis` before reporting a forecast. With `assumed` parameters, compare alternatives and label the assumptions. `calibrated` parameters come from node measurements. A `validated` scenario has also been checked against observed traffic. Give absolute latency or cost forecasts only for calibrated or validated inputs, with their evidence and limitations. Ask for missing rates, prices, concurrency or prefix distribution. In the source tree, see `docs/GUIDELLM.md` for GuideLLM calibration, `docs/VLLM.md` for vLLM backtests and `docs/MODEL.md` for model assumptions.
 
 Calculations run in memory. `case record` and `case new` always write files. Only use these commands or file-writing flags (`--apply`, `--mark`, `-o`, `--report-file`) when the user requests a file change.
 

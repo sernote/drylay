@@ -15,7 +15,7 @@ Drylay runs the same discrete-time simulation in a browser and in Node.js. The e
 | Browser editor | [ui/ui.js](ui/ui.js) | The session owns the running graph and its simulator. The graph view, inspector and results render that state. Storage and sharing handle browser addresses, drafts and export. |
 | CLI and automation | [cli.js](cli.js) | The CLI reads files, parses flags, selects an experiment and formats its output. The operation catalog exposes flags, units and file writes to clients via `schema --json`. |
 | Node.js caller | [sim.js](sim.js) and [types.js](types.js) | These modules expose the simulator, scenario helpers and stock catalog. Node behavior belongs in its definition or family. |
-| Standalone distribution | [build.js](build.js) | The build bundles the browser entry point and its local dependencies into `drylay.html` and writes the edition identity in `edition.js`. Both are generated and checked into Git so the page can be downloaded directly. |
+| Standalone distribution | [build.js](build.js) | The build bundles the browser entry point and its local dependencies into `drylay.html` and writes the edition identity in `edition.js`. The npm package includes both outputs. GitHub Pages serves the editor, and tagged releases distribute the offline HTML file. |
 
 ## Extending a build
 

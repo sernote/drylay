@@ -4,6 +4,7 @@
 // replica windows and their 15 %/30 % rules. The caller reads the files, words the result and writes the mark.
 const { kindOf, STEP } = require('../sim.js');
 const R = require('../replicas.js');
+const { observedWindow } = require('./vllm.js');
 const { getMetric, fromDisplay } = require('../metrics/catalog.js');
 const { InputError } = require('../experiments/variants.js');
 const { parseDuration, runSeeds } = require('../experiments/run.js');
@@ -54,6 +55,7 @@ function replicaWindows(obs, g, duration) {
 // it, replica windows or the observed duration set the window. worst is the largest error for the thresholds and the
 // mark; idle is the first window where the observed replicas were idle while the model was busy.
 function backtestGraph(g, obs, o) {
+  obs = observedWindow(obs, o.duration);
   const fact = obs.metrics || obs, rep = replicaWindows(obs, g, o.duration);
   const duration = rep ? rep.duration : o.duration != null ? o.duration : obs.duration != null ? observedDuration(obs.duration) : null;
   const run = runSeeds(g, { ...o, duration, replicas: rep });

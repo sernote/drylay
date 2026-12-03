@@ -1,15 +1,19 @@
-# Агенту мало кэша префиксов
+# An agent with too little prefix cache
 
-**Вопрос.** Агент на трёх нодах с маршрутизацией по сессии. Что будет, если урезать кэш префиксов каждой ноды с 400 до 20 тыс. токенов?
+An agent uses three nodes with session affinity. Both runs use the same traffic, agent and router. Only the prefix cache on each node changes.
 
-**Что сравниваем.** A — кэш 400 тыс. токенов на ноду. B — 20 тыс. Трафик, агент и роутер одни и те же.
+| Across five seeds | A · 400,000 tokens per node | B · 20,000 tokens per node |
+| --- | ---: | ---: |
+| Input tokens served from cache | 86.6% | 46.8% |
+| Mean pool utilization | 35.4% | 92.4% |
+| Successful requests | 100% | 81.9% |
 
-**Что видно.** Контекст сессии агента лежит в кэше хвостом поверх общего системного промпта. В тесном кэше общий префикс вытесняется, а без него хвост бесполезен: следующий шаг агента снова прогоняет через prefill весь контекст. Из кэша берётся примерно вдвое меньше промпта, загрузка пула растёт больше чем вдвое, и часть запросов не дожидается ответа.
+The agent's session history follows a shared system prompt. When the smaller cache evicts that prefix, the node can no longer reuse the session history that followed it. The next agent step has to prefill the context again. Pool utilization more than doubles and some requests time out.
 
-**На чём врала прежняя модель.** Она засчитывала хвост сессии целиком, даже когда префикса под ним в кэше уже не было. С кэшем 20 тыс. она показывала все запросы успешными и загрузку около 50 %, то есть отвечала «20 тыс. хватает». Ошибка видна только при тесном кэше: с 400 тыс. обе модели дают одни и те же числа.
+An earlier version counted the entire cached session history even after evicting its prefix. With the 20,000-token cache, that version reported 100% success and about 50% utilization. Both versions agreed at 400,000 tokens, where the cache could hold the prefix.
 
-**Чего модель здесь не учитывает.** Вытеснение кэша считается записями, а не блоками. Настоящий движок может держать часть префикса и часть хвоста; в модели запись либо лежит целиком, либо её нет.
+The node and agent settings are synthetic and come from the `agent` template. The model evicts whole entries. Serving engines that evict individual blocks may retain part of the prefix or session history.
 
-**Основание чисел.** Выдумано: параметры нод и агента взяты из шаблона `agent`. Кейс показывает направление и порядок эффекта, а не ваши числа.
-
-Запуск: `node cli.js case run cases/agent-tight-cache`
+```sh
+node cli.js case run cases/agent-tight-cache
+```

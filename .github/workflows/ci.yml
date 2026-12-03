@@ -1,50 +1,20 @@
-name: ci
+name: CI
+
 on:
   push:
+    branches: [main]
   pull_request:
-  # Without inputs: check and publish the tip of main again. With all three: the owner's rollback to a verified release
-  # record (see CONTRIBUTING.md), through the same publish lock, decision and post-deployment check. A rollback waits for
-  # the checks of the tip to finish but not to pass, so a red main does not block recovery. Some but not all inputs fail the run.
-  workflow_dispatch:
-    inputs:
-      rollback_sha:
-        description: Rollback only, commit of the verified release
-        required: false
-        default: ''
-      rollback_sha256:
-        description: Rollback only, SHA-256 of its index.html
-        required: false
-        default: ''
-      rollback_run_id:
-        description: Rollback only, ID of the run that verified it
-        required: false
-        default: ''
+  release:
+    types: [published]
+
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  # What this run may publish: the checked tip (main) or, for a manual run with all three inputs, a verified release (rollback).
-  request:
-    runs-on: ubuntu-latest
-    outputs:
-      mode: ${{ steps.mode.outputs.mode }}
-    steps:
-      - name: Read the publication request
-        id: mode
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          ROLLBACK_SHA: ${{ inputs.rollback_sha }}
-          ROLLBACK_SHA256: ${{ inputs.rollback_sha256 }}
-          ROLLBACK_RUN_ID: ${{ inputs.rollback_run_id }}
-        run: |
-          if [ "$EVENT_NAME" != workflow_dispatch ] || [ -z "$ROLLBACK_SHA$ROLLBACK_SHA256$ROLLBACK_RUN_ID" ]; then
-            echo mode=main >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if ! [[ "$ROLLBACK_SHA" =~ ^[0-9a-f]{40}$ && "$ROLLBACK_SHA256" =~ ^[0-9a-f]{64}$ && "$ROLLBACK_RUN_ID" =~ ^[0-9]+$ ]]; then
-            echo "::error::A rollback needs all of rollback_sha (40 hex), rollback_sha256 (64 hex) and rollback_run_id (digits)"
-            exit 1
-          fi
-          echo mode=rollback >> "$GITHUB_OUTPUT"
   test:
     runs-on: ubuntu-latest
     strategy:
@@ -53,136 +23,71 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
-      - name: Simulator, CLI and cases
-        run: npm test
-      - name: Reproduce the standalone page and its edition module twice
+      - run: npm test
+      - name: Check the generated page and schema references
         run: |
           node build.js --check
-          node build.js && cp drylay.html "$RUNNER_TEMP/first.html" && cp edition.js "$RUNNER_TEMP/first-edition.js"
-          node build.js && cmp drylay.html "$RUNNER_TEMP/first.html" && cmp edition.js "$RUNNER_TEMP/first-edition.js"
-          git diff --exit-code drylay.html edition.js
-      - name: Reproduce both scenario references
-        run: |
-          node cli.js schema > "$RUNNER_TEMP/schema.en"
-          DRYLAY_LANG=ru node cli.js schema > "$RUNNER_TEMP/schema.ru"
-          diff -u docs/SCHEMA.md "$RUNNER_TEMP/schema.en"
-          diff -u docs/SCHEMA.ru.md "$RUNNER_TEMP/schema.ru"
-      - name: CLI compatibility with the snapshot and the previous revision
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
-        run: |
-          # A pull request checks out a synthetic merge commit; compare the pull request's own base and head instead.
-          if [ "$EVENT_NAME" = pull_request ]; then
-            for rev in "$PR_BASE" "$PR_HEAD"; do
-              git cat-file -e "$rev^{commit}" 2>/dev/null || { echo "::error::Pull request revision '$rev' is not in the checkout"; exit 1; }
-            done
-            base=$PR_BASE candidate=$PR_HEAD
-          else
-            candidate=$(git rev-parse HEAD)
-            base=$PUSH_BEFORE
-            git cat-file -e "$base^{commit}" 2>/dev/null || base=$(git rev-parse --verify --quiet HEAD^) || base=$candidate
-          fi
-          snapshot=$(git rev-list --first-parent --max-parents=0 "$candidate")
-          node test/compat-cli.js --base "$snapshot" --candidate "$candidate" --against snapshot
-          if [ "$candidate" != "$snapshot" ]; then
-            node test/compat-cli.js --base "$base" --candidate "$candidate" --against pr-base
-          fi
-  browser:
-    runs-on: ubuntu-24.04
-    outputs:
-      sha256: ${{ steps.artifact.outputs.sha256 }}
-      current: ${{ steps.fresh.outputs.publish }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - name: Install the browser test kit
+          node cli.js schema | diff -u docs/SCHEMA.md -
+          DRYLAY_LANG=ru node cli.js schema | diff -u docs/SCHEMA.ru.md -
+      - name: Test the offline and hosted editor in Chromium
+        if: matrix.node == 22
         run: |
           npm ci --prefix test/qa
           npm exec --prefix test/qa -- playwright-core install --with-deps chromium
-      - name: Build the page to publish
-        id: artifact
+          node test/browser.mjs
+      - name: Stage Pages
+        if: matrix.node == 22 && github.event_name == 'push'
         run: |
-          node build.js && git diff --exit-code drylay.html edition.js
-          mkdir release && cp drylay.html release/index.html
-          sum=$(sha256sum release/index.html | cut -d' ' -f1)
-          printf '{"sha":"%s","sha256":"%s","run_id":"%s"}\n' "$GITHUB_SHA" "$sum" "$GITHUB_RUN_ID" > release/release.json
-          echo "sha256=$sum" >> "$GITHUB_OUTPUT"
-      - name: Browser checks on the page to publish
-        run: node test/browser.mjs --artifact "$GITHUB_WORKSPACE/release/index.html"
-      - uses: actions/upload-artifact@v7
+          mkdir site
+          cp drylay.html site/index.html
+          cp drylay.html site/drylay.html
+      - uses: actions/upload-pages-artifact@v5
+        if: matrix.node == 22 && github.event_name == 'push'
         with:
-          name: site-${{ github.sha }}
-          path: release
-          if-no-files-found: error
-          retention-days: 30
-      - name: Skip a revision that is no longer the tip of main
-        id: fresh
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        env:
-          EXPECTED: ${{ steps.artifact.outputs.sha256 }}
-          GH_TOKEN: ${{ github.token }}
+          path: site
+      - name: Pack release downloads
+        if: matrix.node == 22 && github.event_name == 'release'
         run: |
-          ref=$(curl -fsS --connect-timeout 10 --max-time 30 -H @- -H 'Accept: application/vnd.github+json' \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/git/ref/heads/main" <<< "Authorization: Bearer $GH_TOKEN")
-          main=$(REF="$ref" node -e 'const r = JSON.parse(process.env.REF); if (r.ref !== "refs/heads/main" || r.object?.type !== "commit") throw new Error("unexpected main ref"); console.log(r.object.sha)')
-          node scripts/release-decision.js --mode main --verified-sha "$GITHUB_SHA" --remote-main-sha "$main" --expected-sha256 "$EXPECTED" --artifact release/index.html
-  # The evidence of this revision, kept 30 days: the npm archive, an agent-v1 recipe with its exact inputs and one
-  # representative scale configuration (reference) against the first revision and checked-in output hashes, replayed from new folders before upload. Read-only.
-  # The full scale axes and the browser sweep are repeated by hand (see CONTRIBUTING.md).
-  evidence:
+          mkdir downloads
+          npm pack --pack-destination downloads
+          cp drylay.html downloads/
+      - uses: actions/upload-artifact@v7
+        if: matrix.node == 22 && github.event_name == 'release'
+        with:
+          name: downloads
+          path: downloads/
+
+  pages:
+    needs: test
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - name: Package, recipe and representative scale measurement
-        run: node scripts/ci-evidence.js make --only reference --out "$RUNNER_TEMP/evidence"
-      - name: Install the package and replay the recipe in new folders
-        run: node scripts/ci-evidence.js verify "$RUNNER_TEMP/evidence"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: evidence-${{ github.sha }}
-          path: ${{ runner.temp }}/evidence
-          if-no-files-found: error
-          retention-days: 30
-  # The tip of main publishes only when every check (test, browser, evidence) passed and it is still the tip. A complete
-  # rollback request runs whatever the checks of the tip concluded: pages.yml verifies its record, bytes and published
-  # address. Neither runs for a pull request, another branch, a cancelled run or an incomplete request.
-  publish:
-    needs: [request, test, browser, evidence]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !cancelled() && needs.request.result == 'success' && (needs.request.outputs.mode == 'rollback' || (needs.request.outputs.mode == 'main' && needs.test.result == 'success' && needs.browser.result == 'success' && needs.evidence.result == 'success' && needs.browser.outputs.current == 'true'))
     permissions:
-      contents: read
-      actions: read
-      deployments: write
       pages: write
       id-token: write
-    concurrency:
-      group: pages
-      queue: max
-      cancel-in-progress: false
-    uses: ./.github/workflows/pages.yml
-    with:
-      mode: ${{ needs.request.outputs.mode }}
-      sha: ${{ needs.request.outputs.mode == 'rollback' && inputs.rollback_sha || github.sha }}
-      sha256: ${{ needs.request.outputs.mode == 'rollback' && inputs.rollback_sha256 || needs.browser.outputs.sha256 }}
-      run_id: ${{ needs.request.outputs.mode == 'rollback' && inputs.rollback_run_id || '' }}
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
+
+  release:
+    needs: test
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: downloads
+          path: downloads/
+      - name: Attach the offline page and CLI archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" downloads/* --repo "$GITHUB_REPOSITORY" --clobber

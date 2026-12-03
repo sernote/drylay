@@ -8,7 +8,7 @@
   {
    "id": "n1",
    "type": "source",
-   "name": "Синтетическая трасса",
+   "name": "Synthetic trace",
    "x": 40,
    "y": 200,
    "p": {
@@ -28,7 +28,7 @@
   {
    "id": "n2",
    "type": "router",
-   "name": "Роутер",
+   "name": "Router",
    "x": 280,
    "y": 200,
    "p": {

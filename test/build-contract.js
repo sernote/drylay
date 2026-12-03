@@ -190,16 +190,10 @@ for (const [name, source, problem] of [
 // Version control data, installed packages and the private folder are not inputs.
 function checkout(t) {
   const dir = temp(t), skip = new Set(['.git', 'node_modules', 'private']);
-  fs.cpSync(repo, dir, { recursive: true, filter: (src) => !skip.has(path.basename(src)) });
+  fs.cpSync(repo, dir, { recursive: true, filter: (src) => !skip.has(path.basename(src)) && !['drylay.html', 'edition.js'].includes(path.relative(repo, src)) });
   return dir;
 }
 const build = (dir) => require('node:child_process').spawnSync(process.execPath, ['build.js'], { cwd: dir, encoding: 'utf8' });
-
-test('node build.js in a clean copy reproduces the committed drylay.html', (t) => {
-  const dir = checkout(t), r = build(dir);
-  assert.equal(r.status, 0, r.stderr);
-  assert.ok(fs.readFileSync(path.join(dir, 'drylay.html')).equals(fs.readFileSync(path.join(repo, 'drylay.html'))), 'rebuild drylay.html and commit it');
-});
 
 for (const [name, line, problem] of [
   ['a missing module', "\nrequire('./missing.js');\n", /ui\/ui\.js.*\.\/missing\.js/],
@@ -221,7 +215,7 @@ test('the packed CLI runs from another directory and matches the checkout', (t) 
   const { execFileSync } = require('node:child_process');
   const dir = temp(t), cwd = path.join(dir, 'elsewhere');
   fs.mkdirSync(cwd);
-  const [{ filename }] = JSON.parse(execFileSync('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', dir], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+  const [{ filename }] = JSON.parse(execFileSync('npm', ['pack', '--json', '--pack-destination', dir], { cwd: checkout(t), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
   execFileSync('tar', ['-xzf', path.join(dir, path.basename(filename)), '-C', dir], { stdio: 'ignore' });
   const pkg = path.join(dir, 'package'), env = { ...process.env, DRYLAY_LANG: 'en' };
   const cli = (root, at, ...args) => execFileSync(process.execPath, [path.join(root, 'cli.js'), ...args], { cwd: at, encoding: 'utf8', env });

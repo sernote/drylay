@@ -1,0 +1,16 @@
+{
+  "decode": [
+    {
+      "concurrency": 4,
+      "tpot_ms": 21.372462615488082
+    },
+    {
+      "concurrency": 8,
+      "tpot_ms": 24.733149263215815
+    },
+    {
+      "concurrency": 32,
+      "tpot_ms": 42.8536575302247
+    }
+  ]
+}

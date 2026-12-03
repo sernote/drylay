@@ -6,9 +6,11 @@
     "drylay": "cli.js"
   },
   "scripts": {
-    "test": "node test/share.js && node test/edition.js && node test/schema-agent.js && node test/agent-format.js && node test/cli-regressions.js && node test/scenario-input.js && node test/editor-session.js && node test/editor-replay.js && node test/build-contract.js && node test/engine-contract.js && node test/metrics.js && node test/experiments.js && node test/evidence.js && node test/file-actions.js && node test/compat.js && node test/release-decision.js && node test/scale-contract.js && node test/scale-approval.js && node test/ci-evidence.js && node test/smoke.js && node test/replicas.js && node test/model.js && node cli.js case check",
+    "test": "node test/share.js && node test/edition.js && node test/schema-agent.js && node test/agent-format.js && node test/cli-regressions.js && node test/scenario-input.js && node test/editor-session.js && node test/editor-replay.js && node test/build-contract.js && node test/engine-contract.js && node test/metrics.js && node test/experiments.js && node test/evidence.js && node test/vllm.js && node test/public-case.js && node test/file-actions.js && node test/compat.js && node test/scale-contract.js && node test/scale-approval.js && node test/smoke.js && node test/replicas.js && node test/model.js && node cli.js case check",
     "build": "node build.js",
-    "rename": "node scripts/rename.js"
+    "rename": "node scripts/rename.js",
+    "pretest": "node build.js",
+    "prepare": "node build.js --for-pack"
   },
   "engines": {
     "node": ">=18"
@@ -40,6 +42,9 @@
     "examples/",
     "docs/SCHEMA*.md",
     "docs/MODEL*.md",
+    "docs/EDITIONS*.md",
+    "docs/GUIDELLM.md",
+    "docs/VLLM.md",
     "README.ru.md",
     ".claude/skills/drylay/SKILL.md"
   ]

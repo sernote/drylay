@@ -9,6 +9,5 @@ Drylay helps operators test a proposed platform change against traffic before ch
 | Configuration import and scheduled comparison with observed traffic | Drift between the model and production has led to a wrong conclusion. |
 | A mapping from simulated parameters to serving configuration | Operators need to apply a model change to a real deployment. |
 | An extension interface for externally distributed nodes | Repeated contributions expose a stable interface beyond today's build-time catalog. |
-| A validated case using open measurements | Node calibration and observations from the same window can be published together. |
 
 The portable, offline editor and deterministic CLI remain the baseline for new features. See the [architecture](../ARCHITECTURE.md) for the current implementation and the [model notes](MODEL.md) for its limits.

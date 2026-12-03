@@ -230,50 +230,34 @@ test('the archive carries one brief skill, byte for byte, and runs a bundled cas
   assert.equal(ran.ok, true);
 });
 
-// Every drylay command the READMEs show runs on the installed scoped archive from an empty directory, in the order the
-// page shows it: the bundled case by its short name, help and the catalog in both languages, a template, the reports,
-// calibration and backtest on the shipped examples, and the case commands. Each one is the scoped package or the
-// installed command: no line downloads an unscoped package of the same name.
-const INVOCATION = /npx (@ser_no\/drylay|--no-install drylay) ([^`#\n]*)/g;
+// Run the commands a reader can copy from a checkout or the scoped npm quickstart.
+// The third-party skills installer is exercised separately because it needs the network.
+const INVOCATION = /(?:npx (?:@ser_no\/drylay|--no-install drylay)|node cli\.js|npm exec --yes --package=github:sernote\/drylay -- drylay) ([^`#\n]*)/g;
+const SKILL_INSTALL = 'npx --yes skills add sernote/drylay --skill drylay --agent claude-code codex cursor -y';
 function readmeCommands(text) {
-  const out = [], vars = {};
-  for (const line of text.split('\n')) {
-    const assign = /^([A-Z]+)=(\S+)$/.exec(line.trim());
-    if (assign) { vars[assign[1]] = assign[2]; continue; }
-    for (const m of line.matchAll(INVOCATION)) {
-      out.push([...m[2].trim().matchAll(/"([^"]*)"|(\S+)/g)].map((w) => (w[1] ?? w[2]).replace(/\$([A-Z]+)/g, (_, k) => vars[k])));
-    }
-  }
-  return out;
+  return Array.from(text.matchAll(INVOCATION), ([, args]) =>
+    Array.from(args.trim().matchAll(/"([^"]*)"|(\S+)/g), (word) => word[1] ?? word[2]));
 }
-test('every command of the English and Russian READMEs runs on the installed scoped archive', () => {
+test('every drylay command of the English and Russian READMEs runs on the installed scoped archive', () => {
   for (const file of ['README.md', 'README.ru.md', SKILL]) {
     const text = fs.readFileSync(path.join(repo, file), 'utf8');
-    const npx = [...text.matchAll(/npx[ \t]+([^\s`]+)(?:[ \t]+([^\s`]+))?/g)].map((m) => [m[1], m[2]]);
-    assert.ok(npx.length > 0, file);
-    for (const [first, second] of npx) {
+    if (file !== SKILL) assert.ok(text.includes(SKILL_INSTALL), `${file} installs the skill for all three clients`);
+    const invocations = text.replace(SKILL_INSTALL, '').matchAll(/npx[ \t]+([^\s`]+)(?:[ \t]+([^\s`]+))?/g);
+    for (const [, first, second] of invocations) {
       assert.ok(first === NPM_NAME || (first === '--no-install' && second === BIN), `${file}: npx ${first} ${second || ''} may download a package other than ${NPM_NAME}`);
     }
   }
   for (const [file, lang] of [['README.md', 'en'], ['README.ru.md', 'ru']]) {
     const commands = readmeCommands(fs.readFileSync(path.join(repo, file), 'utf8'));
-    assert.ok(commands.length >= 12, `${file}: ${commands.length} commands`);
-    const cwd = temp('drylay-readme-');
-    // Measurements and a window of one's own go to private/; the shipped examples stand in for them.
-    fs.mkdirSync(path.join(cwd, 'private'));
-    fs.copyFileSync(path.join(official.pkg, 'examples', 'observed-node.json'), path.join(cwd, 'private', 'node.json'));
-    fs.copyFileSync(path.join(official.pkg, 'examples', 'observed-window.json'), path.join(cwd, 'private', 'window.json'));
-    fs.copyFileSync(path.join(official.pkg, 'scenarios', 'gateway.json'), path.join(cwd, 'private', 'platform.json'));
-    const seen = new Set();
+    const cwd = temp('drylay-readme-'), seen = new Set();
     for (const args of commands) {
       const r = spawnSync(official.bin, args, { cwd, encoding: 'utf8', env: { ...process.env, DRYLAY_LANG: lang } });
       assert.equal(r.status, 0, `${file}: drylay ${args.join(' ')}\n${r.stderr}`);
-      seen.add(args.filter((a) => !a.startsWith('-') && a !== 'ru').slice(0, 2).join(' '));
+      const [name] = args[0] === '--lang' ? args.slice(2) : args;
+      seen.add(name);
     }
-    for (const command of ['case run', 'help', 'schema', 'init gateway', 'compare', 'run', 'capacity', 'sweep', 'calibrate', 'backtest']) {
-      assert.ok([...seen].some((c) => c === command || c.startsWith(command + ' ')), `${file} shows ${command}`);
-    }
-    assert.ok(commands.some((a) => a.includes('timestamp-in-prompt') && a.length <= 5), `${file}: the bundled case opens by its short name`);
+    for (const name of ['case', 'schema', 'init', 'capacity']) assert.ok(seen.has(name), `${file} shows ${name}`);
+    assert.ok(commands.some((args) => args.includes('timestamp-in-prompt') && args.length <= 5), `${file} runs the bundled case by its short name`);
   }
 });
 

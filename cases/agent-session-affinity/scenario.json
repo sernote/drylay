@@ -8,7 +8,7 @@
   {
    "id": "n1",
    "type": "source",
-   "name": "Чат с ассистентом",
+   "name": "Assistant chat",
    "x": 40,
    "y": 200,
    "p": {
@@ -27,7 +27,7 @@
   {
    "id": "n2",
    "type": "gateway",
-   "name": "LLM-шлюз",
+   "name": "LLM gateway",
    "x": 280,
    "y": 200,
    "p": {
@@ -39,7 +39,7 @@
   {
    "id": "n3",
    "type": "agent",
-   "name": "Агент",
+   "name": "Agent",
    "x": 520,
    "y": 200,
    "p": {
@@ -52,7 +52,7 @@
   {
    "id": "n4",
    "type": "router",
-   "name": "Роутер",
+   "name": "Router",
    "x": 760,
    "y": 200,
    "p": {
@@ -67,7 +67,7 @@
   {
    "id": "n5",
    "type": "tools",
-   "name": "Инструменты",
+   "name": "Tools",
    "x": 760,
    "y": 360,
    "p": {

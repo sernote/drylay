@@ -408,3 +408,43 @@ test('the file actions module ships in the package and the suite runs with npm t
   assert.ok(fs.existsSync(path.join(repo, 'cli', 'file-actions.js')));
   assert.match(pkg.scripts.test, /node test\/file-actions\.js/);
 });
+
+test('GuideLLM observations survive output path aliases and allow in-place scenario calibration', (t) => {
+  const dir = temp(t), scenario = gateway(dir), observations = path.join(dir, 'benchmarks.json');
+  const bytes = JSON.stringify({ benchmarks: [{ metrics: { request_concurrency: { total: { mean: 1, max: 1 } },
+    inter_token_latency_ms: { successful: { mean: 20, count: 40 } } } }] });
+  fs.writeFileSync(observations, bytes);
+  const hard = path.join(dir, 'hard.json'), soft = path.join(dir, 'soft.json');
+  fs.linkSync(observations, hard); fs.symlinkSync(observations, soft);
+  for (const args of [['-o', observations], ['--apply', scenario, '-o', soft], ['--apply', scenario, '-o', hard], ['--apply', hard]]) {
+    const r = cli(dir, ['calibrate', '--obs', observations, ...args]);
+    assert.equal(r.status, 2, r.err); assert.match(r.err, /output.*input/i);
+    assert.equal(fs.readFileSync(observations, 'utf8'), bytes);
+    assert.equal(fs.readFileSync(hard, 'utf8'), bytes);
+  }
+  ok(cli(dir, ['calibrate', '--obs', observations, '--apply', scenario, '-o', scenario]), 'in-place calibration');
+  assert.equal(json(scenario).basis, 'calibrated');
+});
+
+test('vLLM output collisions fail before marking a scenario or replacing source measurements', (t) => {
+  const dir = temp(t), scenario = gateway(dir), observations = path.join(dir, 'window.json');
+  ok(cli(dir, ['calibrate', '--obs', OBS_NODE, '--apply', scenario]), 'calibrate');
+  const original = fs.readFileSync(scenario), hard = path.join(dir, 'hard.json'), soft = path.join(dir, 'soft.json');
+  const rate = JSON.parse(cli(dir, ['run', scenario, '--duration', '60', '--seeds', '1', '--json']).out).mean.tokPerSec;
+  const bytes = JSON.stringify({ status: 'success', data: { resultType: 'matrix', result: [{
+    metric: { __name__: 'vllm:generation_tokens_total' }, values: [[1000, '0'], [1060, String(Math.round(60 * rate))]],
+  }] } });
+  fs.writeFileSync(observations, bytes);
+  fs.linkSync(observations, hard); fs.symlinkSync(scenario, soft);
+  for (const [file, args] of [[scenario, ['-o', observations]], [scenario, ['--mark', '-o', hard]],
+    [scenario, ['--mark', '-o', soft]], [hard, ['--mark']]]) {
+    const r = cli(dir, ['backtest', file, '--obs', observations, '--seeds', '1', ...args]);
+    assert.equal(r.status, 2, r.err); assert.match(r.err, /output.*input/i);
+    assert.deepEqual(fs.readFileSync(scenario), original);
+    assert.equal(fs.readFileSync(observations, 'utf8'), bytes);
+  }
+  const report = path.join(dir, 'comparison.json');
+  ok(cli(dir, ['backtest', scenario, '--obs', observations, '--seeds', '1', '--mark', '--json', '-o', report]), 'mark and report');
+  assert.equal(json(scenario).basis, 'validated');
+  assert.equal(json(report).command, 'backtest');
+});

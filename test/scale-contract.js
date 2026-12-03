@@ -171,13 +171,25 @@ test('a measured process reports its wall time, peak RSS, exit code and output h
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drylay-scale-contract-'));
   try {
     const probe = S.probe(dir);
-    // 64 MiB kept alive until exit must show in the peak resident set.
-    const big = S.measure({ cwd: dir, probe, argv: ['-e', 'const b = Buffer.alloc(64 << 20, 1); process.stdout.write("ok"); globalThis.keep = b'] });
-    const small = S.measure({ cwd: dir, probe, argv: ['-e', 'process.stdout.write("ok")'] });
-    assert.equal(big.exit, 0);
-    assert.equal(big.sha256, require('node:crypto').createHash('sha256').update('ok').digest('hex'));
-    assert.ok(big.ms > 0 && small.ms > 0);
-    assert.ok(big.rssKb - small.rssKb > 48 * 1024, `64 MiB shows in the peak RSS: ${big.rssKb} vs ${small.rssKb} KiB`);
+    const workload = `
+      const fs = require('node:fs');
+      globalThis.keep = Buffer.alloc(64 << 20, 1);
+      if (process.platform === 'linux' && fs.existsSync('/proc/self/status')) {
+        // Registered after the probe, so this final high-water mark bounds what the probe observed.
+        process.on('exit', () => fs.writeFileSync('child-status', fs.readFileSync('/proc/self/status')));
+      }
+      process.stdout.write('ok');
+    `;
+    const sample = S.measure({ cwd: dir, probe, argv: ['-e', workload] });
+    assert.equal(sample.exit, 0);
+    assert.equal(sample.sha256, require('node:crypto').createHash('sha256').update('ok').digest('hex'));
+    assert.ok(sample.ms > 0);
+    assert.ok(sample.rssKb >= 64 * 1024, 'the resident allocation contributes at least 64 MiB');
+    const status = path.join(dir, 'child-status');
+    if (fs.existsSync(status)) {
+      const peak = /^VmHWM:\s+(\d+) kB$/m.exec(fs.readFileSync(status, 'utf8'));
+      if (peak) assert.ok(sample.rssKb <= Number(peak[1]), `reported ${sample.rssKb} KiB exceeds the child peak of ${peak[1]} KiB`);
+    }
     assert.equal(S.measure({ cwd: dir, probe, argv: ['-e', 'process.exit(3)'] }).exit, 3);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

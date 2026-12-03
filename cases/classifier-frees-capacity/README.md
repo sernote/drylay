@@ -1,22 +1,26 @@
-# Классификатор снял треть запросов. Где экономия?
+# A classifier handles 30% of requests. Where are the savings?
 
-**Вопрос.** Дешёвая модель перед LLM сама отвечает на 30 % запросов. Насколько упадёт счёт?
+In A, all requests reach the LLM pool. In B, a cheaper classifier answers 30% of requests before they reach the router. Both runs rent three nodes.
 
-**Что сравниваем.** A — все запросы идут на LLM-ноды. B — перед роутером стоит классификатор, который закрывает 30 % запросов сам.
+| Across five seeds | A · Without classifier | B · With classifier |
+| --- | ---: | ---: |
+| Mean pool utilization | 59.6% | 38.4% |
+| Nodes needed at the utilization target | 3 | 2 |
+| Hourly cost | 15.00 | 16.44 |
 
-**Что видно.** Счёт не падает, а немного растёт: три ноды стоят столько же, и к ним добавилась плата за классификатор. Зато загрузка пула ниже примерно на треть, и под порог закупки хватает двух нод.
+The classifier frees about a third of the pool's capacity. With the same three nodes running, its fee increases the hourly bill by 9.6%. The extra capacity can absorb growth or let the operator remove a node.
 
-**Что из этого не следует.** Освобождённая мощность — ещё не деньги. Деньгами она становится через решение: вывести ноду, не покупать новую или отдать место под заявленный рост. Проверить можно так:
+Run the classifier on pools of three and two nodes to check the sizing estimate.
 
-```bash
+```sh
 node cli.js compare cases/classifier-frees-capacity/scenario.json \
-  --set "Классификатор.resolvePct=30" --set-b "pool:@llm=2"
+  --set "Classifier.resolvePct=30" --set-b "pool:@llm=2"
 ```
 
-С двумя нодами счёт падает примерно на 30 %, но пик загрузки встаёт вплотную к порогу: запаса не остаётся.
+The two-node run costs 11.44 per hour, about 30% less. Its mean peak utilization reaches 76.3%, just above the 75% sizing target.
 
-**Чего модель здесь не учитывает.** Качество ответов классификатора: в модели он не ошибается. Цена ошибки на 30 % запросов может съесть всю экономию.
+The classifier's resolution rate and price are synthetic assumptions. The model treats each answer it gives as successful. The cost of an incorrect answer could outweigh the savings.
 
-**Основание чисел.** Выдумано: доля в 30 % и цена классификатора взяты с потолка.
-
-Запуск: `node cli.js case run cases/classifier-frees-capacity`
+```sh
+node cli.js case run cases/classifier-frees-capacity
+```

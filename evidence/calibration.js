@@ -3,15 +3,18 @@
 // are an InputError with a code. Decode fits time per token against concurrency, prefill fits TTFT against prompt length.
 const T = require('../types.js');
 const { InputError, selectNodes } = require('../experiments/variants.js');
+const { isGuideReport, guideObservations } = require('./guidellm.js');
 
 const fail = (code, details = {}) => { throw new InputError(code, details); };
 
 // Least squares y = a + b·x with R². A single x gives the mean with no slope and no R².
-function linfit(xs, ys) {
+function linfit(xs, ys, nonnegativeSlope = false) {
   const n = xs.length, mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
   let sxx = 0, sxy = 0, syy = 0; for (let i = 0; i < n; i++) { sxx += (xs[i] - mx) ** 2; sxy += (xs[i] - mx) * (ys[i] - my); syy += (ys[i] - my) ** 2; }
   if (sxx === 0) return { a: my, b: 0, r2: null, n };
-  const b = sxy / sxx; return { a: my - b * mx, b, r2: syy === 0 ? 1 : (sxy * sxy) / (sxx * syy), n };
+  const b = sxy / sxx;
+  if (nonnegativeSlope && b < 0) return { a: my, b: 0, r2: 0, n };
+  return { a: my - b * mx, b, r2: syy === 0 ? 1 : (sxy * sxy) / (sxx * syy), n };
 }
 
 // Settings copied as measured when they are finite numbers.
@@ -20,17 +23,26 @@ const CONFIG_KEYS = ['maxSeqs', 'costHour', 'cacheK', 'warmup', 'queueMax'];
 // Measurements → { fitted, sets, diagnostics }. fitted holds the parameters and fit quality, sets the ordered
 // [field, value] overrides, diagnostics the facts and warnings about the fit in report order.
 function fitNode(obs) {
+  const guide = isGuideReport(obs);
+  if (guide) obs = guideObservations(obs);
   const fitted = {}, sets = [], diagnostics = [];
   if (Array.isArray(obs.decode) && obs.decode.length) {
     const pts = obs.decode.map((p) => ({ n: +p.concurrency, y: p.tpot_ms != null ? +p.tpot_ms : p.tok_per_sec ? 1000 / +p.tok_per_sec : NaN })).filter((p) => p.n >= 1 && p.y > 0);
     if (!pts.length) fail('decode_points');
-    const f = linfit(pts.map((p) => p.n - 1), pts.map((p) => p.y));
+    const f = linfit(pts.map((p) => p.n - 1), pts.map((p) => p.y), guide);
     if (!(f.a > 0)) fail('decode_intercept');
-    fitted.decodeTps = +(1000 / f.a).toFixed(2); fitted.batchPenalty = +Math.max(0, 100 * f.b / f.a).toFixed(3); fitted.decodeR2 = f.r2; fitted.decodePoints = f.n;
-    diagnostics.push({ code: 'decode_fit', points: f.n, decodeTps: fitted.decodeTps, batchPenalty: fitted.batchPenalty, r2: f.r2 });
+    fitted.decodeTps = +(1000 / f.a).toFixed(2);
+    sets.push(['decodeTps', fitted.decodeTps]);
+    if (guide && f.r2 == null) {
+      diagnostics.push({ code: 'decode_baseline', decodeTps: fitted.decodeTps });
+    } else {
+      fitted.batchPenalty = +Math.max(0, 100 * f.b / f.a).toFixed(3);
+      diagnostics.push({ code: 'decode_fit', points: f.n, decodeTps: fitted.decodeTps, batchPenalty: fitted.batchPenalty, r2: f.r2 });
+      sets.push(['batchPenalty', fitted.batchPenalty]);
+    }
+    fitted.decodeR2 = f.r2; fitted.decodePoints = f.n;
     if (f.n < 3) diagnostics.push({ code: 'decode_few_points', points: f.n });
     if (f.r2 != null && f.r2 < 0.9) diagnostics.push({ code: 'decode_poor_fit', r2: f.r2 });
-    sets.push(['decodeTps', fitted.decodeTps], ['batchPenalty', fitted.batchPenalty]);
   }
   if (Array.isArray(obs.prefill) && obs.prefill.length) {
     const pts = obs.prefill.map((p) => ({ x: +p.uncached_tokens, y: +p.ttft_ms })).filter((p) => p.x > 0 && p.y > 0);
@@ -43,6 +55,10 @@ function fitNode(obs) {
     sets.push(['prefillTps', fitted.prefillTps]);
   }
   for (const k of CONFIG_KEYS) if (obs[k] != null && isFinite(+obs[k])) { fitted[k] = +obs[k]; sets.push([k, +obs[k]]); }
+  if (guide) for (const [key, value] of sets) {
+    const field = T.TYPES.llm.fields.find((f) => f.k === key);
+    if (!Number.isFinite(value) || T.clamp(value, field) !== value) fail('guidellm_range', { key, value });
+  }
   return { fitted, sets, diagnostics };
 }
 

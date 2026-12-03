@@ -1,15 +1,20 @@
-# Агент на пуле нод: по кругу или по сессии
+# Session affinity vs. round-robin for an agent
 
-**Вопрос.** Агент делает шесть вызовов модели на запрос, контекст растёт с каждым шагом. Что даёт маршрутизация по сессии по сравнению с round-robin?
+An agent makes six model calls per request. Each call includes the context accumulated so far. How much work can the pool save by keeping a session on one node?
 
-**Что сравниваем.** A — роутер раздаёт вызовы по кругу. B — по сессии: все шаги одного запроса идут на ноду, где уже лежит его контекст.
+| Across five seeds | A · Round-robin | B · Session affinity |
+| --- | ---: | ---: |
+| Input tokens served from cache | 68.5% | 86.6% |
+| Mean pool utilization | 60.1% | 35.4% |
+| Time to first token, p95 | 13.23 s | 11.93 s |
+| Nodes needed at the utilization target | 3 | 2 |
 
-**Что видно.** Скорость ответа почти та же: её задают шесть шагов генерации и инструменты, а не prefill. Но при раздаче по кругу каждый шаг заново прогоняет через prefill контекст, который лежит в кэше соседней ноды. По сессии загрузка пула ниже примерно на 40 %, и под порог закупки хватает двух нод вместо трёх.
+Round-robin sends successive calls to different nodes. A node can repeat prefill work that a neighbor has already cached. Session affinity usually sends the next call back to the node holding its context. Pool utilization falls by about 40%. The response arrives only a little sooner because the six generation steps and tool calls still take time.
 
-**Что из этого не следует.** Счёт не меняется: три ноды стоят столько же. Экономия появится, когда третью ноду выведут или отдадут под рост.
+Both runs pay for three nodes. Removing one would reduce the hourly bill. Keeping it would leave capacity for growth.
 
-**Чего модель здесь не учитывает.** Вытеснение кэша считается записями, а не блоками. У роутера включён перелив на свободную ноду; без него длинные сессии могут собраться на одной ноде, и хвост задержек будет хуже.
+The scenario uses synthetic agent and node parameters. The model evicts entire cache entries. The router can spill work to another node when the preferred node is full. With spillover disabled, long sessions can pile up on one node and increase tail latency.
 
-**Основание чисел.** Выдумано: параметры нод и агента взяты с потолка. Кейс показывает направление и порядок эффекта, а не ваши числа.
-
-Запуск: `node cli.js case run cases/agent-session-affinity`
+```sh
+node cli.js case run cases/agent-session-affinity
+```

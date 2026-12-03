@@ -1,0 +1,57 @@
+{
+ "title": "GLM-5 decode time at 16 concurrent requests",
+ "question": "How closely does a decode model fitted at 4, 8 and 32 concurrent requests predict median time per output token at 16?",
+ "answer": "Drylay predicts 30.67 ms/token. InferenceX measured 33.61 ms/token over 160 requests, an underestimate of 8.8%.",
+ "scenario": "scenario.json",
+ "run": {
+  "duration": "90",
+  "warmup": "0",
+  "seed": 7,
+  "seeds": 1
+ },
+ "calibration": {
+  "node": "@llm",
+  "obs": "calibration.json"
+ },
+ "observed": "observed.json",
+ "variants": {
+  "a": {
+   "label": "Held-out run at concurrency 16",
+   "set": []
+  }
+ },
+ "claims": [
+  {
+   "metric": "tpot50",
+   "on": "a",
+   "min": 28.573,
+   "max": 38.657,
+   "text": "Median time per output token is within 15% of the held-out measurement"
+  }
+ ],
+ "translations": {
+  "ru": {
+   "GLM-5 decode time at 16 concurrent requests": "Время генерации токена GLM-5 при 16 одновременных запросах",
+   "How closely does a decode model fitted at 4, 8 and 32 concurrent requests predict median time per output token at 16?": "Модель настроили по замерам при 4, 8 и 32 одновременных запросах. Какой будет медиана времени на выходной токен при 16 запросах?",
+   "Drylay predicts 30.67 ms/token. InferenceX measured 33.61 ms/token over 160 requests, an underestimate of 8.8%.": "Drylay даёт 30,67 мс/токен. В замере InferenceX по 160 запросам получилось 33,61 мс/токен. Модель занижает время на 8,8 %.",
+   "Held-out run at concurrency 16": "Контрольный замер при 16 одновременных запросах",
+   "Median time per output token is within 15% of the held-out measurement": "Медиана времени на выходной токен отличается от контрольного замера не более чем на 15 %"
+  }
+ },
+ "golden": {
+  "tolerance": 0.1,
+  "recorded": "2026-12-02",
+  "a": {
+   "okShare": 1,
+   "ttft50": 1.396,
+   "ttft95": 1.396,
+   "e2e95": 5.3,
+   "perHour": 5,
+   "perReq": 0.00078125,
+   "util": 0.588889,
+   "peak": 0.742381,
+   "hit": 0,
+   "tokPerSec": 227.556
+  }
+ }
+}

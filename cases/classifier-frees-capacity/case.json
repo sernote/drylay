@@ -11,15 +11,15 @@
   "a": {
    "label": "without a classifier",
    "set": [
-    "Классификатор.resolvePct=0",
-    "Классификатор.price=0",
-    "Классификатор.ms=0"
+    "Classifier.resolvePct=0",
+    "Classifier.price=0",
+    "Classifier.ms=0"
    ]
   },
   "b": {
    "label": "classifier handles 30%",
    "set": [
-    "Классификатор.resolvePct=30"
+    "Classifier.resolvePct=30"
    ]
   }
  },

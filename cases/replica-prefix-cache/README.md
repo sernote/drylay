@@ -1,13 +1,18 @@
-# Вторая реплика делит кэш префиксов
+# A second replica splits prefix cache reuse
 
-**Вопрос.** Три одинаковых запроса с общим префиксом идут по кругу на холодные LLM-реплики. Как меняется доля промпта из кэша, если реплик не одна, а две?
+Three identical requests arrive at 0, 6 and 12 seconds. Each has 100 input tokens, including an 80-token shared prefix (`sys`), and generates two output tokens. Both runs replay the same synthetic `trace.jsonl` for 18 seconds from a cold start. A round-robin router sends the requests to one replica in A and two in B.
 
-**Что сравниваем.** A — одна LLM-реплика, B — две такие же (`pool:@llm=2`). Источник и синтетическая трасса `trace.jsonl` одни и те же: три запроса на секундах 0, 6 и 12, у каждого 100 входных токенов, из них 80 — общий префикс `sys` (поле `shared`), и 2 выходных. Роутер шлёт по кругу (`rr`). Старт холодный: кэши пусты, разогрева нет, замер длится 18 с.
+| Request | A · One replica | B · Two replicas |
+| --- | --- | --- |
+| 1 | Replica 1 warms its cache | Replica 1 warms its cache |
+| 2 | Replica 1 reuses 80 tokens | Replica 2 warms its cache |
+| 3 | Replica 1 reuses 80 tokens | Replica 1 reuses 80 tokens |
+| **Total input tokens served from cache** | **160 / 300 (53.3%)** | **80 / 300 (26.7%)** |
 
-**Что видно.** В A первый запрос прогревает кэш, второй и третий берут из него по 80 токенов: 160 из 300 входных, 53,3 %. В B первый и второй запросы попадают на разные холодные реплики, и каждая прогревает префикс сама. Только третий возвращается на первую реплику и берёт 80 токенов: 80 из 300, 26,7 %. Поле `shared` у всех трёх записей одинаково: оно говорит, сколько общего префикса доступно, а сколько возьмут из кэша, решает то, куда попадёт запрос.
+The trace's `shared` field describes the prefix available for reuse. An actual cache hit depends on whether the selected replica already holds those tokens.
 
-**Чего модель здесь не учитывает.** Кэш одной реплики недоступен другой: обмена блоками между нодами в модели нет. Если продолжать слать запросы с тем же префиксом и обе реплики сохранят его в кеше, каждый следующий запрос возьмёт 80 токенов из кеша. Разница между вариантами будет уменьшаться.
+The model keeps each replica's cache local. If both replicas retain the prefix and the stream continues, each subsequent request can reuse 80 tokens, so the gap between the two hit rates shrinks. The example uses default replica settings and a synthetic trace.
 
-**Основание чисел.** Выдумано: трасса синтетическая, параметры реплик штатные. Кейс показывает механизм, а не ваши числа.
-
-Запуск: `node cli.js case run cases/replica-prefix-cache`
+```sh
+node cli.js case run cases/replica-prefix-cache
+```

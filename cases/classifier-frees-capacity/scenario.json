@@ -8,7 +8,7 @@
   {
    "id": "n1",
    "type": "source",
-   "name": "Продуктовые команды",
+   "name": "Product teams",
    "x": 40,
    "y": 200,
    "p": {
@@ -27,7 +27,7 @@
   {
    "id": "n2",
    "type": "gateway",
-   "name": "LLM-шлюз",
+   "name": "LLM gateway",
    "x": 280,
    "y": 200,
    "p": {
@@ -39,7 +39,7 @@
   {
    "id": "n3",
    "type": "router",
-   "name": "Роутер",
+   "name": "Router",
    "x": 760,
    "y": 200,
    "p": {
@@ -114,7 +114,7 @@
   {
    "id": "n7",
    "type": "classifier",
-   "name": "Классификатор",
+   "name": "Classifier",
    "x": 520,
    "y": 200,
    "p": {

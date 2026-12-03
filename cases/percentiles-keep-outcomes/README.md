@@ -1,17 +1,19 @@
-# Сбор перцентилей не меняет исходы
+# Sampling percentiles preserves request outcomes
 
-**Вопрос.** Два независимых потока: частые вопросы идут в кэш ответов, чат — в LLM-ноду. В варианте B нода на минуту замедляется. Меняет ли это, какие частые вопросы попали в кэш?
+Two streams run independently. FAQ requests go to a response cache, and chat requests go to an LLM. Does a change in chat latency alter which FAQ requests hit the cache?
 
-**Что сравниваем.** A — нода работает ровно. B — с 200-й по 260-ю секунду нода замедлена втрое. В обоих вариантах чат выключается на 250-й секунде, поэтому все его запросы успевают завершиться и в A, и в B.
+In A the LLM runs at its usual speed. In B it takes three times as long to serve requests from second 200 to second 260. Both runs stop admitting chat requests at second 250 so every admitted chat request has time to finish.
 
-**Как устроена проверка.** У кэша ответов нет вызовов дальше: промах — ошибка «некуда слать». Доля успешных считается по обоим потокам и включает успешные ответы чата. Но чат в обоих вариантах успевает завершить одни и те же запросы, поэтому разница доли успешных между A и B может прийти только от попаданий кэша. За 300 секунд успешных ответов около 60 000. Выборка для перцентилей держит 40 000 значений. Дальше n-е значение лишь иногда, с вероятностью 40 000/n, замещает случайное из сохранённых.
+The response cache has no downstream service, so each FAQ cache miss fails. The overall success rate counts both streams. Since the same chat requests complete in both runs, any difference in the success rate would reveal a change in the FAQ hit count.
 
-**Что видно.** Доля успешных у A и B совпадает до последнего знака. Замедление меняет только моменты ответов чата, а попадания кэша при том же seed те же.
+About 60,000 requests succeed in 300 seconds. The percentile sample holds 40,000 observations. Once it is full, the *n*th observation replaces a randomly chosen entry with probability 40,000/*n*.
 
-**На чём врала прежняя модель.** Замещение в выборке перцентилей брало случайное число из того же генератора, что и кэш, сервисы и роутер. После 40 000 успешных ответов каждый ответ сдвигал этот генератор. Чат отвечал в другие моменты, и кэш начинал попадать на другие запросы: доля успешных у A и B расходилась, хотя частые вопросы от чата и его ноды никак не зависят. Теперь у выборки свой генератор.
+With the same seeds, both runs report exactly the same success rate (about 50.115%). The slowdown changes when chat responses finish. The percentile sampler uses its own random number generator, so those completions leave FAQ cache decisions independent of chat timing.
 
-**Чего модель здесь не учитывает.** Сценарий искусственный: кэш без вызовов дальше нужен только для того, чтобы попадания были видны в доле успешных. Числа эффекта малы, в пределах шума между seed. Кейс проверяет не величину, а то, что наблюдатель не двигает модель.
+An earlier version shared the sampler's random number generator with the cache, services and router. Once the sample filled up, chat completions could move that generator forward between two FAQ requests. That changed which requests hit the cache.
 
-**Основание чисел.** Выдумано.
+This synthetic setup makes a cache hit observable as a successful response. The expected difference between A and B is exactly zero, even though success rates vary across seeds.
 
-Запуск: `node cli.js case run cases/percentiles-keep-outcomes`
+```sh
+node cli.js case run cases/percentiles-keep-outcomes
+```

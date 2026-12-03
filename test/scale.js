@@ -24,8 +24,7 @@
 // again as a second batch before the report calls it confirmed.
 // Spread (max - min) / median above 20 % marks a measurement noisy. Times are of this machine only.
 //
-// The CI run compares timings to the first public commit. Fixed output hashes in test/scale-baseline.json also
-// protect the results when the selected revisions are identical.
+// Fixed output hashes in test/scale-baseline.json protect the results even when the selected revisions are identical.
 // A deliberate change of the simulated numbers is approved in the test/scale-baseline.json of the candidate itself: each
 // entry of `approved` names one result (a cold configuration id, warm:<workload> or browser:<graph>/<target>), the
 // SHA-256 of its base and of its candidate output and the reason. Such a result is "approved" instead of "differs";
@@ -237,11 +236,25 @@ function findingsOf(cold) {
 }
 
 // ── processes ───────────────────────────────────────────────────────────────────────────────────────────────────────
-// A preloaded file that writes the peak RSS of its process (KiB, process.resourceUsage) where DRYLAY_SCALE_RSS names.
+// A preloaded file that writes its process's peak RSS in KiB to DRYLAY_SCALE_RSS.
 // The same file is loaded into the processes of both revisions.
 function probe(dir) {
   const file = path.join(dir, 'rss-probe.js');
-  fs.writeFileSync(file, "'use strict';\nprocess.on('exit', () => { if (process.env.DRYLAY_SCALE_RSS) require('fs').writeFileSync(process.env.DRYLAY_SCALE_RSS, String(process.resourceUsage().maxRSS)); });\n");
+  fs.writeFileSync(file, String.raw`'use strict';
+const fs = require('node:fs');
+process.on('exit', () => {
+  if (!process.env.DRYLAY_SCALE_RSS) return;
+  let peak = process.resourceUsage().maxRSS;
+  // On Linux getrusage can include the forked address space before exec. VmHWM covers this executable.
+  if (process.platform === 'linux') {
+    try {
+      const match = /^VmHWM:\s+(\d+) kB$/m.exec(fs.readFileSync('/proc/self/status', 'utf8'));
+      if (match) peak = Number(match[1]);
+    } catch { /* procfs can be unavailable */ }
+  }
+  fs.writeFileSync(process.env.DRYLAY_SCALE_RSS, String(peak));
+});
+`);
   return file;
 }
 // The environment of every measured process: no Drylay setting of the caller (DRYLAY_LANG would change the output).
@@ -519,6 +532,7 @@ function compare(opt, rawArgv) {
       for (const side of ['base', 'candidate']) {
         progress(`browser: ${side}`);
         const out = path.join(root, `browser-${side}.json`);
+        execFileSync(process.execPath, ['build.js'], { cwd: dirs[side], stdio: ['ignore', 2, 2] });
         const r = spawnSync(process.execPath, [path.join(repo, 'test', 'browser.mjs'), '--suite', 'scale', '--artifact', path.join(dirs[side], 'drylay.html')],
           { cwd: repo, env: childEnv({ DRYLAY_SCALE_OUT: out }), stdio: ['ignore', 2, 2] });
         if (r.status !== 0) throw new Error(`the browser suite "scale" failed on the ${side} page (exit ${r.status})`);

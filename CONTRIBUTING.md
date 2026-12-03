@@ -5,8 +5,8 @@ Run Drylay with Node.js 18 or newer. The simulator and CLI use only built-in mod
 ## First checkout
 
 ```sh
-node build.js --check
 npm test
+node build.js --check
 npm ci --prefix test/qa
 npm exec --prefix test/qa -- playwright-core install chromium
 node test/browser.mjs
@@ -45,7 +45,7 @@ Open `drylay.html` locally for the editor. Run `node cli.js help` for the CLI. [
    npm test
    ```
 
-For a browser-facing change, run the Chromium suite and open the edited scenario from a saved draft. Include `edition.js` and `drylay.html` together whenever a released input changes.
+For a browser-facing change, run the Chromium suite and open the edited scenario from a saved draft. Run `npm run build` to refresh the local offline editor after editing its sources.
 
 ## Change a model or add a case
 
@@ -63,7 +63,7 @@ A scenario with assumed parameters can illustrate a mechanism. For a calibrated 
 
 ## Compatibility and performance
 
-CI checks CLI compatibility and portable simulation baselines. For a performance comparison between two revisions in this clone, choose a baseline and a fresh output directory. For example, after a second commit:
+CI runs the CLI contract tests and checks the bundled cases against their recorded results. To compare performance and simulation outputs across two revisions in this clone, choose a baseline and a fresh output directory. For example, after a second commit:
 
 ```sh
 node test/scale.js --base HEAD^ --candidate HEAD --out /tmp/drylay-scale
@@ -71,15 +71,6 @@ node test/scale.js --base HEAD^ --candidate HEAD --out /tmp/drylay-scale
 
 Repeat with `--only reference` for the representative profile. Use `--browser` with the QA kit installed for browser measurements. Inspect raw results, the measured environment, wall times, memory and output hashes together. An intentional baseline change in `test/scale-baseline.json` uses an entry in `approved` with the affected profile, previous and expected result hashes, and the reason for the difference.
 
-## Release and rollback
+## Publishing and rollback
 
-Each CI run builds the standalone page and npm tarball. The `evidence-<sha>` artifact is retained for 30 days. It includes a package, reproducible inputs, a recipe and the reference scale measurement. After downloading and extracting it, run the verifier on the extracted evidence directory. To make and replay the same bundle locally:
-
-```sh
-node scripts/ci-evidence.js make --only reference --out evidence-tmp
-node scripts/ci-evidence.js verify evidence-tmp
-```
-
-The Pages workflow publishes the verified HTML from an eligible `main` build and the video from the same Git revision. After deployment, it checks the served page hash and replays the reference scenario at the public address. Successful verification creates a GitHub Deployment in the `drylay-release` environment. Each record identifies the commit, page SHA-256 and workflow run.
-
-To restore a verified release, open **Actions → ci → Run workflow**, select `main`, then enter `rollback_sha`, `rollback_sha256` and `rollback_run_id` from its release record. The workflow retrieves the original bytes from the stored artifact or matching committed HTML and checks the restored site. If its record or bytes can no longer be verified, choose another verified release or ship a fix through `main`.
+CI tests each change. A successful build on `main` deploys the standalone editor to GitHub Pages. Tagged releases include the downloadable HTML and npm tarball. To restore a previous version of the site, revert the change on `main` with `git revert`. The resulting commit goes through the same checks and deployment.

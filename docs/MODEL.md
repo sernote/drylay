@@ -49,3 +49,5 @@ The simulation does not evaluate answer quality. A classifier decision or an esc
 | Reducing utilization saves money on owned hardware | Identify the actual capacity or purchase that can be avoided. |
 
 For a calibrated case, `calibration.obs` must yield a finite prefill or decode parameter, and every selected node must agree with each fitted field within 5%. For a validated case, the observed file must contain a recognized metric or replica window. Every supplied comparison must fall within 15%. An empty observation, an unmatched selector or a non-finite result cannot establish evidence. `case check` reports these failures even if the scenario's stored label says “validated.” A runnable example and its edge cases live in [the evidence tests](https://github.com/sernote/drylay/blob/main/test/evidence.js).
+
+The [GLM-5 decode case](../cases/inferencex-glm5-decode/) shows the calibration measurements, held-out observation and replay for one measured operating point.

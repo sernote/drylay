@@ -2,7 +2,7 @@
 // A deliberate change of the simulated numbers against the benchmark base of the scale gate. In a new repository that
 // holds a copy of this checkout, three commits follow the current one: a model change without approval, its exact
 // results approved in test/scale-baseline.json, then one more model change. The first and the last fail the gate, the
-// approved one passes it in the CI evidence bundle and replays. Nothing of this checkout is changed.
+// approved one passes the benchmark. Nothing of this checkout is changed.
 //   node test/scale-approval.js
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -44,7 +44,6 @@ const change = (rel, from, to) => () => {
 };
 const node = (args) => spawnSync(process.execPath, args, { cwd: work, encoding: 'utf8' });
 const scale = (base, candidate, out) => node(['test/scale.js', '--base', base, '--candidate', candidate, '--only', 'reference', '--out', out]);
-const make = (base, out) => node(['scripts/ci-evidence.js', 'make', '--base', base, '--only', 'reference', '--out', out]);
 const reportOf = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'scale-report.json'), 'utf8'));
 const REASON = 'decode slows down more with each neighbour in the batch';
 
@@ -78,26 +77,23 @@ const approved = commit('approve the decode slowdown in the scale baseline', () 
   fs.writeFileSync(file, JSON.stringify(b, null, 1) + '\n');
 });
 
-test('the approved results pass the CI evidence gate, which keeps the approval in its report and replays', () => {
-  const out = path.join(outer, 'approved'), r = make(base, out);
-  assert.equal(r.status, 0, `make: ${r.stderr.slice(-3000)}`);
-  const report = reportOf(path.join(out, 'scale')), row = report.cold.find((c) => c.id === 'reference');
+test('the scale report records the approval for the measured results', () => {
+  const out = path.join(outer, 'approved'), r = scale(base, approved, out);
+  assert.equal(r.status, 0, `scale: ${r.stderr.slice(-3000)}`);
+  const report = reportOf(out), row = report.cold.find((c) => c.id === 'reference');
   assert.deepEqual([report.revisions.base.sha, report.revisions.candidate.sha], [base, approved]);
   assert.equal(row.verdict.outcome, 'approved');
   assert.equal(row.verdict.approval, REASON);
   assert.deepEqual(report.drift, [], 'nothing left unapproved');
   assert.deepEqual(report.baseline, { file: 'test/scale-baseline.json', sha256: sha256(execFileSync('git', ['show', `${approved}:test/scale-baseline.json`], { cwd: work })) });
-  const v = node(['scripts/ci-evidence.js', 'verify', out]);
-  assert.equal(v.status, 0, `verify: ${v.stdout}${v.stderr.slice(-3000)}`);
 });
 
 const further = commit('model: prefill shares the node with decode', change('nodes/llm/serve.js', 'const preCap = p.prefillTps / slow', 'const preCap = 0.9 * p.prefillTps / slow'));
 
 test('one more model change on top of the approved one fails the gate again', () => {
-  const out = path.join(outer, 'further'), r = make(base, out);
-  assert.equal(r.status, 1, `make should fail: ${r.stderr.slice(-3000)}`);
-  assert.match(r.stderr, /reference: differs/);
-  assert.ok(!fs.existsSync(out), 'no bundle is kept');
+  const out = path.join(outer, 'further'), r = scale(base, further, out);
+  assert.equal(r.status, 1, `scale should fail: ${r.stderr.slice(-3000)}`);
+  assert.ok(reportOf(out).drift.some((d) => d.id === 'reference'));
   const s = scale(approved, further, path.join(outer, 'further-scale'));
   assert.equal(s.status, 1, 'the change differs from the approved model too');
 });

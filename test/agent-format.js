@@ -611,7 +611,7 @@ test('a passing bundled case answers ok with its claims and the same evidence ch
   assert.deepEqual(out.result.evidence, { claimed: 'assumed', proven: true, reasons: [] });
   assert.deepEqual(out.recipe.inputs.map((x) => [x.role, x.ref]), [['case', 'timestamp-in-prompt/case.json'], ['scenario', 'timestamp-in-prompt/scenario.json']]);
   assert.equal(r.stdout.includes(repo), false, 'the bundled case is named by its slug, not by the installation');
-  assert.deepEqual(out.recipe.variants[1].events, [{ t: 0, do: 'bust', node: 'Продуктовые команды' }]);
+  assert.deepEqual(out.recipe.variants[1].events, [{ t: 0, do: 'bust', node: 'Product teams' }]);
 });
 
 // The fixture case with the TTFT claim on B tightened to 0.28 s, plus a ratio and a difference claim. On

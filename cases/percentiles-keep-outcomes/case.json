@@ -12,14 +12,14 @@
   "a": {
    "label": "normal node speed",
    "events": [
-    "250:kill:Чат"
+    "250:kill:Chat"
    ]
   },
   "b": {
    "label": "node slows down from 200 to 260 s",
    "events": [
     "200:slow:LLM-1",
-    "250:kill:Чат",
+    "250:kill:Chat",
     "260:unslow:LLM-1"
    ]
   }

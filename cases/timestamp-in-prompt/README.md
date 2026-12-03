@@ -1,15 +1,17 @@
-# Метка времени в начале промпта
+# A timestamp at the start of a prompt
 
-**Вопрос.** Что будет с пулом, если в начало системного промпта попадёт значение, которое меняется от запроса к запросу?
+What happens when the system prompt starts with a different value for every request? In A, a stable prefix accounts for 70% of the configured prompt. In B, the same traffic arrives with a per-request prefix, modeling a timestamp placed at the start.
 
-**Что сравниваем.** A — стабильный общий префикс, 70 % промпта. B — тот же трафик, но префикс у каждого запроса свой: кэш не срабатывает ни разу.
+| Across five seeds | A · Stable prefix | B · Timestamp first |
+| --- | ---: | ---: |
+| Input tokens served from cache | 69.9% | <0.01% |
+| Time to first token, p95 | 0.22 s | 2.00 s |
+| Peak pool utilization | 67.6% | 77.3% |
 
-**Что видно.** Ошибок нет, счёт тот же, пропускная способность та же. Поломка видна только в двух местах: TTFT p95 вырастает в несколько раз, а пик загрузки пула подходит к порогу закупки. Весь промпт теперь идёт через prefill, и узким местом становится он, а не слоты.
+Nearly every input token now needs prefill. Time to first token rises ninefold, and peak utilization passes the 75% sizing target. Throughput, hourly cost and success rate barely move. An alert on the share of input tokens served from cache would catch a change that an error-rate alert would miss.
 
-**Что из этого не следует.** «Ничего не упало» не значит «ничего не сломалось». Такую правку промпта не поймает ни один алерт на ошибки: нужен алерт на долю промпта из кэша.
+The traffic and node parameters are synthetic. The size of the latency increase depends on prompt length and prefill speed. The model schedules prefill and decode independently. In a serving engine where they share resources, a long prefill can also slow the generation of neighboring requests.
 
-**Чего модель здесь не учитывает.** В модели prefill не отбирает ресурс у decode. В настоящем движке длинный prefill притормозит и генерацию соседей, так что картина будет хуже, чем здесь.
-
-**Основание чисел.** Выдумано. Во сколько раз вырастет TTFT у вас, зависит от скорости prefill и длины промпта.
-
-Запуск: `node cli.js case run cases/timestamp-in-prompt`
+```sh
+node cli.js case run cases/timestamp-in-prompt
+```

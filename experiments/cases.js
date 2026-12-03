@@ -6,6 +6,7 @@ const { getMetric } = require('../metrics/catalog.js');
 const { InputError, withSets } = require('./variants.js');
 const { plan, runSeeds } = require('./run.js');
 const { fitNode, calibrationProof } = require('../evidence/calibration.js');
+const { observedWindow } = require('../evidence/vllm.js');
 const { basisOf, compareFacts, backtestGraph, judgeObservations } = require('../evidence/backtest.js');
 
 // Metrics a baseline records and compares.
@@ -17,9 +18,7 @@ const isPlainObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(
 // warmup, seeds and the events of A. Unreadable observations are a failed proof, not an input error.
 function replicaProof(inputs, gA, observations, proof) {
   const o = inputs.run;
-  let res;
-  try { res = backtestGraph(gA, observations, { duration: null, warmup: o.warmup, seed: o.seed, seeds: o.seeds, events: inputs.a.events }); }
-  catch (e) { if (e instanceof InputError || e instanceof R.ReplicaInputError) { proof.push({ code: 'observations_unreadable', error: e }); return null; } throw e; }
+  const res = backtestGraph(gA, observations, { duration: null, warmup: o.warmup, seed: o.seed, seeds: o.seeds, events: inputs.a.events });
   if (!judgeObservations(res).proven) {
     for (const w of res.windows.filter((x) => !x.ok)) proof.push({ code: 'replica_window', start: w.start, end: w.end, idle: w.idle, error: w.error });
     if (Object.values(res.metrics).some((x) => x.level !== 'ok')) proof.push({ code: 'replica_metrics' });
@@ -71,12 +70,17 @@ function evaluateCase(inputs) {
   if (g.basis === 'validated') {
     if (!inputs.observed) proof.push({ code: 'no_observed' });
     else {
-      const ob = isPlainObj(inputs.observed.observations) ? inputs.observed.observations : {};
-      if ('replicas' in ob) fact = replicaProof(inputs, gA, ob, proof);
-      else {
-        const cmp = compareFacts(ob.metrics || ob, a.mean), verdict = judgeObservations({ ...cmp, windows: null, idle: null });
-        if (verdict.reason === 'no_measurements') proof.push({ code: 'no_observed_metrics' });
-        else { fact = cmp; if (!verdict.proven) proof.push({ code: 'metrics_error', worst: cmp.worst }); }
+      try {
+        const ob = observedWindow(isPlainObj(inputs.observed.observations) ? inputs.observed.observations : {}, a.duration);
+        if ('replicas' in ob) fact = replicaProof(inputs, gA, ob, proof);
+        else {
+          const cmp = compareFacts(ob.metrics || ob, a.mean), verdict = judgeObservations({ ...cmp, windows: null, idle: null });
+          if (verdict.reason === 'no_measurements') proof.push({ code: 'no_observed_metrics' });
+          else { fact = cmp; if (!verdict.proven) proof.push({ code: 'metrics_error', worst: cmp.worst }); }
+        }
+      } catch (e) {
+        if (!(e instanceof InputError || e instanceof R.ReplicaInputError)) throw e;
+        proof.push({ code: 'observations_unreadable', error: e });
       }
     }
   }

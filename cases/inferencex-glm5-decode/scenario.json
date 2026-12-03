@@ -1,0 +1,43 @@
+{
+  "dir": "h",
+  "basis": "validated",
+  "basisNote": "InferenceX GLM-5-FP8 on vLLM with tensor parallelism 8. Median decode time per output token at concurrency 16 only.",
+  "cfg": {
+    "thr": 75
+  },
+  "nodes": [
+    {
+      "id": "source",
+      "type": "source",
+      "name": "Benchmark requests",
+      "x": 40,
+      "y": 200,
+      "p": {
+        "sharedPct": 0,
+        "timeout": 90
+      },
+      "trace": "requests.jsonl"
+    },
+    {
+      "id": "model",
+      "type": "llm",
+      "name": "GLM-5-FP8 (TP=8)",
+      "x": 320,
+      "y": 200,
+      "p": {
+        "maxSeqs": 16,
+        "queueMax": 160,
+        "decodeTps": 52.01,
+        "batchPenalty": 3.968,
+        "cacheK": 0,
+        "warmup": 0
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "source",
+      "to": "model"
+    }
+  ]
+}

@@ -1,6 +1,4 @@
 * text=auto eol=lf
 *.png binary
-drylay.html linguist-generated=true
 docs/SCHEMA.md linguist-generated=true
 docs/SCHEMA.ru.md linguist-generated=true
-edition.js linguist-generated=true

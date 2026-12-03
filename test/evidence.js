@@ -29,6 +29,80 @@ const run = (args, { cwd = repo, lang = 'en' } = {}) => {
 
 /* ---------- calibration ---------- */
 
+// Selected fields of a GuideLLM v0.8.1 report. Concurrency covers the entire
+// run. The streaming latency comes from successful requests and excludes TTFT.
+function benchmark(mean, max, itl, requests = []) {
+  return { metrics: {
+    request_concurrency: { total: { mean, max }, successful: { mean: mean / 2 } },
+    inter_token_latency_ms: { successful: { count: 50, mean: itl }, total: { mean: 350 } },
+    time_per_output_token_ms: { successful: { mean: 100 } },
+  }, requests: { successful: requests } };
+}
+
+test('calibrate applies GuideLLM streaming decode and single-request cache-miss measurements', () => {
+  const dir = tmp(), obs = path.join(dir, 'benchmarks.json'), out = path.join(dir, 'fitted.json');
+  const row = (prompt_tokens, cached_tokens, time_to_first_token_ms) => ({ prompt_tokens, cached_tokens, time_to_first_token_ms });
+  fs.writeFileSync(obs, JSON.stringify({ metadata: { version: 2 }, benchmarks: [
+    benchmark(0.9, 1, 20, [row(120, 20, 30), row(600, 200, 60), row(700, null, 999)]),
+    benchmark(4.5, 5, 27, [row(1000, 0, 1500)]),
+    benchmark(8, 8, 34),
+  ] }));
+  const r = run(['calibrate', '--obs', obs, '--apply', path.join(repo, 'scenarios', 'gateway.json'), '-o', out, '--json']);
+  assert.equal(r.code, 0, r.err);
+  const { fitted } = JSON.parse(r.out);
+  assert.deepEqual(fitted, { decodeTps: 50, batchPenalty: 10, decodePoints: 3, decodeR2: 1,
+    prefillTps: 10000, fixedTtftMs: 20, prefillR2: 1, prefillPoints: 2 });
+  const g = scenario(out);
+  assert.equal(g.basis, 'calibrated');
+  assert.equal(g.nodes.find((n) => n.type === 'llm').p.prefillTps, 10000);
+  assert.deepEqual(calibrationProof(g, '@llm', fitNode(JSON.parse(fs.readFileSync(obs))).sets), []);
+});
+
+test('GuideLLM with only isolated decode rows estimates baseline and leaves the batch penalty unmeasured', () => {
+  const r = fitNode({ benchmarks: [benchmark(0.99, 1, 20, [{ prompt_tokens: 400, time_to_first_token_ms: 60 }])] });
+  assert.deepEqual(r.sets, [['decodeTps', 50]]);
+});
+
+test('GuideLLM fit quality describes the nonnegative slowdown the simulator can apply', () => {
+  const r = fitNode({ benchmarks: [benchmark(1, 1, 40), benchmark(2, 2, 20)] });
+  assert.deepEqual(r.fitted, { decodeTps: 33.33, batchPenalty: 0, decodeR2: 0, decodePoints: 2 });
+  assert.ok(r.diagnostics.some((d) => d.code === 'decode_poor_fit'));
+});
+
+test('GuideLLM prefill uses successful streaming requests inside the measurement window', () => {
+  const sample = benchmark(0.9, 1, 0);
+  Object.assign(sample, { start_time: 100, end_time: 160 });
+  const row = (prompt_tokens, time_to_first_token_ms, first_token_iteration) =>
+    ({ prompt_tokens, cached_tokens: 0, time_to_first_token_ms, info: { timings: { first_token_iteration } } });
+  sample.requests.successful = [row(100, 30, 110), row(400, 60, 150), row(500, 999, 90), row(800, 999, 170)];
+  assert.deepEqual(fitNode({ benchmarks: [sample] }).fitted,
+    { prefillTps: 10000, fixedTtftMs: 20, prefillR2: 1, prefillPoints: 2 });
+});
+
+test('an unusable GuideLLM export explains the missing evidence before writing a scenario', () => {
+  const dir = tmp(), obs = path.join(dir, 'benchmarks.json'), out = path.join(dir, 'fitted.json');
+  const mixed = benchmark(1, 1, 20);
+  mixed.metrics.inter_token_latency_ms.successful.min = 0; // 0.8.1 substitutes zero for missing ITL
+  for (const benchmarks of [[mixed], [benchmark(4, 4, 20)], [{ metrics: { time_per_output_token_ms: { successful: { mean: 20 } } } }], []]) {
+    fs.writeFileSync(obs, JSON.stringify({ benchmarks }));
+    const r = run(['calibrate', '--obs', obs, '--apply', path.join(repo, 'scenarios', 'gateway.json'), '-o', out]);
+    assert.equal(r.code, 2, r.err);
+    assert.match(r.err, /GuideLLM/);
+    assert.equal(fs.existsSync(out), false);
+  }
+});
+
+test('GuideLLM fails before --apply when the schema version or fitted speed is unsupported', () => {
+  const dir = tmp(), obs = path.join(dir, 'benchmarks.json'), out = path.join(dir, 'fitted.json');
+  for (const [version, itl, problem] of [[3, 20, /version/i], [2, 20000, /decodeTps/]]) {
+    fs.writeFileSync(obs, JSON.stringify({ metadata: { version }, benchmarks: [benchmark(1, 1, itl)] }));
+    const r = run(['calibrate', '--obs', obs, '--apply', path.join(repo, 'scenarios', 'gateway.json'), '-o', out]);
+    assert.equal(r.code, 2, r.err);
+    assert.match(r.err, problem);
+    assert.equal(fs.existsSync(out), false);
+  }
+});
+
 test('fitting the example node returns parameters, ordered overrides and diagnostics', () => {
   const r = fitNode(example('observed-node.json'));
   assert.deepEqual(r.fitted, { decodeTps: 65.98, batchPenalty: 2.599, decodeR2: 0.9999108571568409, decodePoints: 4,
