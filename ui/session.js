@@ -105,8 +105,10 @@ function createEditorSession(graph, makeSim, options = {}) {
       while (steps.has(step)) replaced = this.undo().replaced || replaced;
       return { replaced };
     },
-    // Names in a new language: no number depends on them, so a job goes on.
-    relabel(change) { change(graph); },
+    // Names in a new language: no number depends on them, so a job goes on and no step is recorded. change(state)
+    // renames one diagram in place where its names are the editor's own; it sees the open diagram and then every state
+    // the history keeps, so an undo or a redo brings a diagram back in the language of the page.
+    relabel(change) { change(graph); for (const state of steps.states()) change(state); },
     cancelReplay,
     // Import, a template or a case: a new run, paused, without the old baseline or job. One undo step, returned.
     replaceGraph(next) {

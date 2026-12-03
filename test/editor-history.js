@@ -89,6 +89,22 @@ ok('a fault, a no-op and a language relabel are not steps', () => {
   assert.equal(session.canUndo, false);
 });
 
+ok('a language relabel reaches every state the history keeps, so undo and redo bring back the renamed diagrams', () => {
+  const session = createEditorSession(diagram(), makeSim);
+  session.editInputs((g) => { g.nodes[1].name = 'Mine'; });
+  const states = [];
+  session.relabel((s) => { states.push(s); for (const x of s.nodes) if (x.name === 'Client') x.name = 'Клиент'; });
+  assert.equal(states[0], session.graph, 'the open diagram first');
+  assert.equal(states.length, 3, 'then the state before and after the one step');
+  const names = () => session.graph.nodes.map((x) => x.name);
+  assert.deepEqual(names(), ['Клиент', 'Mine']);
+  session.undo();
+  assert.deepEqual(names(), ['Клиент', 'LLM-1']);
+  session.redo();
+  assert.deepEqual(names(), ['Клиент', 'Mine']);
+  assert.deepEqual([session.canUndo, session.canRedo], [true, false], 'the relabel was no step');
+});
+
 ok('a drag is one step from the position before it began', () => {
   const session = createEditorSession(diagram(), makeSim), start = state(session);
   const before = session.snapshot();

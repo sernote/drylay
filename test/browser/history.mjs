@@ -13,6 +13,18 @@ const blur = (page) => page.evaluate(() => document.activeElement && document.ac
 const buttons = (page) => page.evaluate(() => ['#undo', '#redo'].map((s) => { const b = document.querySelector(s); return { disabled: b.disabled, title: b.title, label: b.getAttribute('aria-label') }; }));
 // The page writes the keys of its platform: ⌘ on a Mac, Ctrl elsewhere.
 const isMac = (page) => page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
+const names = (page) => page.evaluate(() => window.__drylay.G.nodes.map((n) => n.name));
+// The node names of two built-in templates in each language.
+const NAMES = {
+  gateway: {
+    en: ['Product teams', 'LLM gateway', 'Router', 'LLM-1', 'LLM-2', 'LLM-3'],
+    ru: ['Продуктовые команды', 'LLM-шлюз', 'Роутер', 'LLM-1', 'LLM-2', 'LLM-3'],
+  },
+  rag: {
+    en: ['Knowledge base search', 'LLM gateway', 'RAG service', 'Embedder', 'Vector database', 'Reranker', 'Router', 'LLM-1', 'LLM-2'],
+    ru: ['Поиск по базе знаний', 'LLM-шлюз', 'RAG-сервис', 'Эмбеддер', 'Векторная БД', 'Реранкер', 'Роутер', 'LLM-1', 'LLM-2'],
+  },
+};
 
 export const checks = [
   {
@@ -131,6 +143,55 @@ export const checks = [
       assert.deepEqual([await same(page), await page.evaluate(() => window.__drylay.sim.t), await page.locator('#run').textContent()], [false, 0, 'Run']);
       await page.keyboard.press('Control+Shift+z');
       assert.equal(await graph(page), rag);
+    },
+  },
+  {
+    name: 'after a language switch, undo and redo bring back built-in templates in the new language, and the next switch renames them again',
+    async run({ open }) {
+      const { page } = await open();
+      const shape = (page) => page.evaluate(() => JSON.stringify({ nodes: window.__drylay.G.nodes.map((n) => [n.id, n.type, n.x, n.y, n.p]), edges: window.__drylay.G.edges }));
+      const gatewayShape = await shape(page);
+      assert.deepEqual(await names(page), NAMES.gateway.en);
+      await page.locator('#menu summary').click();
+      await page.locator('[data-tpl="rag"]').click();
+      const ragShape = await shape(page);
+      assert.deepEqual(await names(page), NAMES.rag.en);
+      await page.locator('#language').click();
+      assert.deepEqual(await names(page), NAMES.rag.ru);
+      await blur(page);
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await names(page), NAMES.gateway.ru, 'undo brings back the earlier template in Russian');
+      assert.equal(await shape(page), gatewayShape, 'with its data as it was');
+      await page.keyboard.press('Control+Shift+z');
+      assert.deepEqual(await names(page), NAMES.rag.ru, 'redo brings back RAG in Russian');
+      assert.equal(await shape(page), ragShape);
+      await page.locator('#language').click();
+      assert.deepEqual(await names(page), NAMES.rag.en, 'the next switch renames the template again');
+      await blur(page);
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await names(page), NAMES.gateway.en);
+    },
+  },
+  {
+    name: 'a language switch never renames a name the user typed, even one that reads like a template name',
+    async run({ open }) {
+      const { page } = await open();
+      const router = await page.evaluate(() => window.__drylay.G.nodes.find((n) => n.type === 'router').id);
+      await node(page, router).click();
+      await page.locator('#insp [data-name]').fill('LLM gateway');
+      await blur(page);
+      const custom = NAMES.gateway.en.map((n) => (n === 'Router' ? 'LLM gateway' : n));
+      assert.deepEqual(await names(page), custom);
+      await page.locator('#language').click();
+      assert.deepEqual(await names(page), custom, 'the edited diagram keeps every name');
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await names(page), NAMES.gateway.ru, 'the untouched template before the edit is in Russian');
+      await page.keyboard.press('Control+Shift+z');
+      assert.deepEqual(await names(page), custom, 'redo brings the typed names back as typed');
+      await page.locator('#language').click();
+      assert.deepEqual(await names(page), custom);
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await names(page), NAMES.gateway.en);
     },
   },
 ];
