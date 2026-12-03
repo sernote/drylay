@@ -1,0 +1,58 @@
+// Suite "guide": what the editor tells a new visitor. A first visit shows how to start at Run until the run starts, and
+// the keyboard shortcuts are listed in a dialog opened with ? or from the Scenario menu, in both languages.
+import assert from 'node:assert/strict';
+
+const blur = (page) => page.evaluate(() => document.activeElement && document.activeElement.blur());
+// The page writes the keys of its platform: ⌘ on a Mac, Ctrl elsewhere.
+const isMac = (page) => page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
+const hint = (page) => page.evaluate(() => { const h = document.querySelector('#run-hint'); return h && !h.hidden && h.getClientRects().length > 0 ? h.querySelector('span').textContent : null; });
+
+export const checks = [
+  {
+    name: 'the keyboard shortcuts are listed in a dialog opened with ? or from the Scenario menu, in both languages',
+    async run({ open }) {
+      const { page } = await open();
+      await page.keyboard.press('?');
+      const dialog = page.locator('#dlg-keys');
+      assert.equal(await dialog.isVisible(), true);
+      const rows = () => dialog.locator('tr').evaluateAll((trs) => trs.map((tr) => [...tr.children].map((c) => c.textContent)));
+      const mac = await isMac(page);
+      assert.deepEqual(await rows(), [
+        ['Space', 'Run or pause'],
+        [mac ? '⌘Z' : 'Ctrl+Z', 'Undo a change to the diagram'],
+        [(mac ? '⇧⌘Z' : 'Ctrl+Shift+Z') + ' or Ctrl+Y', 'Redo'],
+        ['Delete or Backspace', 'Delete the selected node or call'],
+        [mac ? '⌘D' : 'Ctrl+D', 'Duplicate the selected node'],
+        ['Escape', 'Cancel connecting, then clear the selection'],
+        ['?', 'Show this list'],
+      ]);
+      await page.keyboard.press('Escape');
+      await page.locator('#language').click();
+      await page.locator('#menu summary').click();
+      await page.locator('[data-dlg="keys"]').click();
+      assert.deepEqual((await rows())[0], ['Пробел', 'Пуск или пауза']);
+      assert.equal(await dialog.locator('h2').textContent(), 'Горячие клавиши');
+    },
+  },
+  {
+    name: 'a first visit shows how to start at Run until the run starts; a saved draft shows no hint',
+    async run({ open }) {
+      const { page } = await open();
+      assert.equal(await hint(page), 'Press Run or Space to start the simulation. Then select a node and try Take node down.');
+      await page.locator('#language').click();
+      assert.equal(await hint(page), 'Нажмите «Пуск» или пробел, чтобы запустить симуляцию. Потом выберите узел и нажмите «Уронить узел».');
+      await page.locator('#language').click();
+      await blur(page);
+      await page.keyboard.press(' ');
+      assert.equal(await hint(page), null, 'gone once the run starts');
+      await page.keyboard.press(' ');
+      assert.equal(await hint(page), null, 'and stays gone');
+      const { page: closed } = await open();
+      await closed.locator('#run-hint button').click();
+      assert.equal(await hint(closed), null, 'its close button hides it');
+      const saved = { dir: 'h', cfg: { thr: 75 }, nodes: [{ id: 'c', type: 'source', name: 'Saved', x: 40, y: 40 }], edges: [] };
+      const { page: returning } = await open({ init: `localStorage.setItem('drylay.v1', ${JSON.stringify(JSON.stringify({ graph: saved }))})` });
+      assert.equal(await hint(returning), null, 'a returning visitor with a draft sees no hint');
+    },
+  },
+];

@@ -17,7 +17,7 @@ const { createResults } = require('./results.js');
 const edition = require('../edition.js');
 const { draftStore } = require('./storage.js');
 const { createCaseCatalog } = require('./cases.js');
-const { shortcutOf, keysOf } = require('./shortcuts.js');
+const { shortcutOf, shortcutRows, keysOf } = require('./shortcuts.js');
 // The data block build.js writes from cases/; see ui/case-pack.js.
 const cases = createCaseCatalog(JSON.parse(document.querySelector('#case-data').textContent));
 
@@ -95,6 +95,8 @@ const query = new URL(location.href).searchParams;
 const caseLink = query.has('case') ? { slug: query.get('case'), variant: query.get('variant') || 'a' } : null;
 let initial = template('gateway', narrow() ? 'v' : 'h');
 let startMessage = '';
+// A first visit: this installation has no saved draft yet. The page then shows how to start, at Run.
+const firstVisit = drafts.read() == null;
 try {
   const link = await share.read(location.hash);
   const draft = link ? link.graph : history.state?.drylaySharedDraft;
@@ -202,7 +204,23 @@ function renderHistoryButtons() {
 }
 $('#undo').addEventListener('click', undo);
 $('#redo').addEventListener('click', redo);
+function openKeys() {
+  $('#keys-list').innerHTML = shortcutRows(MAC).map((r) => `<tr><td>${esc(r.keys)}</td><td>${esc(r.text)}</td></tr>`).join('');
+  if (!$('#dlg-keys').open) $('#dlg-keys').showModal();
+}
 
+/* ---------- the first-visit hint ---------- */
+// Shown on a first visit while the diagram can run and has not run yet; the first run or its close button ends it.
+let runHint = firstVisit;
+function renderRunHint() {
+  const runnable = session.graph.nodes.some((n) => kindOf(n.type) === 'source') && !unresolvedTraceSources(session.graph).length;
+  const show = runHint && runnable && !session.running && session.sim.t === 0;
+  $('#run-hint').hidden = !show;
+  $('#run').classList.toggle('nudge', show);
+  if (show) format.setText($('#run-hint span'), tr('Press Run or Space to start the simulation. Then select a node and try Take node down.',
+    'Нажмите «Пуск» или пробел, чтобы запустить симуляцию. Потом выберите узел и нажмите «Уронить узел».'));
+}
+$('#run-hint button').addEventListener('click', () => { runHint = false; renderRunHint(); });
 function renderLive(force) {
   const started = session.sim.t > 0;
   $('#stage').classList.toggle('paused', !session.running); document.body.classList.toggle('started', started);
@@ -266,11 +284,13 @@ function renderRunButton() {
 }
 function setRunning(v) {
   if (v && traceFilesBlock()) return;
+  if (v) runHint = false;
   const { busy, target, stopped } = session.fast, hadJob = busy || target !== 0 || stopped;
   session.setRunning(v);
   // A busy job ends and the run it would have replaced is shown again.
   if (hadJob) { results.renderFastProgress(); inspector.renderChaos(); }
   renderRunButton();
+  renderRunHint();
   if (v && !session.graph.nodes.some((n) => kindOf(n.type) === 'source')) toast(tr('Add a Client node to generate traffic.', 'На схеме нет клиента, поэтому запросов не будет. Добавьте узел «Клиент».'));
   renderLive(true);
 }
@@ -292,6 +312,7 @@ menu.addEventListener('click', (ev) => {
     if (prev.nodes.length) toast(() => tr('Diagram replaced', 'Схема заменена'), () => tr('Undo', 'Вернуть прежнюю'), () => undoUntil(step));
   } else if (b.dataset.dlg === 'json') openJSON();
   else if (b.dataset.dlg === 'model') $('#dlg-model').showModal();
+  else if (b.dataset.dlg === 'keys') openKeys();
   else if (b.dataset.stand != null) select({ kind: 'stand' });
 });
 document.addEventListener('pointerdown', (ev) => { if (menu.open && !menu.contains(ev.target)) menu.open = false; });
@@ -341,6 +362,8 @@ function refreshUILocale() {
   inspector.renderPalette();
   renderRunButton();
   renderHistoryButtons();
+  renderRunHint();
+  if ($('#dlg-keys').open) openKeys();
   diagram.renderNodes();
   diagram.renderEdges();
   inspector.render();
@@ -360,6 +383,7 @@ document.addEventListener('keydown', (ev) => {
   else if (action === 'run' && tag !== 'button' && tag !== 'summary' && tag !== 'a') { ev.preventDefault(); setRunning(!session.running); }
   else if (action === 'duplicate' && sel) { ev.preventDefault(); diagram.duplicate(); }
   else if (action === 'undo' || action === 'redo') { ev.preventDefault(); session.sealEdit(); (action === 'undo' ? undo : redo)(); }
+  else if (action === 'help') { ev.preventDefault(); openKeys(); }
 });
 
 const languageButton = $('#language');
@@ -438,7 +462,7 @@ $('#share-json').addEventListener('click', () => { $('#dlg-share').close(); open
 window.addEventListener('hashchange', () => { clearTimeout(saveT); saveT = 0; location.reload(); });
 
 /* ---------- запуск ---------- */
-renderCaseMenu(); renderHistoryButtons();
+renderCaseMenu(); renderHistoryButtons(); renderRunHint();
 diagram.renderNodes(); diagram.renderEdges(); inspector.render(); diagram.fit(); renderLive(true);
 if (rejected) toast(() => (startMessage ? startMessage + ' ' : '') + rejectedText(), showRejectedLabel, showRejected);
 else if (startMessage) toast(startMessage);
