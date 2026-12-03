@@ -265,7 +265,8 @@ export const checks = [
       assert.deepEqual(requests.filter((u) => new URL(u).origin !== origin), [], 'no request outside the page origin');
       if (target.name === 'file') assert.deepEqual(requests, [], 'a page from disk makes no request at all');
       const links = await page.evaluate(() => [...document.querySelectorAll('link')].map((l) => `${l.rel} ${l.href}`));
-      assert.deepEqual(links, [], 'no stylesheet, preconnect or dns-prefetch link');
+      // The tab icon is drawn from an inline SVG; any link with an address would be a request.
+      assert.deepEqual(links.filter((l) => !/^icon data:image\/svg\+xml,/.test(l)), [], 'no stylesheet, preconnect, dns-prefetch or icon address');
       // The recorder is live: the official page served over HTTP asks the font host and nothing else outside.
       const official = await open();
       await official.page.waitForTimeout(300);

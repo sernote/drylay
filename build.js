@@ -246,6 +246,9 @@ function sourceEdition(root, opt) {
 
 // The official page may load its web font from the network. Every other edition uses the system font stack.
 const WEB_FONT = /<!--web-font-->\n([\s\S]*?)<!--\/web-font-->\n/;
+// The link preview of the official site: its address and preview image. Another edition is served elsewhere, so its
+// page keeps the description and icon but names no outside host.
+const SHARE_PREVIEW = /<!--share-preview-->\n([\s\S]*?)<!--\/share-preview-->\n/;
 
 // The two generated files, in memory: {'edition.js': text, '<name>.html': text}.
 function generate(root, opt = {}) {
@@ -253,10 +256,16 @@ function generate(root, opt = {}) {
   const pkg = JSON.parse(read('package.json')), config = sourceEdition(root, opt.forPack ? undefined : opt);
   const edition = editionModule(config);
   const shell = read('ui/shell.html');
-  if (!WEB_FONT.test(shell)) throw new Error('ui/shell.html has no <!--web-font--> block.');
+  for (const [name, block] of [['web-font', WEB_FONT], ['share-preview', SHARE_PREVIEW]]) {
+    if (!block.test(shell)) throw new Error(`ui/shell.html has no <!--${name}--> block.`);
+  }
   if (!shell.includes('/*CASES*/')) throw new Error('ui/shell.html has no /*CASES*/ block.');
+  // The optional blocks of the official edition are cut from the shell before any case data, style or script is put
+  // in, so none of that text can be taken for a block marker.
+  const official = config.editionId === OFFICIAL_EDITION;
   const html = shell
-    .replace(WEB_FONT, (_, font) => (config.editionId === OFFICIAL_EDITION ? font : ''))
+    .replace(SHARE_PREVIEW, (_, preview) => (official ? preview : ''))
+    .replace(WEB_FONT, (_, font) => (official ? font : ''))
     .replace('/*CSS*/', () => read('ui/style.css'))
     // The bundled cases, read from cases/ by this build: the page opens them without reading files.
     .replace('/*CASES*/', () => caseJSON(root))
