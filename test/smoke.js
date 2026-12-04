@@ -35,12 +35,15 @@ ok('CLI language and bundled case lookup outside the project', () => {
   }
   // From a folder beside a checkout the shorter relative path, computed on real paths, is the one shown. A process
   // reports its working directory as a real path, while the script path it started with can pass through a link, as
-  // the temporary folder does on macOS. Two empty folders stand in for the checkout and its neighbour.
-  const parent = tmp();
+  // the temporary folder does on macOS. Two empty folders stand in for the checkout and its neighbour, and a link made
+  // here (a junction, which Windows allows without extra rights) leads to the checkout on any system.
+  const parent = fs.realpathSync(tmp());
   try {
     for (const dir of ['checkout', 'beside']) fs.mkdirSync(path.join(parent, dir));
-    const script = path.join(parent, 'checkout', 'cli.js');
-    assert.strictEqual(invocation({ argv1: script, mainFile: script, script, cwd: fs.realpathSync(path.join(parent, 'beside')) }), 'node ../checkout/cli.js');
+    const script = path.join(parent, 'checkout', 'cli.js'), link = path.join(parent, 'link');
+    fs.symlinkSync(path.join(parent, 'checkout'), link, 'junction');
+    assert.strictEqual(invocation({ argv1: path.join(link, 'cli.js'), mainFile: script, script, cwd: path.join(parent, 'beside') }),
+      'node ' + path.join('..', 'checkout', 'cli.js'));
   } finally { fs.rmSync(parent, { recursive: true, force: true }); }
   for (const lang of ['en', 'ru']) {
     // A hint names the command that works from the directory it was run in: the script by its path elsewhere.
