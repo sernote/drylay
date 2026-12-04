@@ -113,13 +113,17 @@ function createGraphView(ctx) {
     <text class="st stx" x="11" y="40"></text>${extra}${port}`;
   }
   const nodeEl = (id) => gNodes.querySelector(`.node[data-id="${CSS.escape(id)}"]`);
-  // The name line: the whole name, at a slightly smaller size if that makes it fit, else shortened with an ellipsis. A
-  // shortened name stays whole in the card's hover title; the accessible label always holds it.
+  // The name line: the whole name, at a slightly smaller size if that makes it fit, then with glyphs drawn up to a
+  // quarter narrower, as a system font without a condensed cut needs; else shortened with an ellipsis. A shortened name
+  // stays whole in the card's hover title; the accessible label always holds it.
   function fitName(n) {
     const el = nodeEl(n.id), t = el && el.querySelector('.nm'); if (!t || !t.getComputedTextLength) return;
-    let s = n.name, size = 14.5; t.textContent = s; t.style.fontSize = '';
-    while (size > 12.5 && t.getComputedTextLength() > W - 46) { size -= 0.5; t.style.fontSize = size + 'px'; }
-    while (s.length > 3 && t.getComputedTextLength() > W - 46) { s = s.slice(0, -1); t.textContent = s.trimEnd() + '…'; }
+    const room = W - 46;
+    let s = n.name, size = 14.5; t.textContent = s; t.style.fontSize = ''; t.removeAttribute('textLength'); t.removeAttribute('lengthAdjust');
+    while (size > 12.5 && t.getComputedTextLength() > room) { size -= 0.5; t.style.fontSize = size + 'px'; }
+    const full = t.getComputedTextLength();
+    if (full > room && full * 0.75 <= room) { t.setAttribute('textLength', room); t.setAttribute('lengthAdjust', 'spacingAndGlyphs'); }
+    else while (s.length > 3 && t.getComputedTextLength() > room) { s = s.slice(0, -1); t.textContent = s.trimEnd() + '…'; }
     el.setAttribute('aria-label', TYPES[n.type].label + ' ' + n.name);
     let tip = [...el.children].find((c) => c.tagName === 'title');
     if (s === n.name) tip?.remove();
