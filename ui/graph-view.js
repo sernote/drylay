@@ -26,6 +26,21 @@ function roleLabel(role) {
   }
 }
 
+// An LLM card is marked while one resource has been this busy over the last few seconds.
+const BOUND_AT = 0.85;
+// The mark of a card held back by its slots or its prefill, and its explanation for hover and assistive technology.
+function boundText(kind) {
+  if (kind === 'prefill') return [tr('prefill bound', 'упор: prefill'), message(
+    'Prefill bound: prefill has been at least {0} busy over the last few seconds. New prompts may wait for prefill before generation starts.',
+    'Упор в prefill: последние секунды prefill занят не меньше чем на {0}. Новые промпты могут ждать prefill, прежде чем начнётся генерация.',
+    percent(BOUND_AT * 100))];
+  if (kind === 'slot') return [tr('slot bound', 'упор: слоты'), message(
+    'Slot bound: at least {0} of decode slots have been busy over the last few seconds. New requests may wait in the queue for a free slot.',
+    'Упор в слоты: последние секунды заняты не меньше {0} слотов decode. Новые запросы могут ждать свободный слот в очереди.',
+    percent(BOUND_AT * 100))];
+  return ['', ''];
+}
+
 // The status line of a card before the run starts: what the node is set to do.
 function idleText(n) {
   if (typeof n.trace === 'string') return traceFileStatus();
@@ -64,7 +79,8 @@ function liveText(n, r, t) {
 }
 
 // ctx: session; selected() → {kind:'node'|'edge', id} | {kind:'stand'} | null; select(s); forget(): drop the selection
-// without redrawing; renderInspector(); renderLive(force); save(); toast(text).
+// without redrawing; renderInspector(); renderLive(force); save(); toast(text, action, fn); undoUntil(step): undoes a
+// step of the session's history and the steps after it.
 function createGraphView(ctx) {
   const { session } = ctx;
   const $ = (s) => document.querySelector(s);
@@ -83,8 +99,8 @@ function createGraphView(ctx) {
       const cells = Math.min(32, Math.max(1, Math.round(n.p.maxSeqs))); let c = '';
       for (let i = 0; i < cells; i++) c += `<rect class="cell" x="${(i % 16) * 10}" y="${Math.floor(i / 16) * 10}" width="8" height="8" rx="1"/>`;
       extra = `<g class="slots" transform="translate(11,49)">${c}</g>
-      <rect class="bar-bg" x="11" y="77" width="96" height="5" rx="2.5"/><rect class="bar cachebar" x="11" y="77" width="0" height="5" rx="2.5"/>
-      <text class="st cachetx" x="113" y="83"></text><text class="st" x="11" y="96">${tr('cache', 'кэш')}</text><text class="st bindtx" x="${W - 11}" y="96" text-anchor="end"></text>`;
+      <rect class="bar-bg cachebg" x="11" y="77" width="96" height="5" rx="2.5"/><rect class="bar cachebar" x="11" y="77" width="0" height="5" rx="2.5"/>
+      <text class="st cachetx" x="${W - 11}" y="83" text-anchor="end"></text><text class="st" x="11" y="96">${tr('cache', 'кэш')}</text><g class="bind"><title></title><text class="st bindtx" x="${W - 11}" y="96" text-anchor="end"></text></g>`;
     } else if (SVC(n.type)) {
       extra = `<rect class="bar-bg" x="11" y="49" width="${W - 22}" height="4" rx="2"/><rect class="bar loadbar" x="11" y="49" width="0" height="4" rx="2"/>`;
     }
@@ -97,10 +113,29 @@ function createGraphView(ctx) {
     <text class="st stx" x="11" y="40"></text>${extra}${port}`;
   }
   const nodeEl = (id) => gNodes.querySelector(`.node[data-id="${CSS.escape(id)}"]`);
+  // The name line: the whole name, at a slightly smaller size if that makes it fit, else shortened with an ellipsis. A
+  // shortened name stays whole in the card's hover title; the accessible label always holds it.
   function fitName(n) {
     const el = nodeEl(n.id), t = el && el.querySelector('.nm'); if (!t || !t.getComputedTextLength) return;
-    let s = n.name; t.textContent = s;
+    let s = n.name, size = 14.5; t.textContent = s; t.style.fontSize = '';
+    while (size > 12.5 && t.getComputedTextLength() > W - 46) { size -= 0.5; t.style.fontSize = size + 'px'; }
     while (s.length > 3 && t.getComputedTextLength() > W - 46) { s = s.slice(0, -1); t.textContent = s.trimEnd() + '…'; }
+    el.setAttribute('aria-label', TYPES[n.type].label + ' ' + n.name);
+    let tip = [...el.children].find((c) => c.tagName === 'title');
+    if (s === n.name) tip?.remove();
+    else {
+      if (!tip) { tip = document.createElementNS('http://www.w3.org/2000/svg', 'title'); el.prepend(tip); }
+      tip.textContent = n.name;
+    }
+    fitCacheRow(el);
+  }
+  // The cache bar of an LLM card ends where the widest hit rate (100 %) would begin in the current font and language,
+  // so the hit rate, aligned to the right padding, never leaves the card or covers the bar.
+  function fitCacheRow(el) {
+    const t = el.querySelector('.cachetx'); if (!t) return;
+    const shown = t.textContent; t.textContent = tr('hit ', 'попад. ') + pct(1);
+    const widest = t.getComputedTextLength(); t.textContent = shown;
+    el.querySelector('.cachebg').setAttribute('width', Math.max(40, Math.min(96, Math.floor(W - 22 - 4 - widest))));
   }
   function renderNodes() {
     const G = graph();
@@ -229,6 +264,10 @@ function createGraphView(ctx) {
       else g.edges = g.edges.filter((e) => e.id !== sel.id);
     });
     ctx.forget(); renderNodes(); renderEdges(); ctx.renderInspector(); ctx.save();
+    // A deletion can take calls with it: the toast offers the way back as well as Ctrl+Z.
+    const step = session.lastStep;
+    ctx.toast(() => (sel.kind === 'node' ? tr('Node deleted with its calls', 'Узел удалён вместе с вызовами') : tr('Call deleted', 'Вызов удалён')),
+      () => tr('Undo', 'Отменить'), () => ctx.undoUntil(step));
   }
   function duplicate() {
     const sel = ctx.selected(), n = sel && sel.kind === 'node' && nodeById(sel.id); if (!n) return;
@@ -287,8 +326,9 @@ function createGraphView(ctx) {
       view.x = mode.vx + ev.clientX - mode.sx; view.y = mode.vy + ev.clientY - mode.sy; applyView();
     } else if (mode.type === 'drag') {
       if (!mode.moved && Math.abs(ev.clientX - mode.sx) + Math.abs(ev.clientY - mode.sy) < 5) return;
-      // The position is an input: a fast-forward is cancelled before the card first moves.
-      if (!mode.moved) session.cancelReplay();
+      // The position is an input: a fast-forward is cancelled before the card first moves. The drag is one undo step
+      // from where the card was.
+      if (!mode.moved) { mode.before = session.snapshot(); session.cancelReplay(); }
       mode.moved = true;
       // The card follows the pointer; the run takes the new call order when the drag ends.
       const n = nodeById(mode.id), w = toWorld(ev.clientX, ev.clientY); if (!n) return;
@@ -309,7 +349,7 @@ function createGraphView(ctx) {
     if (m.type === 'pinch') { if (ptrs.size < 2) mode = null; return; }
     mode = null;
     if (m.type === 'pan' && !m.moved) { if (linkFrom) setLink(null); else if (ctx.selected()) ctx.select(null); }
-    if (m.type === 'drag' && m.moved) { session.editInputs(() => {}); renderEdges(); ctx.renderLive(true); ctx.save(); }
+    if (m.type === 'drag' && m.moved) { session.editInputs(() => {}, { before: m.before }); renderEdges(); ctx.renderLive(true); ctx.save(); }
     if (m.type === 'link') {
       draft.setAttribute('d', ''); document.querySelectorAll('.node.target').forEach((el) => el.classList.remove('target'));
       const over = document.elementFromPoint(ev.clientX, ev.clientY), tn = over && over.closest && over.closest('.node');
@@ -345,9 +385,13 @@ function createGraphView(ctx) {
         const key = dc + '/' + bc + '/' + pc;
         if (n._c !== key || force) { n._c = key; cells.forEach((c, i) => c.setAttribute('class', 'cell' + (i < dc ? ' dec' : i < dc + bc ? ' bat' : i < dc + bc + pc ? ' pre' : ''))); }
         const top = Math.max(r.eSlot, r.ePre);
-        setText(el.querySelector('.bindtx'), !r.down && !r.asleep && top >= 0.85 ? (r.ePre > r.eSlot ? tr('prefill bound', 'упор: prefill') : tr('slot bound', 'упор: слоты')) : '');
+        const [mark, why] = boundText(!r.down && !r.asleep && top >= BOUND_AT ? (r.ePre > r.eSlot ? 'prefill' : 'slot') : '');
+        setText(el.querySelector('.bindtx'), mark); setText(el.querySelector('.bind > title'), why);
+        if (!why) el.removeAttribute('aria-description');
+        else if (el.getAttribute('aria-description') !== why) el.setAttribute('aria-description', why);
         const cap = n.p.cacheK * 1000;
-        el.querySelector('.cachebar').setAttribute('width', cap > 0 ? Math.min(96, 96 * r.cacheUsed / cap) : 0);
+        const track = +el.querySelector('.cachebg').getAttribute('width');
+        el.querySelector('.cachebar').setAttribute('width', cap > 0 ? Math.min(track, track * r.cacheUsed / cap) : 0);
         setText(el.querySelector('.cachetx'), !r.down && !loading && !r.asleep && r.sPrompt > 1 ? tr('hit ', 'попад. ') + pct(r.sCached / r.sPrompt) : '');
       } else if (k === 'service') {
         el.querySelector('.loadbar').setAttribute('width', Math.min(1, r.busy / Math.max(1, n.p.conc)) * (W - 22));

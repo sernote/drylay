@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Open the simulator
+    url: https://drylay.tech/
+    about: Try a scenario in the browser before you report.
+  - name: Model assumptions
+    url: https://github.com/sernote/drylay/blob/main/docs/MODEL.md
+    about: How the simulator models queues, batching, caches and cost.
+  - name: Scenario schema
+    url: https://github.com/sernote/drylay/blob/main/docs/SCHEMA.md
+    about: Every node type and parameter.

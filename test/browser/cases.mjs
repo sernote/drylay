@@ -1,0 +1,340 @@
+// Suite "cases": the bundled cases open from the Scenario menu and from ?case=<slug> links, in both languages, from
+// disk with the network off and over HTTP. A case is a link: it never replaces the saved draft. Its edits belong to its
+// history entry, like an edited share link, and "Return to my diagram" brings the draft back. A share link wins over a
+// case, an unknown case says so and opens the draft.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+
+const require = createRequire(import.meta.url);
+const repo = path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..');
+const i18n = require('../../i18n.js');
+const { readCases } = require('../../ui/case-pack.js');
+const { createCaseCatalog } = require('../../ui/cases.js');
+const { inspectDocument, exportScenario } = require('../../scenario/document.js');
+const { registry } = require('../../nodes/index.js');
+
+const catalog = createCaseCatalog(readCases(repo));
+// What the editor exports right after it opens a document: the document read by the scenario rules and written back.
+const opened = (doc) => exportScenario(inspectDocument(doc, registry).graph);
+const inLang = (lang, f) => { i18n.set(lang); try { return f(); } finally { i18n.set('en'); } };
+
+const ready = (page) => page.waitForFunction(() => window.__drylay && !document.body.inert);
+async function exported(page) {
+  await page.locator('#menu summary').click();
+  await page.locator('[data-dlg="json"]').click();
+  const text = await page.locator('#json').inputValue();
+  await page.locator('#dlg-json [data-close]').click();
+  await page.locator('#dlg-json').waitFor({ state: 'hidden' });
+  return JSON.parse(text);
+}
+const draft = (page) => page.evaluate(() => localStorage.getItem('drylay.v1'));
+async function rename(page, name) {
+  await page.evaluate(() => window.__drylay.select({ kind: 'node', id: window.__drylay.G.nodes[0].id }));
+  await page.locator('#insp [data-name]').fill(name);
+  await page.evaluate(() => window.__drylay.select(null));
+}
+// A link with the scenario in its fragment, written without compression as an old editor wrote it.
+const shareHash = (graph) => '#s=1j.' + Buffer.from(JSON.stringify(graph)).toString('base64url');
+const menuCases = (page) => page.evaluate(() => [...document.querySelectorAll('#case-menu a')].map((a) => ({ slug: a.dataset.case, text: a.textContent, href: a.getAttribute('href') })));
+async function navigate(page, action) {
+  await Promise.all([page.waitForEvent('load'), action()]);
+  await ready(page);
+}
+const caseParam = (page) => page.evaluate(() => new URL(location.href).searchParams.get('case'));
+// What the page says about the open case: the card's heading, the variant it marks as current and whether it says the
+// case was changed, the case the Scenario menu marks as current, and the case the history entry keeps for a reload.
+const caseState = (page) => page.evaluate(() => {
+  const el = document.querySelector('#insp .case-card');
+  return {
+    card: el ? el.querySelector('h3').textContent : null,
+    current: el?.querySelector('.variants [aria-current]')?.textContent ?? null,
+    changed: !!el && /You changed this case/.test(el.textContent),
+    menu: document.querySelector('#case-menu [aria-current]')?.dataset.case ?? null,
+    entry: history.state?.drylayCase ?? null,
+  };
+});
+const noCase = { card: null, current: null, changed: false, menu: null, entry: null };
+async function chooseTemplate(page, name) {
+  await page.locator('#menu summary').click();
+  await page.locator(`#menu [data-tpl="${name}"]`).click();
+}
+async function importJSON(page, doc) {
+  await page.locator('#menu summary').click();
+  await page.locator('[data-dlg="json"]').click();
+  await page.locator('#json').fill(JSON.stringify(doc));
+  await page.locator('#json-load').click();
+  await page.locator('#dlg-json').waitFor({ state: 'hidden' });
+}
+const addNode = async (page) => { await page.locator('#pal [data-type="service"]').click(); await page.locator('#cv').click({ position: { x: 5, y: 5 } }); };
+
+export const checks = [
+  {
+    name: 'the Scenario menu lists every bundled case in English and Russian as a link to ?case=<slug>',
+    async run({ open }) {
+      const { page } = await open();
+      for (const lang of ['en', 'ru']) {
+        if (lang === 'ru') await page.locator('#language').click();
+        await page.locator('#menu summary').click();
+        const want = inLang(lang, () => catalog.list());
+        assert.equal(want.length, 8);
+        assert.deepEqual(await menuCases(page), want.map((c) => ({ slug: c.slug, text: c.title, href: `?case=${c.slug}` })));
+        assert.equal(await page.locator('#case-menu a').first().isVisible(), true);
+        await page.locator('#menu summary').click();
+      }
+    },
+  },
+  {
+    name: 'a case from the menu opens its scenario as a link: the draft stays, edits stay in the tab, Return to my diagram brings the draft back',
+    async run({ open }) {
+      const { page } = await open();
+      await rename(page, 'Mine Ω');
+      await page.waitForFunction(() => /Mine Ω/.test(localStorage.getItem('drylay.v1') || ''));
+      const mine = await draft(page);
+      await page.locator('#menu summary').click();
+      await navigate(page, () => page.locator('#case-menu a[data-case="timestamp-in-prompt"]').click());
+      assert.equal(await caseParam(page), 'timestamp-in-prompt');
+      assert.deepEqual(await exported(page), opened(catalog.document('timestamp-in-prompt')));
+      assert.equal(await page.locator('#my-diagram').getAttribute('hidden'), null, 'the way back is offered');
+      await rename(page, 'Case edit Ω');
+      await page.waitForTimeout(500);
+      assert.equal(await draft(page), mine, 'an edited case does not replace the draft');
+      await navigate(page, () => page.reload());
+      assert.equal((await exported(page)).nodes[0].name, 'Case edit Ω', 'the edit belongs to this tab entry');
+      await page.locator('#menu summary').click();
+      await navigate(page, () => page.locator('#my-diagram').click());
+      assert.equal(await caseParam(page), null);
+      assert.equal((await exported(page)).nodes[0].name, 'Mine Ω');
+      assert.equal(await draft(page), mine);
+    },
+  },
+  {
+    // Chromium drops a history.replaceState made while the page unloads for a reload, so a committed change must reach
+    // the history entry when it is made, not at pagehide.
+    name: 'an undo in an edited case is kept by a reload made right after it, and the saved draft stays as it was',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=timestamp-in-prompt&lang=en' });
+      const original = opened(catalog.document('timestamp-in-prompt'));
+      assert.equal(original.nodes.length, 6);
+      const mine = await draft(page);
+      await page.locator('#pal [data-type="service"]').click();
+      await page.waitForFunction(() => history.state?.drylayCase?.edited === true && history.state.drylaySharedDraft.nodes.length === 7);
+      await page.locator('#cv').click({ position: { x: 5, y: 5 } });
+      await page.keyboard.press('Control+z');
+      assert.equal(await page.evaluate(() => window.__drylay.G.nodes.length), 6, 'the undo restored the case in the page');
+      await navigate(page, () => page.reload());
+      assert.deepEqual(await exported(page), original, 'the reload shows the undone case, not the edit before it');
+      await page.keyboard.press('Control+Shift+z');
+      assert.equal(await page.evaluate(() => window.__drylay.G.nodes.length), 6, 'the reload starts a new undo history');
+      await page.locator('#pal [data-type="service"]').click();
+      await navigate(page, () => page.reload());
+      assert.equal((await exported(page)).nodes.length, 7, 'a node added right before a reload is kept');
+      assert.equal(await draft(page), mine, 'the saved draft never holds the case');
+    },
+  },
+  {
+    name: 'a case undone to its original shows its variant as current again, in the page, after a reload and in Russian',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=timestamp-in-prompt&lang=en' });
+      const copy = catalog.copy('timestamp-in-prompt'), ru = inLang('ru', () => catalog.copy('timestamp-in-prompt'));
+      // The variant the card marks as current, and whether it says the case was changed.
+      const card = () => page.evaluate(() => {
+        const el = document.querySelector('#insp .case-card');
+        return { current: el.querySelector('.variants [aria-current]')?.textContent ?? null, changed: /You changed this case|Вы изменили кейс/.test(el.textContent) };
+      });
+      const original = { current: `A: ${copy.variants.a}`, changed: false }, changed = { current: null, changed: true };
+      assert.deepEqual(await card(), original);
+      await page.locator('#pal [data-type="service"]').click();
+      await page.locator('#cv').click({ position: { x: 5, y: 5 } });
+      assert.deepEqual(await card(), changed, 'an added node changes the case');
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await card(), original, 'the exact undo is variant A again');
+      assert.equal(await page.evaluate(() => history.state.drylayCase.edited), false);
+      await page.waitForTimeout(430);
+      await navigate(page, () => page.reload());
+      assert.deepEqual(await card(), original, 'and after a reload');
+      await page.locator('#language').click();
+      assert.deepEqual(await card(), { current: `A: ${ru.variants.a}`, changed: false }, 'and in Russian');
+      await page.locator('#language').click();
+      // A field typed back to its value leaves the case as it was; any other value changes it.
+      const name = await page.evaluate(() => window.__drylay.G.nodes[0].name);
+      await page.evaluate(() => window.__drylay.select({ kind: 'node', id: window.__drylay.G.nodes[0].id }));
+      await page.locator('#insp [data-name]').fill(name + ' Ω');
+      await page.waitForFunction(() => history.state.drylayCase.edited === true);
+      await page.locator('#insp [data-name]').fill(name);
+      await page.waitForFunction(() => history.state.drylayCase.edited === false);
+      await page.evaluate(() => window.__drylay.select(null));
+      assert.deepEqual(await card(), original, 'a name typed back is the original');
+      await page.locator('#pal [data-type="service"]').click();
+      await page.locator('#cv').click({ position: { x: 5, y: 5 } });
+      await page.keyboard.press('Control+z');
+      await page.keyboard.press('Control+Shift+z');
+      assert.deepEqual(await card(), changed, 'the redo is the edit again');
+      await navigate(page, () => page.reload());
+      assert.deepEqual(await card(), changed, 'and stays one after a reload');
+      assert.equal((await exported(page)).nodes.length, 7);
+    },
+  },
+  {
+    name: 'a case replaced by a template is no longer current, and the toast, Ctrl+Z and Redo move its case in and out with the diagram, across a reload',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=timestamp-in-prompt&variant=b' });
+      const mine = await draft(page), copy = catalog.copy('timestamp-in-prompt');
+      const caseB = { card: `Case: ${copy.title}`, current: `B: ${copy.variants.b}`, changed: false, menu: 'timestamp-in-prompt', entry: { slug: 'timestamp-in-prompt', variant: 'b', edited: false } };
+      assert.deepEqual(await caseState(page), caseB);
+      await chooseTemplate(page, 'gateway');
+      assert.deepEqual(await caseState(page), noCase, 'the template is not the case');
+      // An edit after the replacement: the toast takes it back with the replacement.
+      await addNode(page);
+      await page.locator('#toast button').click();
+      assert.deepEqual(await exported(page), opened(catalog.document('timestamp-in-prompt', 'b')));
+      assert.deepEqual(await caseState(page), caseB, 'the toast brings the case back');
+      await navigate(page, () => page.reload());
+      assert.deepEqual(await caseState(page), caseB, 'and a reload keeps it');
+      await chooseTemplate(page, 'rag');
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await caseState(page), caseB, 'Ctrl+Z brings the case back');
+      await page.keyboard.press('Control+Shift+z');
+      assert.deepEqual(await caseState(page), noCase, 'the redo is the template again');
+      await navigate(page, () => page.reload());
+      assert.deepEqual(await caseState(page), noCase, 'and a reload keeps the template');
+      assert.equal(await draft(page), mine, 'the saved draft never holds the case or the template');
+    },
+  },
+  {
+    name: 'an edited case replaced by a template and then by its own JSON comes back step by step as the edited case, then as its variant',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=timestamp-in-prompt' });
+      const copy = catalog.copy('timestamp-in-prompt'), slug = 'timestamp-in-prompt';
+      const caseA = { card: `Case: ${copy.title}`, current: `A: ${copy.variants.a}`, changed: false, menu: slug, entry: { slug, variant: 'a', edited: false } };
+      const edited = { ...caseA, current: null, changed: true, entry: { slug, variant: 'a', edited: true } };
+      await addNode(page);
+      assert.deepEqual(await caseState(page), edited);
+      await chooseTemplate(page, 'rag');
+      // A JSON that reads exactly like the case's variant is still an import: the editor does not guess where it came from.
+      await importJSON(page, catalog.document(slug));
+      assert.deepEqual(await exported(page), opened(catalog.document(slug)));
+      assert.deepEqual(await caseState(page), noCase, 'an import is not the case');
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await caseState(page), noCase, 'one undo is the template');
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await caseState(page), edited, 'two undos are the edited case');
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await caseState(page), caseA, 'three undos are its variant');
+      await page.keyboard.press('Control+Shift+z');
+      assert.deepEqual(await caseState(page), edited, 'redo is the edited case');
+      await page.keyboard.press('Control+Shift+z');
+      assert.deepEqual(await caseState(page), noCase, 'and then the template');
+      await page.keyboard.press('Control+Shift+z');
+      assert.deepEqual(await caseState(page), noCase, 'and then the import');
+    },
+  },
+  {
+    name: 'after a language switch the case links ask for the new language, and the menu, a variant, a reload and Return to my diagram keep the language chosen',
+    async run({ open }) {
+      const lang = (page) => page.evaluate(() => document.documentElement.lang);
+      for (const [start, next] of [['ru', 'en'], ['en', 'ru']]) {
+        const { page } = await open({ hash: `?lang=${start}&case=timestamp-in-prompt` });
+        assert.equal(await lang(page), start);
+        await page.locator('#language').click();
+        assert.equal(await lang(page), next);
+        const want = inLang(next, () => catalog.list()).map((c) => ({ slug: c.slug, text: c.title, href: `?lang=${next}&case=${c.slug}` }));
+        assert.deepEqual(await menuCases(page), want, `${start} → ${next}: the menu links ask for ${next}`);
+        const variant = page.locator('#insp .case-card .variants a');
+        assert.equal(await variant.getAttribute('href'), `?lang=${next}&case=timestamp-in-prompt&variant=b`);
+        await navigate(page, () => variant.click());
+        assert.deepEqual([await lang(page), await page.evaluate(() => location.search)], [next, `?lang=${next}&case=timestamp-in-prompt&variant=b`], 'variant B opens in the new language');
+        await page.locator('#menu summary').click();
+        await navigate(page, () => page.locator('#case-menu a[data-case="percentiles-keep-outcomes"]').click());
+        assert.equal(await lang(page), next, 'a case from the menu opens in it');
+        await navigate(page, () => page.reload());
+        assert.equal(await lang(page), next, 'and a reload keeps it');
+        // Switched back: from disk the address keeps naming the language it was opened in.
+        await page.locator('#language').click();
+        await page.locator('#menu summary').click();
+        await navigate(page, () => page.locator('#my-diagram').click());
+        assert.deepEqual([await lang(page), await caseParam(page)], [start, null], 'Return to my diagram keeps the language chosen last');
+      }
+    },
+  },
+  {
+    name: 'a case link from an address without ?lang= stays without it, and the language chosen on the page still holds after it',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=timestamp-in-prompt' });
+      await page.locator('#language').click();
+      assert.equal(await page.evaluate(() => document.documentElement.lang), 'ru');
+      assert.equal(await page.locator('#insp .case-card .variants a').getAttribute('href'), '?case=timestamp-in-prompt&variant=b');
+      await page.locator('#menu summary').click();
+      const link = page.locator('#case-menu a[data-case="percentiles-keep-outcomes"]');
+      assert.equal(await link.getAttribute('href'), '?case=percentiles-keep-outcomes');
+      await navigate(page, () => link.click());
+      assert.equal(await page.evaluate(() => document.documentElement.lang), 'ru');
+    },
+  },
+  {
+    name: 'a held Ctrl+Z writes the history entry once at its first press and once after its last repeat',
+    async run({ open }) {
+      const init = `{ const replace = history.replaceState; window.__writes = 0; history.replaceState = function (...a) { window.__writes++; return replace.apply(this, a); }; }`;
+      const { page } = await open({ hash: '?case=timestamp-in-prompt&lang=en', init });
+      for (let i = 0; i < 6; i++) await page.locator('#pal [data-type="service"]').click();
+      await page.locator('#cv').click({ position: { x: 5, y: 5 } });
+      const before = await page.evaluate(() => window.__writes);
+      await page.keyboard.down('Control');
+      for (let i = 0; i < 6; i++) await page.keyboard.down('z');
+      await page.keyboard.up('z');
+      await page.keyboard.up('Control');
+      assert.equal(await page.evaluate(() => window.__drylay.G.nodes.length), 6, 'the held key undid every added node');
+      assert.equal(await page.evaluate(() => window.__writes) - before, 1, 'the repeats wait for a pause');
+      await page.waitForFunction(() => history.state.drylaySharedDraft.nodes.length === 6);
+      assert.equal(await page.evaluate(() => window.__writes) - before, 2, 'the last repeat is saved after the pause');
+    },
+  },
+  {
+    name: 'a deep link opens either variant; the run summary names the case, its question, both variants and the CLI check',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=timestamp-in-prompt&variant=b' });
+      assert.deepEqual(await exported(page), opened(catalog.document('timestamp-in-prompt', 'b')));
+      assert.deepEqual((await exported(page)).events, [{ t: 0, do: 'bust', node: 'n1' }], 'variant B prepends the timestamp at 0 s');
+      const card = page.locator('#insp .case-card');
+      const copy = catalog.copy('timestamp-in-prompt');
+      assert.equal(await card.locator('h3').textContent(), `Case: ${copy.title}`);
+      assert.equal(await card.locator('.q').textContent(), copy.question);
+      const variants = await card.locator('.variants a, .variants [aria-current]').evaluateAll((els) => els.map((el) => ({ text: el.textContent, href: el.getAttribute('href'), current: el.getAttribute('aria-current') })));
+      assert.deepEqual(variants, [
+        { text: `A: ${copy.variants.a}`, href: '?case=timestamp-in-prompt', current: null },
+        { text: `B: ${copy.variants.b}`, href: null, current: 'true' },
+      ]);
+      assert.match(await card.textContent(), /drylay case run timestamp-in-prompt/);
+      assert.match(await card.textContent(), /600 s after a 60 s warmup, 5 seeds/);
+      await page.locator('#language').click();
+      const ru = inLang('ru', () => catalog.copy('timestamp-in-prompt'));
+      assert.equal(await card.locator('h3').textContent(), `Кейс: ${ru.title}`);
+      assert.equal(await card.locator('.q').textContent(), ru.question);
+    },
+  },
+  {
+    name: 'a case with a trace file replays its requests in the browser',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=replica-prefix-cache' });
+      assert.equal(await page.locator('#toast').isVisible(), false, 'no notice about local trace files');
+      const arrived = await page.evaluate(() => { const { sim } = window.__drylay; while (sim.t < 18 - 1e-9) sim.step(0.01); return sim.summary(75, true).arr; });
+      assert.equal(arrived, 3, 'all three requests of trace.jsonl arrive');
+    },
+  },
+  {
+    name: 'an unknown case says so and opens the saved draft; a share link wins over a case',
+    async run({ open }) {
+      const saved = { dir: 'h', cfg: { thr: 75 }, nodes: [{ id: 'c', type: 'source', name: 'Saved Ω', x: 40, y: 40 }], edges: [] };
+      const { page } = await open({ hash: '?case=no-such-case', init: `localStorage.setItem('drylay.v1', ${JSON.stringify(JSON.stringify({ graph: saved }))})` });
+      assert.equal((await exported(page)).nodes[0].name, 'Saved Ω', 'the saved draft opens');
+      assert.match(await page.locator('#toast span').textContent(), /^There is no bundled case “no-such-case”\. The Scenario menu lists the cases\.$/);
+      assert.equal(await page.locator('#my-diagram').getAttribute('hidden'), '', 'a draft has no way back');
+      const linked = { dir: 'h', cfg: { thr: 75 }, nodes: [{ id: 'c', type: 'source', name: 'Linked Ω', x: 40, y: 40 }], edges: [] };
+      const { page: shared } = await open({ hash: '?case=timestamp-in-prompt' + shareHash(linked) });
+      assert.equal((await exported(shared)).nodes[0].name, 'Linked Ω');
+      assert.equal(await shared.locator('#insp .case-card').count(), 0, 'no case card for a shared diagram');
+      const { page: variant } = await open({ hash: '?case=timestamp-in-prompt&variant=z' });
+      assert.match(await variant.locator('#toast span').textContent(), /^The case “timestamp-in-prompt” has no variant “z”\./);
+    },
+  },
+];

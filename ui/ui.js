@@ -16,6 +16,10 @@ const { createInspector } = require('./inspector.js');
 const { createResults } = require('./results.js');
 const edition = require('../edition.js');
 const { draftStore } = require('./storage.js');
+const { createCaseCatalog } = require('./cases.js');
+const { shortcutOf, shortcutRows, keysOf } = require('./shortcuts.js');
+// The data block build.js writes from cases/; see ui/case-pack.js.
+const cases = createCaseCatalog(JSON.parse(document.querySelector('#case-data').textContent));
 
 // Runs once: resolves the shared link or the draft, then unlocks the page and starts the frame loop.
 (async () => {
@@ -42,7 +46,21 @@ function openDocument(raw) {
 // keptDraft: the stored draft was refused. It stays in storage until the user changes the diagram.
 let rejected = null, keptDraft = false;
 
-let sharedSession = false;
+// A diagram opened from a link, a share link or a bundled case, belongs to its history entry, never to the workspace:
+// its edits stay in that entry and the saved draft stays as it was. openCase: {slug, variant, edited} while the diagram
+// came from ?case=<slug>[&variant=b] and was not replaced since, or an undo of its replacement brought it back.
+let sharedSession = false, openCase = null;
+// The text of the open case's variant as the editor exports it right after opening it, kept for the comparison below.
+let caseText = null;
+// Whether a diagram, as exported, is the open case's variant exactly: an undo or an edit typed back is the original.
+function isOriginalCase(graph) {
+  const key = openCase.slug + '/' + openCase.variant;
+  if (!caseText || caseText.key !== key) {
+    const doc = cases.document(openCase.slug, openCase.variant);
+    caseText = { key, text: doc && JSON.stringify(exportScenario(openDocument(doc))) };
+  }
+  return caseText.text === JSON.stringify(graph);
+}
 let saveT = 0;
 function persistDraft() {
   clearTimeout(saveT); saveT = 0;
@@ -51,7 +69,16 @@ function persistDraft() {
     if (sharedSession) {
       // A colleague's copy belongs to this history entry, not the recipient's workspace.
       const url = new URL(location.href); url.hash = '';
-      history.replaceState({ ...history.state, drylaySharedDraft: graph }, '', url.href);
+      if (openCase) {
+        const edited = !isOriginalCase(graph);
+        if (edited !== openCase.edited) {
+          openCase.edited = edited;
+          // Only the card is redrawn, so a field of the run summary keeps its focus.
+          const card = $('#insp .case-card');
+          if (card) card.outerHTML = caseCard();
+        }
+      }
+      history.replaceState({ ...history.state, drylaySharedDraft: graph, drylayCase: openCase }, '', url.href);
     } else {
       drafts.write(JSON.stringify({ graph }));
       keptDraft = false;
@@ -60,8 +87,12 @@ function persistDraft() {
     toast(() => tr('Could not save the draft. Export its JSON to keep your edits.', 'Не удалось сохранить черновик. Экспортируйте JSON, чтобы сохранить правки.'));
   }
 }
-function save() {
-  if (sharedSession && location.hash.startsWith('#s=')) return persistDraft();
+// Every change to the diagram passes here: an edit, a new diagram, an undo or a redo. now: a committed change (a node
+// or call added or removed, a card dropped, a new diagram, an undo or a redo) is saved at once, because a history
+// entry written while the page unloads is lost on a reload. Typing, and the repeats of a held key, wait for a pause.
+function save(now = false) {
+  renderHistoryButtons(); renderRunHint();
+  if (now || (sharedSession && location.hash.startsWith('#s='))) return persistDraft();
   clearTimeout(saveT);
   saveT = setTimeout(persistDraft, 300);
 }
@@ -79,13 +110,35 @@ function load() {
   } catch { return null; }
 }
 
-// Resolve the initial graph before any controls can talk to the simulation.
+// Resolve the initial graph before any controls can talk to the simulation. The first that applies wins: a share link
+// in the fragment, the edited copy this history entry keeps, a bundled case named by ?case=, the saved draft, the
+// template. An unknown case or variant is reported and the draft opens.
+const query = new URL(location.href).searchParams;
+const caseLink = query.has('case') ? { slug: query.get('case'), variant: query.get('variant') || 'a' } : null;
 let initial = template('gateway', narrow() ? 'v' : 'h');
 let startMessage = '';
+// A first visit: a plain visit to an installation with no saved draft yet. The page then shows how to start, at Run. A
+// ?case= link, a #s= share link or the shared copy this tab keeps opens a prepared diagram, not a first visit.
+const firstVisit = drafts.read() == null && !caseLink && !location.hash.startsWith('#s=') && !history.state?.drylaySharedDraft;
 try {
   const link = await share.read(location.hash);
   const draft = link ? link.graph : history.state?.drylaySharedDraft;
-  if (draft) {
+  if (!link && draft && history.state?.drylayCase && cases.has(history.state.drylayCase.slug)) openCase = { ...history.state.drylayCase };
+  if (!draft && caseLink) {
+    const doc = cases.document(caseLink.slug, caseLink.variant), name = format.cut(String(caseLink.slug), 60);
+    if (doc) {
+      initial = openDocument(doc);
+      sharedSession = true;
+      openCase = { slug: caseLink.slug, variant: caseLink.variant, edited: false };
+      history.replaceState({ ...history.state, drylayCase: openCase }, '');
+    } else {
+      startMessage = cases.has(caseLink.slug)
+        ? message('The case “{0}” has no variant “{1}”. Its variants: {2}.', 'У кейса «{0}» нет варианта «{1}». Есть: {2}.', name, format.cut(String(caseLink.variant), 20),
+          Object.keys(cases.copy(caseLink.slug).variants).map((v) => v.toUpperCase()).join(', '))
+        : message('There is no bundled case “{0}”. The Scenario menu lists the cases.', 'Встроенного кейса «{0}» нет. Список кейсов — в меню «Схема».', name);
+      initial = load() || initial;
+    }
+  } else if (draft) {
     let g;
     try { g = openDocument(draft); } catch (e) {
       if (e.errors) rejected = { what: link ? 'link' : 'tab', text: link ? link.text : JSON.stringify(draft), errors: e.errors };
@@ -126,11 +179,11 @@ let speed = 1;
 const selected = () => sel;
 const forget = () => { sel = null; };
 const diagram = createGraphView({
-  session, selected, forget, select, save, toast,
+  session, selected, forget, select, save: () => save(true), toast, undoUntil,
   renderInspector: () => inspector.render(), renderLive,
 });
 const results = createResults({
-  session, setRunning, blocked: traceFilesBlock, renderLive, save,
+  session, setRunning, blocked: traceFilesBlock, renderLive, save, caseCard,
   renderChaos: () => inspector.renderChaos(),
 });
 const inspector = createInspector({
@@ -138,15 +191,67 @@ const inspector = createInspector({
   renderStand: () => results.renderStand(),
 });
 
-function select(s) { sel = s; diagram.markSel(); inspector.render(); renderLive(true); if (s && s.kind === 'node' && narrow()) requestAnimationFrame(() => diagram.reveal(s.id)); }
-// Import, a template or undoing a replacement: a new paused run of the new diagram.
+function select(s) { session.sealEdit(); sel = s; diagram.markSel(); inspector.render(); renderLive(true); if (s && s.kind === 'node' && narrow()) requestAnimationFrame(() => diagram.reveal(s.id)); }
+// Import or a template: a new paused run of the new diagram, one undo step, returned. The step keeps the case it
+// replaced, so an undo opens that case again; a new diagram is never a case, whatever it holds.
 function setGraph(g, keepSel) {
   if (!g.cfg) g.cfg = { thr: 75 };
-  session.replaceGraph(g);
+  const left = openCase && { slug: openCase.slug, variant: openCase.variant };
+  openCase = null;
+  const step = session.replaceGraph(g, { before: left, after: null });
   if (!keepSel) sel = null;
   diagram.forgetLink();
-  diagram.renderNodes(); diagram.renderEdges(); inspector.render(); renderLive(true); save();
+  renderCaseMenu(); diagram.renderNodes(); diagram.renderEdges(); inspector.render(); renderLive(true); save(true);
+  return step;
 }
+
+/* ---------- undo and redo ---------- */
+// The diagram after an undo or redo: an input edit was restored in place and the run goes on; a replacement made a new
+// paused run, so the view fits it and the Run button follows. held: a repeat of a held key, saved after the last one.
+function showHistory(result, held = false) {
+  if (!result) return;
+  if (result.replaced) {
+    openCase = result.origin ? { ...result.origin, edited: false } : null;
+    if (openCase) openCase.edited = !isOriginalCase(exportScenario(session.graph));
+    renderCaseMenu();
+  }
+  diagram.setLink(null); diagram.forgetLink();
+  diagram.renderNodes(); diagram.renderEdges(); inspector.render();
+  if (result.replaced) { renderRunButton(); diagram.fit(); }
+  renderLive(true); save(!held);
+}
+function undo(held) { showHistory(session.undo(), held); }
+function redo(held) { showHistory(session.redo(), held); }
+// Undoes a step that a toast offers to take back, with the steps made after it.
+function undoUntil(step) { showHistory(session.undoUntil(step)); }
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+function renderHistoryButtons() {
+  for (const [id, can, label, action] of [['#undo', session.canUndo, tr('Undo', 'Отменить'), 'undo'], ['#redo', session.canRedo, tr('Redo', 'Повторить'), 'redo']]) {
+    const b = $(id);
+    b.disabled = !can;
+    b.title = `${label} (${keysOf(action, MAC)})`;
+    $('#menu-' + action).disabled = !can;
+  }
+}
+$('#undo').addEventListener('click', () => undo());
+$('#redo').addEventListener('click', () => redo());
+function openKeys() {
+  $('#keys-list').innerHTML = shortcutRows(MAC).map((r) => `<tr><td>${esc(r.keys)}</td><td>${esc(r.text)}</td></tr>`).join('');
+  if (!$('#dlg-keys').open) $('#dlg-keys').showModal();
+}
+
+/* ---------- the first-visit hint ---------- */
+// Shown on a first visit while the diagram can run and has not run yet; the first run or its close button ends it.
+let runHint = firstVisit;
+function renderRunHint() {
+  const runnable = session.graph.nodes.some((n) => kindOf(n.type) === 'source') && !unresolvedTraceSources(session.graph).length;
+  const show = runHint && runnable && !session.running && session.sim.t === 0;
+  $('#run-hint').hidden = !show;
+  $('#run').classList.toggle('nudge', show);
+  if (show) format.setText($('#run-hint span'), tr('Press Run or Space to start the simulation. Then select a node and try Take node down.',
+    'Нажмите «Пуск» или пробел, чтобы запустить симуляцию. Потом выберите узел и нажмите «Уронить узел».'));
+}
+$('#run-hint button').addEventListener('click', () => { runHint = false; renderRunHint(); });
 function renderLive(force) {
   const started = session.sim.t > 0;
   $('#stage').classList.toggle('paused', !session.running); document.body.classList.toggle('started', started);
@@ -171,6 +276,38 @@ function noticeTraceFiles() {
   }
 }
 
+/* ---------- bundled cases ---------- */
+// The address of a case as a link from this page: ?case=<slug>, with &variant=b for B and, when the address names a
+// language, the page's language now: a switch can change it after the page opened. Relative, so it opens in the same
+// installation from disk and over HTTP.
+function caseHref(slug, variant = 'a') {
+  const q = new URLSearchParams();
+  if (new URL(location.href).searchParams.has('lang')) q.set('lang', i18n.lang);
+  q.set('case', slug);
+  if (variant !== 'a') q.set('variant', variant);
+  return '?' + q;
+}
+function renderCaseMenu() {
+  $('#case-menu').innerHTML = cases.list().map((c) => `<a href="${esc(caseHref(c.slug))}" data-case="${esc(c.slug)}" title="${esc(c.question)}"${openCase && openCase.slug === c.slug ? ' aria-current="page"' : ''}>${esc(c.title)}</a>`).join('');
+}
+// The open case at the top of the run summary: its question, its variants as links, the answer the CLI check gives,
+// and how the CLI measures it. '' when the diagram is not a bundled case.
+function caseCard() {
+  if (!openCase) return '';
+  const c = cases.copy(openCase.slug), { duration, warmup, seeds } = c.run;
+  const variants = Object.entries(c.variants).map(([id, label]) => {
+    const text = esc(id.toUpperCase() + ': ' + label);
+    return id === openCase.variant && !openCase.edited ? `<span aria-current="true">${text}</span>` : `<a href="${esc(caseHref(openCase.slug, id))}">${text}</a>`;
+  }).join('');
+  const span = warmup ? message('{0} s after a {1} s warmup', '{0} с после прогрева {1} с', format.num(duration), format.num(warmup)) : message('{0} s', '{0} с', format.num(duration));
+  const runs = seeds === 1 ? tr('1 seed', 'сидов: 1') : message('{0} seeds', 'сидов: {0}', seeds);
+  return `<section class="case-card"><h3>${esc(message('Case: {0}', 'Кейс: {0}', c.title))}</h3><p class="q">${esc(c.question)}</p>
+    <p class="variants">${variants}</p>
+    ${openCase.edited ? `<p class="note">${tr('You changed this case. The variant links open the original.', 'Вы изменили кейс. Ссылки на варианты открывают исходный.')}</p>` : ''}
+    <details><summary>${tr('Answer of the CLI check', 'Ответ проверки в CLI')}</summary><p class="note">${esc(c.answer)}</p></details>
+    <p class="note">${message('The CLI checks this case over {0}, {1}: <code>drylay case run {2}</code>. Here you watch one live run.', 'CLI проверяет кейс на {0}, {1}: <code>drylay case run {2}</code>. Здесь идёт один живой прогон.', span, runs, esc(openCase.slug))}</p></section>`;
+}
+
 /* ---------- управление ---------- */
 function renderRunButton() {
   const button = $('#run');
@@ -179,11 +316,13 @@ function renderRunButton() {
 }
 function setRunning(v) {
   if (v && traceFilesBlock()) return;
+  if (v) runHint = false;
   const { busy, target, stopped } = session.fast, hadJob = busy || target !== 0 || stopped;
   session.setRunning(v);
   // A busy job ends and the run it would have replaced is shown again.
   if (hadJob) { results.renderFastProgress(); inspector.renderChaos(); }
   renderRunButton();
+  renderRunHint();
   if (v && !session.graph.nodes.some((n) => kindOf(n.type) === 'source')) toast(tr('Add a Client node to generate traffic.', 'На схеме нет клиента, поэтому запросов не будет. Добавьте узел «Клиент».'));
   renderLive(true);
 }
@@ -199,10 +338,15 @@ const menu = $('#menu');
 menu.addEventListener('click', (ev) => {
   const b = ev.target.closest('.pop button'); if (!b) return; menu.open = false;
   if (b.dataset.tpl != null) {
-    const prev = session.graph; setRunning(false); setGraph(b.dataset.tpl ? template(b.dataset.tpl, narrow() ? 'v' : 'h') : { dir: narrow() ? 'v' : 'h', basis: 'assumed', cfg: { thr: 75 }, nodes: [], edges: [] }); diagram.fit();
-    if (prev.nodes.length) toast(() => tr('Diagram replaced', 'Схема заменена'), () => tr('Undo', 'Вернуть прежнюю'), () => { setRunning(false); setGraph(prev); diagram.fit(); });
-  } else if (b.dataset.dlg === 'json') openJSON();
+    const prev = session.graph; setRunning(false);
+    const step = setGraph(b.dataset.tpl ? template(b.dataset.tpl, narrow() ? 'v' : 'h') : { dir: narrow() ? 'v' : 'h', basis: 'assumed', cfg: { thr: 75 }, nodes: [], edges: [] }); diagram.fit();
+    // The replaced diagram stays one step back: the toast and Ctrl+Z both bring it back.
+    if (prev.nodes.length) toast(() => tr('Diagram replaced', 'Схема заменена'), () => tr('Undo', 'Вернуть прежнюю'), () => undoUntil(step));
+  } else if (b.id === 'menu-undo') undo();
+  else if (b.id === 'menu-redo') redo();
+  else if (b.dataset.dlg === 'json') openJSON();
   else if (b.dataset.dlg === 'model') $('#dlg-model').showModal();
+  else if (b.dataset.dlg === 'keys') openKeys();
   else if (b.dataset.stand != null) select({ kind: 'stand' });
 });
 document.addEventListener('pointerdown', (ev) => { if (menu.open && !menu.contains(ev.target)) menu.open = false; });
@@ -248,8 +392,12 @@ function toast(text, action, fn) {
 }
 function refreshUILocale() {
   format.refresh();
+  renderCaseMenu();
   inspector.renderPalette();
   renderRunButton();
+  renderHistoryButtons();
+  renderRunHint();
+  if ($('#dlg-keys').open) openKeys();
   diagram.renderNodes();
   diagram.renderEdges();
   inspector.render();
@@ -259,12 +407,17 @@ function refreshUILocale() {
   if (refreshToast) refreshToast();
 }
 
+// The editor's keys act outside text fields and dialogs; a field keeps its own editing keys, Ctrl+Z included.
 document.addEventListener('keydown', (ev) => {
-  const tag = (ev.target.tagName || '').toLowerCase(); if (tag === 'input' || tag === 'textarea' || tag === 'select' || document.querySelector('dialog[open]')) return;
-  if (ev.key === 'Escape') { if (diagram.linking) diagram.setLink(null); else if (sel) select(null); }
-  else if ((ev.key === 'Delete' || ev.key === 'Backspace') && sel) { ev.preventDefault(); diagram.removeSel(); }
-  else if (ev.key === ' ' && tag !== 'button' && tag !== 'summary' && tag !== 'a') { ev.preventDefault(); setRunning(!session.running); }
-  else if ((ev.key === 'd' || ev.key === 'в') && (ev.ctrlKey || ev.metaKey) && sel) { ev.preventDefault(); diagram.duplicate(); }
+  const tag = (ev.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || ev.target.isContentEditable || document.querySelector('dialog[open]')) return;
+  const action = shortcutOf(ev);
+  if (action === 'escape') { if (diagram.linking) diagram.setLink(null); else if (sel) select(null); }
+  else if (action === 'delete' && sel) { ev.preventDefault(); diagram.removeSel(); }
+  else if (action === 'run' && tag !== 'button' && tag !== 'summary' && tag !== 'a') { ev.preventDefault(); setRunning(!session.running); }
+  else if (action === 'duplicate' && sel) { ev.preventDefault(); diagram.duplicate(); }
+  else if (action === 'undo' || action === 'redo') { ev.preventDefault(); session.sealEdit(); (action === 'undo' ? undo : redo)(ev.repeat); }
+  else if (action === 'help') { ev.preventDefault(); openKeys(); }
 });
 
 const languageButton = $('#language');
@@ -274,17 +427,26 @@ function labelLanguageButton() {
   languageButton.setAttribute('aria-label', languageButton.title);
 }
 labelLanguageButton();
+// The built-in templates, whose names follow the language while the diagram is the template exactly as the editor wrote it.
+const TEMPLATES = ['gateway', 'rag', 'agent', 'day'];
 languageButton.addEventListener('click', () => {
-  const lang = languageButton.lang, G = session.graph;
-  const snapshot = JSON.stringify(exportScenario(G));
-  const original = !sharedSession && !location.hash && ['gateway', 'rag', 'agent', 'day'].find((name) =>
-    JSON.stringify(exportScenario(template(name, G.dir))) === snapshot);
+  const lang = languageButton.lang;
+  // Each built-in template in both directions, in the language before the switch. A diagram renamed below is one of
+  // them exactly, the open one or one the undo history keeps; a changed name, value or position keeps every name. A
+  // diagram from a link keeps its names too.
+  const written = !sharedSession && !location.hash && TEMPLATES.flatMap((name) => ['h', 'v'].map((dir) => ({ name, dir, text: JSON.stringify(exportScenario(template(name, dir))) })));
   i18n.set(lang);
-  if (original) {
-    const localized = template(original, G.dir);
-    session.relabel((g) => { for (const n of g.nodes) n.name = localized.nodes.find((other) => other.id === n.id).name; });
-    if (!keptDraft) save();
+  let renamedOpen = false;
+  if (written) {
+    session.relabel((g) => {
+      const text = JSON.stringify(exportScenario(g)), found = written.find((t) => t.text === text);
+      if (!found) return;
+      const localized = template(found.name, found.dir);
+      for (const n of g.nodes) n.name = localized.nodes.find((other) => other.id === n.id).name;
+      if (g === session.graph) renamedOpen = true;
+    });
   }
+  if (renamedOpen && !keptDraft) save();
   try { localStorage.setItem('drylay.lang', lang); } catch { /* Storage is optional. */ }
   const url = new URL(location.href);
   if (url.searchParams.has('lang')) {
@@ -302,6 +464,9 @@ $('#my-diagram').hidden = !sharedSession;
 $('#my-diagram').addEventListener('click', () => {
   if (saveT) persistDraft();
   const url = new URL(location.href); url.hash = '';
+  url.searchParams.delete('case'); url.searchParams.delete('variant');
+  // From disk a language switch leaves the address as it was; the draft opens in the language chosen last.
+  if (url.searchParams.has('lang')) url.searchParams.set('lang', i18n.lang);
   history.pushState(null, '', url.href);
   location.reload();
 });
@@ -342,6 +507,7 @@ $('#share-json').addEventListener('click', () => { $('#dlg-share').close(); open
 window.addEventListener('hashchange', () => { clearTimeout(saveT); saveT = 0; location.reload(); });
 
 /* ---------- запуск ---------- */
+renderCaseMenu(); renderHistoryButtons(); renderRunHint();
 diagram.renderNodes(); diagram.renderEdges(); inspector.render(); diagram.fit(); renderLive(true);
 if (rejected) toast(() => (startMessage ? startMessage + ' ' : '') + rejectedText(), showRejectedLabel, showRejected);
 else if (startMessage) toast(startMessage);

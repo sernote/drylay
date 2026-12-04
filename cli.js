@@ -21,7 +21,7 @@ const T = require('./types.js');
 const R = require('./replicas.js');
 const { METRICS, getMetric, toDisplay } = require('./metrics/catalog.js');
 const V = require('./experiments/variants.js');
-const { parseDuration, plan, runSeeds, violations } = require('./experiments/run.js');
+const { parseDuration, plan, runSeeds, violations, aggregate } = require('./experiments/run.js');
 const X = { compare: require('./experiments/compare.js'), sweep: require('./experiments/sweep.js'), capacity: require('./experiments/capacity.js') };
 const { linfit, fitNode } = require('./evidence/calibration.js');
 const { isGuideReport } = require('./evidence/guidellm.js');
@@ -32,13 +32,16 @@ const { GOLD, CLAIM_AGGREGATION, evaluateCase } = require('./experiments/cases.j
 const locale = require('./i18n.js');
 const { msg, Fail, die } = require('./cli/message.js');
 const { loadScenario, loadMeasured, checkScenario, readJSON, track } = require('./cli/load-scenario.js');
-const { caseDirectory, caseDirectories, loadCase: readCase } = require('./cli/case-files.js');
-const { replaceDocument, publishReport, createDirectory } = require('./cli/file-actions.js');
+const { caseDirectory, caseDirectories, loadCase: readCase, bundledCases, bundledNames } = require('./cli/case-files.js');
+const { replaceDocument, publishReport, createDirectory, createDocument } = require('./cli/file-actions.js');
 const { OPERATIONS, GLOBAL } = require('./cli/operations.js');
 const { describe, near } = require('./cli/schema.js');
 const agentFormat = require('./cli/agent-format.js');
 const { makeRecipe } = require('./cli/recipe.js');
 const { renderHelp } = require('./cli/help.js');
+const { fixed, pair, change, short } = require('./cli/format.js');
+const { documentName } = require('./cli/program.js');
+const shareLink = require('./cli/share.js');
 function currentEdition() {
   if (fs.existsSync(path.join(__dirname, 'build.js'))) return require('./build.js').sourceEdition(__dirname);
   return require('./edition.js');
@@ -185,8 +188,22 @@ const NOTE = {                                // пояснения к метр�
   tpot50: TPOT, tpot95: TPOT,
   perReq: msg("total cost during the measurement window divided by successful completions in that window. Cost includes work on failed requests and on requests that started before or finished after the window. Short windows with long requests can skew the result"),
 };
-const fmt = (k, v) => { const d = toDisplay(k, v); return d == null ? '—' : d.toFixed(M[k][1]); };
+// Nodes needed is a whole number per seed; its mean over seeds can fall between two and keeps a decimal
+const digits = (k, d) => (k === 'need' && !Number.isInteger(d) ? 1 : M[k][1]);
+const fmt = (k, v) => { const d = toDisplay(k, v); return d == null ? '—' : fixed(d, digits(k, d)); };
 const fmtR = (r, k, v) => (k === 'need' && r.needAtLeast && v != null ? '≥ ' : '') + fmt(k, v);   // упёршийся пул: известна только нижняя граница
+// A and B of one metric in a table row: the same decimals on both sides, enough for the printed change to agree with them
+function abCells(k, a, b) {
+  const A = toDisplay(k, a.mean[k]), B = toDisplay(k, b.mean[k]);
+  if (A == null || B == null) return [fmtR(a, k, a.mean[k]), fmtR(b, k, b.mean[k])];
+  const at = (r) => (k === 'need' && r.needAtLeast ? '≥ ' : ''), [sa, sb] = pair(A, B, Math.max(digits(k, A), digits(k, B)));
+  return [at(a) + sa, at(b) + sb];
+}
+const changeNote = (column) => msg("{0} is the relative change of the means over seeds, (B − A) / A. For a metric in %, it is not a difference in percentage points. {1} is the mean over seeds of the smallest whole number of nodes that keeps the peak one-minute load at or below the sizing target, so it can be fractional.", column, quote(M.need[0]));
+// A claim value or threshold: a share in % (a or b) or in percentage points (diff), anything else as a plain number
+const claimNum = (q, v) => (v == null ? '—' : q.on === 'ratio' || getMetric(q.metric).unit !== 'share' ? short(v, 4) : short(v * 100, 2) + (q.on === 'diff' ? ' ' + msg("pp") : ' %'));
+// The requirement of a claim as printed. need in --json keeps the stored units
+const claimNeed = (q) => [q.min != null ? '≥ ' + claimNum(q, q.min) : null, q.max != null ? '≤ ' + claimNum(q, q.max) : null].filter(Boolean).join(msg(" and "));
 const needNote = (r, file, set) => (r.needAtLeast ? msg("Nodes needed is a lower bound. The pool reached {0} % peak load and rejected work or timed out queued requests. Utilization omits unmet demand. To size for an SLO, run node cli.js capacity {1} --find nodes --pool \"@llm\" --slo \"okShare>=99\"{2}", fmt('peak', r.mean.peak), file, (set || []).map((x) => (/^traffic=/.test(x) ? ` --traffic ${x.slice(8)}` : ` --set "${x}"`)).join('')) + '.' : null);
 function nodeMeans(runs) {
   return runs[0].nodes.map((n, i) => {
@@ -280,7 +297,7 @@ function cmdCompare(pos, opt, agent) {
   for (const [k, c] of Object.entries(res.metrics)) {
     const m = wordComparison(c), d = m.delta;
     out[k] = m;
-    rows.push([M[k][0], fmtR(a, k, a.mean[k]), fmtR(b, k, b.mean[k]), d == null ? '—' : (d > 0 ? '+' : '') + (d * 100).toFixed(1) + ' %', m.direction || '—', m.verdict]);
+    rows.push([M[k][0], ...abCells(k, a, b), change(d), m.direction || '—', m.verdict]);
   }
   const { mean: effMean, min: effMin, max: effMax } = res.annualEffect, volume = res.volumeDiffers;
   const sloA = res.slo ? violationTexts(res.slo.a) : [], sloB = res.slo ? violationTexts(res.slo.b) : [];
@@ -290,7 +307,7 @@ function cmdCompare(pos, opt, agent) {
   if (agent) return compareOutcome(pos, opt, o, slo, res, { basis, setsB, sloA, sloB, detail: doc(), warnings: B0 === A0 ? A0.warn : A0.warn.concat(B0.warn) });
   if (opt.json) return JSON.stringify(doc(), null, 1);
   const lines = [msg("# Before and after"), '', msg("A (baseline): {0}", pos[0]) + (opt.set ? ' + ' + opt.set.join('; ') : ''), `B: ${pos[1] || pos[0]}` + (opt['set-b'] ? ' + ' + opt['set-b'].join('; ') : ''), basisLine(basisOf(gB) === 'assumed' ? gB : gA), head(pos[0], a, o), '',
-    table([msg("Metric"), 'A', 'B', 'Δ', msg("Direction"), msg("Consistency")], rows), '',
+    table([msg("Metric"), 'A', 'B', 'Δ', msg("Direction"), msg("Consistency")], rows), '', changeNote('Δ'), '',
     Math.abs(effMean) < 1 ? msg("Spending stayed the same.") : msg("Annual effect at this load: {0} of ${1} (across seeds, {2} to {3}, positive means savings).", effMean > 0 ? msg("savings") : msg("a cost increase"), Math.abs(effMean).toFixed(0), effMin.toFixed(0), effMax.toFixed(0))];
   if (volume) lines.push(msg("Arrival counts differ. Traffic volume explains part of the cost difference."));
   if (slo.length) lines.push('', msg("SLO for A: {0}.", sloA.length ? msg("failed — ") + sloA.join('; ') : msg("met")), msg("SLO for B: {0}.", sloB.length ? msg("failed — ") + sloB.join('; ') : msg("met")));
@@ -350,6 +367,8 @@ function cmdCapacity(pos, opt, agent) {
   if (agent) return capacityOutcome(pos, opt);
   if (!pos[0]) die(msg("Supply a scenario file"));
   const slo = parseSlo(opt.slo); if (!slo.length) die(msg("Supply a condition, e.g. --slo \"ttft95<=1.5,okShare>=99.5\""));
+  if (opt['node-range'] != null && opt.find !== 'nodes') die(msg("--{0} applies only to --find nodes.", 'node-range'));
+  const range = nodeRange(opt);
   const { g: g0 } = loadMeasured(pos[0]), o = { ...common(opt), seeds: Math.max(1, int(opt.seeds, 'seeds', 3)) }, base = withSets(g0, opt.set);
   const mode = opt.find || 'traffic', keys = ['okShare', 'ttft95', 'e2e95', 'perHour', 'perReq', 'util', 'peak'];
   for (const c of slo) if (!keys.includes(c.k)) keys.splice(3, 0, c.k);   // метрика из условия видна в таблице на пределе
@@ -367,6 +386,7 @@ function cmdCapacity(pos, opt, agent) {
   }
   const sel = opt.pool || '@llm', f = opt.traffic ? +opt.traffic : 1, cur = find(base, sel).length;
   if (!cur) die(msg("--pool: node \"{0}\" was not found. Available: {1}", sel, names(base)));
+  if (range) return capacityRange(pos[0], opt, { base, sel, f, cur, o, slo, range, show });
   const res = local(() => X.capacity.capacity(base, { find: 'nodes', pool: sel, traffic: f }, o, slo)), hi = res.minNodes, rHi = res.atMin;
   const lo = res.below ? res.below.nodes : null, below = res.below ? violationTexts(res.below.violations) : [];
   if (opt.json) return JSON.stringify({ command: 'capacity', find: 'nodes', scenario: pos[0], basis: basisOf(base), slo: opt.slo, pool: sel, traffic: f, seeds: o.seeds, current: cur, minNodes: hi, atMin: rHi ? rHi.mean : null, belowViolation: below }, null, 1);
@@ -376,10 +396,47 @@ function cmdCapacity(pos, opt, agent) {
     res.below ? msg("With {0} {1}, the following condition fails: {2}.", lo, lo === 1 ? msg("node") : msg("nodes"), below.join('; ')) : null, '', msg("With {0} {1}:", hi, hi === 1 ? msg("node") : msg("nodes")), '', show(rHi)].filter((x) => x !== null).join('\n');
 }
 
+// capacity --find nodes --node-range without the agent format: every size from MIN upward until one meets the conditions
+// on every seed, within the bounds of experiments/capacity.js. The words and JSON fields are those of the bisection
+// search, with the range and the status of the search added.
+function capacityRange(file, opt, { base, sel, f, cur, o, slo, range, show }) {
+  const res = local(() => X.capacity.searchNodes(base, { pool: sel, traffic: f, range }, o, slo)), min = res.minimum;
+  const at = (n) => res.observations.filter((x) => x.nodes === n), failed = (n) => at(n).find((x) => !x.ok);
+  const meanAt = (n) => aggregate(at(n).map((x) => ({ s: x.summary })));
+  const lastBad = min != null ? (min > range.min ? min - 1 : null) : res.status === 'infeasible' ? range.max : null;
+  const below = lastBad != null ? violationTexts(failed(lastBad).violations) : [], rMin = min != null ? meanAt(min) : null;
+  if (opt.json) return JSON.stringify({ command: 'capacity', find: 'nodes', scenario: file, basis: basisOf(base), slo: opt.slo, pool: sel, traffic: f, seeds: o.seeds, current: cur,
+    range: res.range, status: res.status, minNodes: min, atMin: rMin ? rMin.mean : null, belowViolation: below }, null, 1);
+  const nodesWord = (n) => (n === 1 ? msg("node") : msg("nodes"));
+  const L = [msg("# Minimum nodes: {0}", file), '', basisLine(base), msg("Pool: {0}, traffic {1}×. Condition: {2} on each of {3} seeds.", sel, f, opt.slo, o.seeds), ''];
+  if (min == null) {
+    L.push(res.status === 'infeasible' ? msg("Every pool size from {0} to {1} violates a condition on at least one seed.", range.min, range.max)
+      : msg("No checked pool size met the conditions on every seed, and some sizes from {0} to {1} were not checked.", range.min, range.max) + stopText(res));
+    if (lastBad != null) L.push(msg("With {0} {1}, the following condition fails: {2}.", lastBad, nodesWord(lastBad), below.join('; ')));
+    return L.join('\n');
+  }
+  // The lower bound of the range passed, but sizes below it were never run: it is only an upper bound on the nodes needed
+  if (min === range.min && min > X.capacity.LIMITS.minNodes) L.push(msg("The smallest size in the range, {0}, meets the conditions on every seed. Sizes below {0} were not checked, so fewer nodes may be enough.", min)
+    + ' ' + msg("Nodes in the scenario: {0}.", cur) + (min < cur ? msg(" Spare nodes: at least {0}.", cur - min) : min > cur ? msg(" Additional nodes needed: at most {0}.", min - cur) : msg(" The current pool is this size.")));
+  else L.push(msg("Nodes needed: {0}. Nodes in the scenario: {1}.", min, cur) + (min < cur ? msg(" Spare nodes: {0}.", cur - min) : min > cur ? msg(" Additional nodes needed: {0}.", min - cur) : msg(" The current pool is exactly this size.")));
+  if (lastBad != null) L.push(msg("Every pool size from {0} to {1} violates a condition on at least one seed.", range.min, lastBad), msg("With {0} {1}, the following condition fails: {2}.", lastBad, nodesWord(lastBad), below.join('; ')));
+  L.push('', msg("With {0} {1}:", min, nodesWord(min)), '', show(rMin));
+  return L.join('\n');
+}
+
 // capacity для agent-v1: ограниченный поиск, ответ которого говорит, что проверено. Все объявленные параметры проверяются
 // до чтения сценария, размеры пулов — до копирования и изменения графа; каждый прогон поиск резервирует в пределах
 // experiments/capacity.js. В ответе — по строке на проверенный размер или множитель с кратким свидетельством, в отчёте —
 // все метрики каждого прогона
+// --node-range MIN:MAX → {min, max}, or null without the flag
+function nodeRange(opt) {
+  if (opt['node-range'] == null) return null;
+  const L = X.capacity.LIMITS, m = /^(\d+):(\d+)$/.exec(opt['node-range']), lo = m ? +m[1] : NaN, hi = m ? +m[2] : NaN;
+  if (!(lo >= L.minNodes && hi <= L.maxNodes && lo <= hi)) die(msg("--node-range expects MIN:MAX, whole numbers from {0} to {1} with MIN no greater than MAX, got \"{2}\".", L.minNodes, L.maxNodes, opt['node-range']), { code: 'invalid_node_range', field: '--node-range' });
+  return { min: lo, max: hi };
+}
+// Why a bounded search stopped early, as a sentence after its result, or ''
+const stopText = (res) => (!res.stopped ? '' : ' ' + (res.stopped.code === 'pairs' ? msg("The search stopped before its next run, which would exceed the limit of {0} size/seed runs.", res.stopped.limit) : msg("The search stopped before its next run, which would exceed the limit of {0} engine steps.", res.stopped.limit)));
 function capacityOutcome(pos, opt) {
   const L = X.capacity.LIMITS, nodes = opt.find === 'nodes';
   if (!pos[0]) die(msg("Supply a scenario file"), missing('scenario'));
@@ -387,12 +444,7 @@ function capacityOutcome(pos, opt) {
   if (opt.find != null && !nodes && opt.find !== 'traffic') die(msg("--find accepts traffic (traffic limit) or nodes (minimum node count)"), { code: 'allowed_values', field: '--find' });
   const only = nodes ? null : ['pool', 'traffic', 'node-range'].find((k) => opt[k] != null);
   if (only) die(msg("--{0} applies only to --find nodes.", only), { code: 'flag_not_applicable', field: '--' + only });
-  let range = null;
-  if (opt['node-range'] != null) {
-    const m = /^(\d+):(\d+)$/.exec(opt['node-range']), lo = m ? +m[1] : NaN, hi = m ? +m[2] : NaN;
-    if (!(lo >= L.minNodes && hi <= L.maxNodes && lo <= hi)) die(msg("--node-range expects MIN:MAX, whole numbers from {0} to {1} with MIN no greater than MAX, got \"{2}\".", L.minNodes, L.maxNodes, opt['node-range']), { code: 'invalid_node_range', field: '--node-range' });
-    range = { min: lo, max: hi };
-  }
+  const range = nodeRange(opt);
   // Seed и число seed — как написаны: только десятичные цифры, без округления и без подмены нуля единицей. Последний seed
   // проверяется вычитанием из предела, где округления нет
   const digits = (k, def) => (opt[k] == null ? def : /^\d+$/.test(opt[k]) ? +opt[k] : NaN);
@@ -447,7 +499,7 @@ function capacityOutcome(pos, opt) {
   // Без проходящей точки исход — 'failed' с конкретной причиной; сведения о полноте поиска остаются в result
   let error = null;
   if (nodes ? res.smallestPassing == null : res.highestPassing == null) {
-    const stop = !res.stopped ? '' : ' ' + (res.stopped.code === 'pairs' ? msg("The search stopped before its next run, which would exceed the limit of {0} size/seed runs.", res.stopped.limit) : msg("The search stopped before its next run, which would exceed the limit of {0} engine steps.", res.stopped.limit));
+    const stop = stopText(res);
     if (res.status === 'infeasible') error = { code: 'no_passing_size', field: '--slo', message: msg("Every pool size from {0} to {1} violates a condition on at least one seed.", res.range.min, res.range.max) };
     else if (res.status === 'no_pass_observed') error = { code: 'no_passing_multiplier', field: '--slo', message: msg("Every tested traffic multiplier violates a condition on at least one seed, down to {0}× the current traffic.", res.lowestFailing) };
     else error = { code: 'search_incomplete', field: nodes ? '--node-range' : null, message: (nodes ? msg("No checked pool size met the conditions on every seed, and some sizes from {0} to {1} were not checked.", res.range.min, res.range.max) : msg("No tested traffic multiplier met the conditions on every seed.")) + stop };
@@ -566,11 +618,11 @@ function runCase(k) {
 }
 function caseText(r) {
   const { k, a, b } = r, keys = GOLD.concat(['need']).filter((m) => a.mean[m] != null);
-  const rel = (m) => (b && a.mean[m] && num(b.mean[m]) ? ((b.mean[m] / a.mean[m] - 1) * 100 >= 0 ? '+' : '') + ((b.mean[m] / a.mean[m] - 1) * 100).toFixed(1) + ' %' : '—');
+  const rel = (m) => change(b && a.mean[m] && num(b.mean[m]) ? b.mean[m] / a.mean[m] - 1 : null);
   const L = [msg("# Case: {0}", k.c.title), '', msg("Question: {0}", k.c.question), ...(k.c.answer ? [msg("Author’s answer: {0}", k.c.answer)] : []), '',
     msg("Evidence: {0}. {1}.", T.BASIS[r.basis], T.BASIS_HINT[r.basis]), head(k.file, { duration: r.duration, warmup: r.warmup }, { ...k.o, events: [] }), ...k.warn.map((w) => '> ' + w), '',
-    b ? table([msg("Metric"), 'A: ' + k.a.label, 'B: ' + k.b.label, msg("B vs. A")], keys.map((m) => [M[m][0], fmtR(a, m, a.mean[m]), fmtR(b, m, b.mean[m]), rel(m)])) : table([msg("Metric"), msg("Value")], keys.map((m) => [M[m][0], fmtR(a, m, a.mean[m])])), ''];
-  if (r.claims.length) L.push(msg("Claims:"), ...r.claims.map((q) => msg("- {0}: {1} ({2} = {3}, requires {4})", q.ok ? msg("pass") : msg("FAILED"), q.text || q.metric, q.on === 'ratio' ? 'B/A' : q.on === 'diff' ? 'B − A' : q.on.toUpperCase(), q.value == null ? '—' : +q.value.toFixed(4), q.need)), '');
+    b ? table([msg("Metric"), 'A: ' + k.a.label, 'B: ' + k.b.label, msg("B vs. A")], keys.map((m) => [M[m][0], ...abCells(m, a, b), rel(m)])) : table([msg("Metric"), msg("Value")], keys.map((m) => [M[m][0], fmtR(a, m, a.mean[m])])), '', ...(b ? [changeNote(msg("B vs. A")), ''] : [])];
+  if (r.claims.length) L.push(msg("Claims:"), ...r.claims.map((q) => msg("- {0}: {1} ({2} = {3}, requires {4})", q.ok ? msg("pass") : msg("FAILED"), q.text || q.metric, q.on === 'ratio' ? 'B/A' : q.on === 'diff' ? 'B − A' : q.on.toUpperCase(), claimNum(q, q.value), claimNeed(q))), '');
   else L.push(msg("This case has no claims to check."), '');
   L.push(r.goldOk == null ? msg("No baseline recorded. Record one with node cli.js case record ") + k.dir : r.goldOk ? msg("Baseline matches within {0} % tolerance.", ((k.c.golden.tolerance != null ? k.c.golden.tolerance : 0.1) * 100).toFixed(0)) : msg("Baseline mismatch:\n") + r.gold.map((x) => '- ' + x).join('\n'));
   if (r.fact) L.push('', table([msg("Metric"), msg("Observed"), msg("Model"), msg("Error"), msg("Verdict")], r.fact.rows));
@@ -585,7 +637,7 @@ function caseOutcome(k, r, detail) {
   const reasons = r.codes.proof.map(({ error: unread, ...p }, i) => ({ ...p, message: r.proof[i] }));
   const failedClaims = r.claims.filter((q) => !q.ok);
   const error = !r.proven ? { code: 'evidence_unconfirmed', field: 'basis', message: r.proof.join(' ') }
-    : failedClaims.length ? { code: 'claim_failed', field: 'claims', message: failedClaims.map((q) => msg("Claim failed: {0} (got {1}, requires {2}).", q.text || q.metric, q.value == null ? '—' : +q.value.toFixed(4), q.need)).join(' ') }
+    : failedClaims.length ? { code: 'claim_failed', field: 'claims', message: failedClaims.map((q) => msg("Claim failed: {0} (got {1}, requires {2}).", q.text || q.metric, claimNum(q, q.value), claimNeed(q))).join(' ') }
       : r.goldOk === false ? { code: 'golden_mismatch', field: 'golden', message: r.gold.join('; ') } : null;
   const variant = (v, x) => ({ label: v.label, metrics: metricTable(KEYS, x) }), scenario = path.resolve(k.dir, k.c.scenario || 'scenario.json');
   const sides = r.b ? ['a', 'b'] : ['a'], each = (f) => Object.fromEntries(sides.map((id) => [id, f(k[id])]));
@@ -599,8 +651,17 @@ function caseOutcome(k, r, detail) {
 }
 function cmdCase(pos, opt, agent) {
   const sub = pos[0], dir = pos[1];
+  if (sub === 'list') {
+    if (dir != null) die(msg("case list takes no directory: it lists the bundled cases. To check the cases of a directory, run node cli.js case check {0}", dir));
+    const list = bundledCases();
+    if (opt.json) return JSON.stringify({ command: 'case list', cases: list.map((c) => ({ case: c.slug, title: c.title, question: c.question, basis: c.basis })) }, null, 1);
+    const example = list.some((c) => c.slug === 'timestamp-in-prompt') ? 'timestamp-in-prompt' : list[0].slug;
+    return [msg("# Bundled cases"), '', table([msg("Case"), msg("Evidence"), msg("Title")], list.map((c) => [c.slug, T.BASIS[c.basis], c.title])), '',
+      msg("Run a case by its name, e.g. node cli.js case run {0}. case list --json adds the question of each case.", example)].join('\n');
+  }
   if (sub === 'run' || sub === 'record') {
     if (!dir) die(msg("Supply a case, e.g. node cli.js case {0} cases/agent-session-affinity", sub), missing('case'));
+    if (sub === 'run' && !fs.existsSync(caseDirectory(dir)) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(dir)) die(msg("No case directory or bundled case named {0}. Bundled cases: {1}. Run node cli.js case list for their titles.", dir, bundledNames().join(', ')));
     const k = loadCase(sub === 'run' ? caseDirectory(dir) : dir); let r = runCase(k);
     if (sub === 'record') {
       const pickG = (x) => (x ? Object.fromEntries(GOLD.filter((m) => x.mean[m] != null).map((m) => [m, +x.mean[m].toPrecision(6)])) : undefined);
@@ -618,7 +679,7 @@ function cmdCase(pos, opt, agent) {
     if (opt.json) return JSON.stringify({ command: 'case check', ok: res.every((r) => r.ok), cases: res.map((r) => ({ case: r.k.dir, basis: r.basis, ok: r.ok, claims: r.claims.map((q) => ({ text: q.text, ok: q.ok, value: q.value })), goldenOk: r.goldOk, goldenDiff: r.gold, proof: r.proof })) }, null, 1);
     const bad = res.filter((r) => !r.ok);
     return [msg("# Case checks"), '', table([msg("Case"), msg("Evidence"), msg("Claims"), msg("Baseline"), msg("Result")], res.map((r) => [path.basename(r.k.dir), T.BASIS[r.basis], msg("{0} of {1}", r.claims.filter((q) => q.ok).length, r.claims.length), r.goldOk == null ? msg("no") : r.goldOk ? msg("match") : msg("differs"), r.ok ? msg("pass") : msg("failed")])),
-      ...bad.flatMap((r) => ['', `## ${path.basename(r.k.dir)}`, ...r.claims.filter((q) => !q.ok).map((q) => msg("- claim failed: {0} (got {1}, requires {2})", q.text || q.metric, q.value == null ? '—' : +q.value.toFixed(4), q.need)), ...r.gold.map((x) => msg("- baseline: ") + x), ...r.proof.map((x) => msg("- evidence: ") + x)]),
+      ...bad.flatMap((r) => ['', `## ${path.basename(r.k.dir)}`, ...r.claims.filter((q) => !q.ok).map((q) => msg("- claim failed: {0} (got {1}, requires {2})", q.text || q.metric, claimNum(q, q.value), claimNeed(q))), ...r.gold.map((x) => msg("- baseline: ") + x), ...r.proof.map((x) => msg("- evidence: ") + x)]),
       '', bad.length ? msg("{0} of {1} cases failed. If you changed the model intentionally, record the new baseline (case record) and explain the changes in the same PR.", bad.length, res.length) : msg("All {0} cases passed.", res.length)].join('\n');
   }
   if (sub === 'new') {
@@ -626,14 +687,47 @@ function cmdCase(pos, opt, agent) {
     if (fs.existsSync(dir)) die(msg("Directory {0} already exists", dir));
     const { g } = loadMeasured(opt.from || path.join(__dirname, 'scenarios', 'gateway.json'), { noTraces: true });
     const files = [['scenario.json', dumpScenario(g) + '\n'],
-      ['README.md', msg("# Case title\n\n**Question.** …\n\n**Comparison.** A — …, B — …\n\n**Result.** …\n\n**Model limitations.** …\n\nRun: `node cli.js case run ") + dir + '`\n'],
+      ['README.md', msg("# Case title\n\n**Question.** …\n\n**Comparison.** A — …, B — …\n\n**Result.** …\n\n**Model limitations.** …\n\nRun: `{0} case run ", documentName()) + dir + '`\n'],
       ['case.json', JSON.stringify({ title: msg("Case title"), question: msg("What question does the case answer?"), answer: msg("Summarize the answer in one or two sentences."), scenario: 'scenario.json',
         run: { duration: '600', seeds: 5 }, variants: { a: { label: msg("baseline"), set: [] }, b: { label: msg("with the change"), set: ['@router.strategy=rr'] } },
         claims: [{ metric: 'ttft95', on: 'ratio', max: 1.0, text: msg("TTFT p95 for B is no higher than for A") }] }, null, 1) + '\n']];
     if (!createDirectory(dir, files)) die(msg("Directory {0} already exists", dir));
     return msg("Created {0} with scenario.json, case.json and README.md. Edit the question, variants and claims. Then run case run and case record.", dir);
   }
-  die(msg("Commands: case run <directory or bundled slug>, case record <directory>, case check [cases], case new <directory> --from <scenario>"));
+  die(msg("Commands: case list, case run <directory or bundled slug>, case record <directory>, case check [cases], case new <directory> --from <scenario>"));
+}
+
+// share: the link the editor of this edition opens. stdout holds the link alone; what it does not carry, or carries
+// for anyone who has it, goes to stderr. The link is written to -o only if that is not the scenario.
+const TOO_LARGE = {
+  nodes: (n) => msg("more than {0} nodes", n), edges: (n) => msg("more than {0} edges", n), events: (n) => msg("more than {0} events", n),
+  rows: (n) => msg("more than {0} embedded trace requests", n), bytes: (n) => msg("more than {0} bytes of JSON", n), chars: (n) => msg("the link would be longer than {0} characters", n),
+};
+function cmdShare(pos, opt) {
+  if (!pos[0]) die(msg("Supply a scenario file, e.g. node cli.js share scenarios/gateway.json"), missing('scenario'));
+  let base = null;
+  if (opt.base != null) {
+    base = shareLink.checkBase(opt.base);
+    if (base == null) die(msg("--base needs an absolute http(s) address without credentials, query or fragment, e.g. https://tools.example/drylay/. Got \"{0}\".", opt.base));
+  }
+  const { g, warn } = loadMeasured(pos[0], { noTraces: true });
+  if (opt.out) opt.protectedReportInputs = [{ file: pos[0], id: identity(pos[0]) }];
+  if (base == null) {
+    const edition = currentEdition();
+    if (!edition.offlineShareBase) die(msg("The edition {0} has no web address for links. Name the address of its editor page with --base, e.g. --base https://tools.example/drylay/, or send the scenario file.", edition.editionId));
+    base = edition.offlineShareBase;
+  }
+  let made;
+  try { made = shareLink.link(T.exportScenario(g), base); } catch (e) {
+    if (!(e instanceof shareLink.ShareError)) throw e;
+    die(msg("{0} is too large for a link: {1}. Send the JSON file instead.", pos[0], TOO_LARGE[e.reason](e.limit)));
+  }
+  const notes = [...warn];
+  for (const t of made.traceFiles) notes.push(msg("Client \"{0}\" replays the trace file {1}. The link carries only its path, so the browser cannot replay it. To share the requests, embed them in the scenario as a trace array.", t.node.name, t.path));
+  if (made.embedded) notes.push(msg("The link carries {0} embedded trace requests. Anyone with the link can read them.", made.embedded));
+  if (made.href.length > 8000) notes.push(msg("If a chat cuts off this link, send the JSON file instead."));
+  for (const n of notes) console.error(n);
+  return made.href;
 }
 
 // Каталог для schema --json: те же таблицы команд, нод и метрик, по которым CLI проверяет ввод, с подписями на языке вывода
@@ -687,7 +781,7 @@ function cmdSchema(pos, opt) {
     msg("- The peer is the least-loaded ready LLM node with the same `maxSeqs`. Unavailable, sleeping or warming nodes, nodes with different slot counts, and external APIs are excluded. With no eligible peer, the assigned node keeps the request."),
     msg("- Both thresholds must be strictly exceeded. With thresholds of 4 and 1.2, loads of 7/2 trigger spillover, while 6/2 and 30/25 keep the request on the assigned node. Ordinary `spill` still handles saturation."), '',
     msg("Spillover can reduce queueing and TTFT on the busy node at the cost of a cache miss on the peer. Compare both effects on the same traffic and seeds:"), '',
-    '```bash', 'node cli.js compare scenarios/gateway.json --set-b "@router.spillGap=4" --set-b "@router.spillRatio=1.2"', '```', '',
+    '```bash', documentName() + ' compare scenarios/gateway.json --set-b "@router.spillGap=4" --set-b "@router.spillRatio=1.2"', '```', '',
     msg("Compare TTFT p95 and the share of prompt tokens served from cache."), '');
   L.push(msg("## Metrics"), '', table([msg("Key"), msg("Description")], KEYS.map((k) => ['`' + k + '`', M[k][0] + (NOTE[k] ? ': ' + NOTE[k] : '')])), '',
     msg("Break-even is available per seed in `run --json` as `runs[].even` = `{ u, apiCall, ownCall, apiName, nApi }`. It is a pool-wide estimate. `u` is the utilization above which the LLM pool is cheaper than the external API. `ownCall` estimates cost per call on your pool and `apiCall` prices those tokens on the API. The first external API in `nodes[]` supplies prices. Its name is `apiName`, and `nApi` counts the APIs on the graph. The estimate assumes the provider would cache the same fraction of the prompt and charge `priceCached` for those tokens. Missing external API, no calls on your nodes, or zero prices give `even` = null. No cross-seed mean, SLO or `--metrics` selector is available for break-even."), '',
@@ -695,8 +789,11 @@ function cmdSchema(pos, opt) {
     msg("- `--set \"traffic=1.5\"`: scale traffic from all sources."), msg("- `--set \"pool:@llm=6\"`: resize the pool to six nodes by cloning the first node or removing extra nodes."), msg("- `--set \"cfg.thr=80\"`: set the target peak utilization for sizing."));
   return L.join('\n');
 }
-function cmdInit(pos) {
+// init writes a new file with -o and replaces one only with --force: a repeated init keeps an edited scenario.
+function cmdInit(pos, opt) {
   const name = pos[0]; if (!['gateway', 'rag', 'agent', 'day'].includes(name)) die(msg("Templates: gateway, rag, agent, day. Example: node cli.js init gateway -o my.json"));
+  if (opt.force && !opt.out) die(msg("--force replaces the file named by -o. Add -o <file>, or drop --force to print the template."));
+  if (opt.out && !opt.force) opt.newFile = msg("{0} already exists. Choose another file name, or add --force to replace it with the template.", opt.out);
   return dumpScenario(T.template(name, 'h'));
 }
 // Problems of each primary / standby router, for check and run: a role unset, a role that names no destination of the
@@ -754,7 +851,7 @@ function cmdCheck(pos, opt, agent) {
 
 const help = () => renderHelp(OPERATIONS, GLOBAL, LANGUAGE);
 
-const CMDS = { case: cmdCase, run: cmdRun, compare: cmdCompare, sweep: cmdSweep, capacity: cmdCapacity, calibrate: cmdCalibrate, backtest: cmdBacktest, schema: cmdSchema, init: cmdInit, check: cmdCheck };
+const CMDS = { case: cmdCase, run: cmdRun, compare: cmdCompare, sweep: cmdSweep, capacity: cmdCapacity, calibrate: cmdCalibrate, backtest: cmdBacktest, share: cmdShare, schema: cmdSchema, init: cmdInit, check: cmdCheck };
 
 /* ---------- --format agent-v1 ---------- */
 // Явная пара --format agent-v1 включает ответ одним JSON и для ошибок. Сначала без чтения файлов отказываем командам,
@@ -859,13 +956,16 @@ function agentMain(argv) {
   } finally { track(null); }
 }
 
+const VERSION_FLAGS = ['--version', '-v'];
 function main(argv) {
   if (agentFormat.requested(argv)) return agentMain(argv);
+  if (argv.length === 1 && VERSION_FLAGS.includes(argv[0])) return VERSION;
   const asked = ['help', HELP_FLAG.flag, HELP_FLAG.alias].includes(argv[0]), cmd = argv[0] === undefined || asked ? 'help' : argv[0];
   if (!asked && cmd !== 'help' && !CMDS[cmd]) die(msg("Unknown command \"{0}\".\n\n{1}", cmd, help()));
   const { pos, opt, seen } = parseArgs(argv.slice(1), cmd);
   checkFlags(cmd === 'case' ? 'case ' + pos[0] : cmd, seen);   // сначала флаги: неприменимый — ошибка и рядом с --help
   const out = cmd === 'help' || opt.help ? help() : CMDS[cmd](pos, opt);
+  if (opt.out && opt.newFile) { if (!createDocument(opt.out, out + '\n')) die(opt.newFile); return msg("Wrote {0}", opt.out); }
   if (opt.out) { writeOutput(opt.out, out + '\n', opt.protectedReportInputs); return msg("Wrote {0}", opt.out); }
   return out;
 }

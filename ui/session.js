@@ -4,6 +4,7 @@
 // inputs. A new diagram gets a new run built by makeSim(graph). The session has no page: views draw from its state
 // and change it through its commands. Frame timing and the step limit of sim.advance stay with the page.
 const { STEP } = require('../sim.js');
+const { snapshot, restore, createHistory } = require('./history.js');
 
 // What the views read about a node: plain values copied from the run, so no queue or list of the run leaves the
 // session. Every family shares the first set; each family adds what its card and inspector show.
@@ -32,6 +33,7 @@ const FAMILY = {
 
 // options: schedule(f) runs the next chunk of a fast-forward later; now() reads a clock in ms; budget: ms of stepping per
 // chunk; notify(kind) tells the page that the job reported 'progress', finished ('done') or was cancelled ('cancel').
+// Each change to the diagram is a step of its undo history; see ui/history.js.
 function createEditorSession(graph, makeSim, options = {}) {
   const {
     schedule = (f) => setTimeout(f, 0), now = () => performance.now(), budget = 28, notify = () => {},
@@ -41,6 +43,8 @@ function createEditorSession(graph, makeSim, options = {}) {
   // go on; the run it replaces stays the session's until the job finishes. finished: the duration of the last job
   // that finished, for the progress line. stopped: an input edit or closing the page cancelled the job.
   let job = null, token = 0, finished = 0, stopped = false;
+  const steps = createHistory();
+  let lastStep = null;
   const shown = () => (job ? job.sim : sim);
   const end = () => { token++; job = null; finished = 0; stopped = false; };
   // Cancels a busy job before anything changes: the run it would have replaced is shown again.
@@ -50,6 +54,26 @@ function createEditorSession(graph, makeSim, options = {}) {
     notify('cancel');
     return true;
   }
+  // A new diagram: a new run, paused, without the old baseline or job.
+  function install(next) {
+    graph = next;
+    end();
+    baseline = null; running = false;
+    sim = makeSim(graph);
+  }
+  // Puts the diagram of a step back: in place for an input edit, so the run goes on; as a new diagram for a replacement.
+  // side: 'before' or 'after'. A replacement given origins also returns what the page said about that side's diagram.
+  function apply(step, side) {
+    const state = step[side];
+    if (step.replace) {
+      install(restore({}, state));
+      return step.origins ? { replaced: true, origin: step.origins[side] } : { replaced: true };
+    }
+    cancelReplay();
+    restore(graph, state);
+    sim.touch();
+    return { replaced: false };
+  }
   return {
     get graph() { return graph; },
     // The run the views show: the busy job's run, which only its own chunks step, or the session's run.
@@ -58,22 +82,48 @@ function createEditorSession(graph, makeSim, options = {}) {
     get baseline() { return baseline; },
     get fast() { return { busy: !!job, target: job ? job.target : finished, stopped }; },
     // A change to the open diagram: a field, a name, a node, a call, a position or a fault. A busy job is cancelled
-    // first; the change then reaches the session's run, which goes on and sees the calls as they are now.
-    editInputs(change) {
+    // first; the change then reaches the session's run, which goes on and sees the calls as they are now. A change to
+    // the diagram is an undo step. key: changes with the same key in a row are one step until sealEdit(), as typing in
+    // one field. before: the state the step starts from when the change began earlier, as a drag that already moved.
+    editInputs(change, { key = null, before = snapshot(graph) } = {}) {
       cancelReplay();
       const out = change(graph, sim);
       sim.touch();
+      lastStep = steps.record(before, snapshot(graph), { key }) || lastStep;
       return out;
     },
-    // Names in a new language: no number depends on them, so a job goes on.
-    relabel(change) { change(graph); },
+    // The editable state now, for a change that ends later.
+    snapshot: () => snapshot(graph),
+    sealEdit() { steps.seal(); },
+    // The step the latest change recorded or joined, for an offer to undo it.
+    get lastStep() { return lastStep; },
+    get canUndo() { return steps.canUndo; },
+    get canRedo() { return steps.canRedo; },
+    // {replaced, origin}: whether a new run was made and, for a replacement given origins, the page's note on the
+    // diagram now open; null when there is nothing to undo or redo.
+    undo() { const s = steps.undo(); return s && apply(s, 'before'); },
+    redo() { const s = steps.redo(); return s && apply(s, 'after'); },
+    // Undoes every step down to and including step: the result of the earliest replacement undone, the one whose
+    // diagram is now open, else {replaced: false}; null when step is no longer done.
+    undoUntil(step) {
+      if (!step || !steps.has(step)) return null;
+      let out = { replaced: false };
+      while (steps.has(step)) { const r = this.undo(); if (r.replaced) out = r; }
+      return out;
+    },
+    // Names in a new language: no number depends on them, so a job goes on and no step is recorded. change(state)
+    // renames one diagram in place where its names are the editor's own; it sees the open diagram and then every state
+    // the history keeps, so an undo or a redo brings a diagram back in the language of the page.
+    relabel(change) { change(graph); for (const state of steps.states()) change(state); },
     cancelReplay,
-    // Import, a template or undoing a replacement: a new run, paused, without the old baseline or job.
-    replaceGraph(next) {
-      graph = next;
-      end();
-      baseline = null; running = false;
-      sim = makeSim(graph);
+    // Import, a template or a case: a new run, paused, without the old baseline or job. One undo step, returned.
+    // origins: {before, after}, what the page says about the diagram on each side, returned by the undo and the redo.
+    replaceGraph(next, origins) {
+      const before = snapshot(graph);
+      install(next);
+      lastStep = steps.record(before, snapshot(graph), { replace: true });
+      if (origins) lastStep.origins = origins;
+      return lastStep;
     },
     // Reset: a new run of the same diagram. The baseline stays.
     restart() { end(); sim = makeSim(graph); },

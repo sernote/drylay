@@ -151,7 +151,8 @@ test('the catalog lists capacity among the commands that answer in agent-v1, wit
   const capacity = answer(cli(['schema', '--json', '--topic', 'command.capacity']));
   assert.equal(capacity.agent.format, 'agent-v1');
   assert.equal('available' in capacity.agent, false);
-  assert.deepEqual(capacity.agent.flags.map((f) => f.flag), ['--format', '--report-file', '--node-range']);
+  assert.deepEqual(capacity.agent.flags.map((f) => f.flag), ['--format', '--report-file']);
+  assert.ok(capacity.flags.some((f) => f.flag === '--node-range'), '--node-range is a flag of capacity in every format');
   assert.deepEqual(capacity.agent.limits, { nodes: { min: 1, max: 256 }, pairs: 3000, steps: 12000000, stepSeconds: 0.01, samples: 5 });
   assert.deepEqual(capacity.agent.outcomes, { nodes: ['minimum', 'feasible', 'incomplete', 'infeasible'], traffic: ['bracketed', 'no_failure_observed', 'no_pass_observed', 'incomplete'] });
   assert.deepEqual(capacity.agent.result, ['find', 'pool', 'traffic', 'current', 'baseRps', 'seeds', 'conditions', 'search', 'budget', 'tested']);
@@ -339,10 +340,12 @@ test('capacity checks the range, seeds, multiplier and selector before it reads 
   refused(cli(['capacity', 'gateway.json', ...PRICE, '--pool', 'Nobody', ...AGENT], { cwd: dir, node: q.node }), 'pool_not_found', '--pool');
   assert.deepEqual(q.counts(), { ...untouched, withSets: 1 });
   assert.deepEqual(snapshot(dir), before);
-  // The legacy capacity knows no such flag.
-  const legacy = cli(['capacity', 'gateway.json', ...PRICE, '--node-range', '1:5'], { cwd: dir });
-  assert.deepEqual([legacy.status, legacy.stdout], [2, '']);
-  assert.match(legacy.stderr, /^Error: Unknown flag --node-range\./);
+  // Without the agent format capacity checks the range with the same words, before it reads anything.
+  for (const [args, words] of [[[...PRICE, '--node-range', '0:5'], /^Error: --node-range expects MIN:MAX/], [['--slo', 'ttft95<=1.5', '--node-range', '1:5'], /^Error: --node-range applies only to --find nodes\./]]) {
+    const legacy = cli(['capacity', 'missing.json', ...args], { cwd: dir });
+    assert.deepEqual([legacy.status, legacy.stdout], [2, ''], args.join(' '));
+    assert.match(legacy.stderr, words);
+  }
 });
 
 // Seeds are whole numbers a run can name exactly: the first and the last of the requested ones, checked as given.
@@ -938,6 +941,8 @@ test('a report named after an input saved by an editor during the run is refused
   const root = temp(), dir = path.join(root, 'case'), file = path.join(dir, 'scenario.json'), hard = path.join(dir, 'hard.json'), preload = path.join(temp(), 'editor.cjs');
   fs.cpSync(path.join(repo, 'cases', 'timestamp-in-prompt'), dir, { recursive: true });
   const c = JSON.parse(fs.readFileSync(path.join(dir, 'case.json'), 'utf8')); c.run = { duration: '60', seeds: 1 }; delete c.golden;
+  // The cache claim (at most 0.01 %) holds over the case's 600 s window, not over this shortened one.
+  c.claims = c.claims.filter((q) => q.metric !== 'hit');
   fs.writeFileSync(path.join(dir, 'case.json'), JSON.stringify(c));
   fs.linkSync(file, hard); fs.symlinkSync('scenario.json', path.join(dir, 'soft.json'));
   const old = fs.statSync(file).ino, consumed = sha256(fs.readFileSync(file)), mark = path.join(root, 'saved');

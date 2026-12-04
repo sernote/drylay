@@ -4,6 +4,7 @@
 // their help entries. A flag without help words still appears with its value and description.
 //   renderHelp(operations, globals, language) → string; language is the flag that picks the output language
 const { msg } = require('./message.js');
+const { program } = require('./program.js');
 
 const row = (left, width, text) => `  ${left.padEnd(width)}   ${text}`;
 const family = (name) => name.split(' ')[0];
@@ -46,13 +47,17 @@ function commandRows(ops, globals) {
     if (last && last.text === text && family(last.ops[0].name) === family(o.name)) { last.ops.push(o); continue; }
     rows.push({ ops: [o], text, usage: fill(o.help.usage ?? [`{name}`, ctx.args].filter(Boolean).join(' '), ctx) });
   }
-  return rows.map((r) => row('node cli.js ' + (r.ops.length > 1 ? names(r.ops)[0] : r.usage), 45, r.text));
+  const lefts = rows.map((r) => program() + ' ' + (r.ops.length > 1 ? names(r.ops)[0] : r.usage)), width = Math.max(...lefts.map((l) => l.length));
+  return rows.map((r, i) => row(lefts[i], width, r.text));
 }
+
+// A command's flags, those it accepts only with its agent format included.
+const accepted = (o) => (o.agent && o.agent.flags ? [...o.flags, ...o.agent.flags] : o.flags);
 
 // The commands that take flags of a section, and one row for each of those flags. A row may name several flags.
 function section(id, ops, globals) {
   const flags = [], users = [];
-  for (const f of [...ops.flatMap((o) => o.flags), ...globals]) {
+  for (const f of [...ops.flatMap((o) => o.flags), ...ops.flatMap((o) => accepted(o).slice(o.flags.length)), ...globals]) {
     if (!shown(f) || !f.help || f.help.section !== id || flags.some((x) => x.key === f.key)) continue;
     flags.push(f);
   }
@@ -61,7 +66,7 @@ function section(id, ops, globals) {
   const named = flags.map((f) => (f.help.row ? fill(f.help.row, { flags, globals, owner: `the ${id} options`, used }) : null));
   flags.forEach((f, i) => {
     if (named[i] == null && [...used].some((u) => u.key === f.key)) return;
-    const commands = sentence(names(ops.filter((o) => o.flags.some((x) => x.key === f.key && shown(x)))));
+    const commands = sentence(names(ops.filter((o) => accepted(o).some((x) => x.key === f.key && shown(x)))));
     rows.push(row(named[i] ?? usage(f), 24, fill(f.help.text ?? f.description, { flags, globals, commands, owner: f.flag, used: new Set() })));
   });
   return { commands: users.map((o) => o.name).join(', '), rows: rows.join('\n') };
@@ -82,7 +87,7 @@ function optionLines(ops, globals) {
 function renderHelp(operations, globals, language) {
   const ops = operations.filter(listed).map((o, i) => ({ o, i })).sort((a, b) => (a.o.help.order ?? 1) - (b.o.help.order ?? 1) || a.i - b.i).map((x) => x.o);
   const run = section('run', ops, []), output = section('output', ops, globals);
-  return msg("drylay — simulate an AI platform from the command line\n\n{0}\n\nRun options ({1}):\n{2}\n\nCommand options:\n{3}\n\nOutput:\n{4}\n  {5} en|ru               Before the command, e.g. node cli.js {5} ru help\n  DRYLAY_LANG=ru             Set the default output language (English if unset)\n\nUnsupported flags exit with code 2.",
+  return msg("drylay — simulate an AI platform from the command line\n\n{0}\n\nRun options ({1}):\n{2}\n\nCommand options:\n{3}\n\nOutput:\n{4}\n  -v, --version              Print the version and exit\n  {5} en|ru               Before the command, e.g. node cli.js {5} ru help\n  DRYLAY_LANG=ru             Set the default output language (English if unset)\n\nUnsupported flags exit with code 2.",
     commandRows(ops, globals).join('\n'), run.commands, run.rows, optionLines(ops, globals), output.rows, language);
 }
 

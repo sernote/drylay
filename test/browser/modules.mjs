@@ -30,9 +30,12 @@ export const checks = [
     async run({ open }) {
       const { page } = await open({ viewport: { width: 430, height: 844 } });
       const source = 'https://github.com/sernote/drylay'; // rename: keep
-      for (const [lang, heading] of [['en', 'About drylay'], ['ru', 'О проекте drylay']]) {
+      const titles = { en: 'Drylay — AI platform simulator', ru: 'Drylay — стенд для AI-платформы' };
+      for (const [lang, heading] of [['en', 'About Drylay'], ['ru', 'О проекте Drylay']]) {
         if (lang === 'ru') await page.locator('#language').click();
         assert.equal(await page.locator('html').getAttribute('lang'), lang);
+        assert.equal(await page.title(), titles[lang], 'the tab names the product');
+        assert.equal(await page.locator('#about').getAttribute('aria-label'), heading);
         assert.equal(await page.locator('#github').getAttribute('href'), source);
         await page.locator('#about').click();
         const dialog = page.getByRole('dialog', { name: heading });

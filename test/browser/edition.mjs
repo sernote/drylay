@@ -166,6 +166,22 @@ export const checks = [
     },
   },
   {
+    name: 'a private page opens a bundled case from its own data and leaves the draft of its installation as it was',
+    async run({ open, target }) {
+      const address = await where(target, 'one');
+      const { page, context, problems } = await open(address);
+      await rename(page, 'Private draft Ω');
+      await page.waitForFunction(() => /Private draft Ω/.test(Object.values(localStorage).join()));
+      const before = await page.evaluate(() => ({ ...localStorage }));
+      const linked = await another(context, address.file ? { href: pathToFileURL(address.file).href + '?case=replica-prefix-cache' } : { href: address.href + '?case=replica-prefix-cache' }, problems);
+      assert.deepEqual(await linked.evaluate(() => window.__drylay.G.nodes.map((n) => [n.type, n.name, Array.isArray(n.trace) ? n.trace.length : null])),
+        [['source', 'Synthetic trace', 3], ['router', 'Router', null], ['llm', 'LLM-1', null]]);
+      await rename(linked, 'Edited case Ω');
+      await linked.waitForTimeout(500);
+      assert.deepEqual(await linked.evaluate(() => ({ ...localStorage })), before, 'the installation draft is untouched');
+    },
+  },
+  {
     name: 'without storage a private page still edits, exports and says the draft was not saved',
     async run({ open, target }) {
       const denied = `Object.defineProperty(window, 'localStorage', { configurable: true, get() { throw new DOMException('The operation is insecure.', 'SecurityError'); } });`;
@@ -249,7 +265,8 @@ export const checks = [
       assert.deepEqual(requests.filter((u) => new URL(u).origin !== origin), [], 'no request outside the page origin');
       if (target.name === 'file') assert.deepEqual(requests, [], 'a page from disk makes no request at all');
       const links = await page.evaluate(() => [...document.querySelectorAll('link')].map((l) => `${l.rel} ${l.href}`));
-      assert.deepEqual(links, [], 'no stylesheet, preconnect or dns-prefetch link');
+      // The tab icon is drawn from an inline SVG; any link with an address would be a request.
+      assert.deepEqual(links.filter((l) => !/^icon data:image\/svg\+xml,/.test(l)), [], 'no stylesheet, preconnect, dns-prefetch or icon address');
       // The recorder is live: the official page served over HTTP asks the font host and nothing else outside.
       const official = await open();
       await official.page.waitForTimeout(300);
