@@ -42,6 +42,31 @@ async function navigate(page, action) {
   await ready(page);
 }
 const caseParam = (page) => page.evaluate(() => new URL(location.href).searchParams.get('case'));
+// What the page says about the open case: the card's heading, the variant it marks as current and whether it says the
+// case was changed, the case the Scenario menu marks as current, and the case the history entry keeps for a reload.
+const caseState = (page) => page.evaluate(() => {
+  const el = document.querySelector('#insp .case-card');
+  return {
+    card: el ? el.querySelector('h3').textContent : null,
+    current: el?.querySelector('.variants [aria-current]')?.textContent ?? null,
+    changed: !!el && /You changed this case/.test(el.textContent),
+    menu: document.querySelector('#case-menu [aria-current]')?.dataset.case ?? null,
+    entry: history.state?.drylayCase ?? null,
+  };
+});
+const noCase = { card: null, current: null, changed: false, menu: null, entry: null };
+async function chooseTemplate(page, name) {
+  await page.locator('#menu summary').click();
+  await page.locator(`#menu [data-tpl="${name}"]`).click();
+}
+async function importJSON(page, doc) {
+  await page.locator('#menu summary').click();
+  await page.locator('[data-dlg="json"]').click();
+  await page.locator('#json').fill(JSON.stringify(doc));
+  await page.locator('#json-load').click();
+  await page.locator('#dlg-json').waitFor({ state: 'hidden' });
+}
+const addNode = async (page) => { await page.locator('#pal [data-type="service"]').click(); await page.locator('#cv').click({ position: { x: 5, y: 5 } }); };
 
 export const checks = [
   {
@@ -148,6 +173,60 @@ export const checks = [
       await navigate(page, () => page.reload());
       assert.deepEqual(await card(), changed, 'and stays one after a reload');
       assert.equal((await exported(page)).nodes.length, 7);
+    },
+  },
+  {
+    name: 'a case replaced by a template is no longer current, and the toast, Ctrl+Z and Redo move its case in and out with the diagram, across a reload',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=timestamp-in-prompt&variant=b' });
+      const mine = await draft(page), copy = catalog.copy('timestamp-in-prompt');
+      const caseB = { card: `Case: ${copy.title}`, current: `B: ${copy.variants.b}`, changed: false, menu: 'timestamp-in-prompt', entry: { slug: 'timestamp-in-prompt', variant: 'b', edited: false } };
+      assert.deepEqual(await caseState(page), caseB);
+      await chooseTemplate(page, 'gateway');
+      assert.deepEqual(await caseState(page), noCase, 'the template is not the case');
+      // An edit after the replacement: the toast takes it back with the replacement.
+      await addNode(page);
+      await page.locator('#toast button').click();
+      assert.deepEqual(await exported(page), opened(catalog.document('timestamp-in-prompt', 'b')));
+      assert.deepEqual(await caseState(page), caseB, 'the toast brings the case back');
+      await navigate(page, () => page.reload());
+      assert.deepEqual(await caseState(page), caseB, 'and a reload keeps it');
+      await chooseTemplate(page, 'rag');
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await caseState(page), caseB, 'Ctrl+Z brings the case back');
+      await page.keyboard.press('Control+Shift+z');
+      assert.deepEqual(await caseState(page), noCase, 'the redo is the template again');
+      await navigate(page, () => page.reload());
+      assert.deepEqual(await caseState(page), noCase, 'and a reload keeps the template');
+      assert.equal(await draft(page), mine, 'the saved draft never holds the case or the template');
+    },
+  },
+  {
+    name: 'an edited case replaced by a template and then by its own JSON comes back step by step as the edited case, then as its variant',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=timestamp-in-prompt' });
+      const copy = catalog.copy('timestamp-in-prompt'), slug = 'timestamp-in-prompt';
+      const caseA = { card: `Case: ${copy.title}`, current: `A: ${copy.variants.a}`, changed: false, menu: slug, entry: { slug, variant: 'a', edited: false } };
+      const edited = { ...caseA, current: null, changed: true, entry: { slug, variant: 'a', edited: true } };
+      await addNode(page);
+      assert.deepEqual(await caseState(page), edited);
+      await chooseTemplate(page, 'rag');
+      // A JSON that reads exactly like the case's variant is still an import: the editor does not guess where it came from.
+      await importJSON(page, catalog.document(slug));
+      assert.deepEqual(await exported(page), opened(catalog.document(slug)));
+      assert.deepEqual(await caseState(page), noCase, 'an import is not the case');
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await caseState(page), noCase, 'one undo is the template');
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await caseState(page), edited, 'two undos are the edited case');
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await caseState(page), caseA, 'three undos are its variant');
+      await page.keyboard.press('Control+Shift+z');
+      assert.deepEqual(await caseState(page), edited, 'redo is the edited case');
+      await page.keyboard.press('Control+Shift+z');
+      assert.deepEqual(await caseState(page), noCase, 'and then the template');
+      await page.keyboard.press('Control+Shift+z');
+      assert.deepEqual(await caseState(page), noCase, 'and then the import');
     },
   },
   {

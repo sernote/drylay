@@ -48,7 +48,7 @@ let rejected = null, keptDraft = false;
 
 // A diagram opened from a link, a share link or a bundled case, belongs to its history entry, never to the workspace:
 // its edits stay in that entry and the saved draft stays as it was. openCase: {slug, variant, edited} while the diagram
-// came from ?case=<slug>[&variant=b] and was not replaced since.
+// came from ?case=<slug>[&variant=b] and was not replaced since, or an undo of its replacement brought it back.
 let sharedSession = false, openCase = null;
 // The text of the open case's variant as the editor exports it right after opening it, kept for the comparison below.
 let caseText = null;
@@ -192,14 +192,16 @@ const inspector = createInspector({
 });
 
 function select(s) { session.sealEdit(); sel = s; diagram.markSel(); inspector.render(); renderLive(true); if (s && s.kind === 'node' && narrow()) requestAnimationFrame(() => diagram.reveal(s.id)); }
-// Import or a template: a new paused run of the new diagram, one undo step, returned.
+// Import or a template: a new paused run of the new diagram, one undo step, returned. The step keeps the case it
+// replaced, so an undo opens that case again; a new diagram is never a case, whatever it holds.
 function setGraph(g, keepSel) {
   if (!g.cfg) g.cfg = { thr: 75 };
+  const left = openCase && { slug: openCase.slug, variant: openCase.variant };
   openCase = null;
-  const step = session.replaceGraph(g);
+  const step = session.replaceGraph(g, { before: left, after: null });
   if (!keepSel) sel = null;
   diagram.forgetLink();
-  diagram.renderNodes(); diagram.renderEdges(); inspector.render(); renderLive(true); save(true);
+  renderCaseMenu(); diagram.renderNodes(); diagram.renderEdges(); inspector.render(); renderLive(true); save(true);
   return step;
 }
 
@@ -208,6 +210,11 @@ function setGraph(g, keepSel) {
 // paused run, so the view fits it and the Run button follows. held: a repeat of a held key, saved after the last one.
 function showHistory(result, held = false) {
   if (!result) return;
+  if (result.replaced) {
+    openCase = result.origin ? { ...result.origin, edited: false } : null;
+    if (openCase) openCase.edited = !isOriginalCase(exportScenario(session.graph));
+    renderCaseMenu();
+  }
   diagram.setLink(null); diagram.forgetLink();
   diagram.renderNodes(); diagram.renderEdges(); inspector.render();
   if (result.replaced) { renderRunButton(); diagram.fit(); }

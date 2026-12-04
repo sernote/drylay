@@ -145,6 +145,21 @@ ok('undoUntil undoes every step down to and including the given one, so a toast 
   assert.equal(session.graph.nodes.length, 1);
 });
 
+ok('a new diagram keeps what the page says about the diagram on each side, and undo, redo and undoUntil return it', () => {
+  const session = createEditorSession(diagram(), makeSim);
+  const empty = () => withDefaults({ dir: 'h', cfg: { thr: 75 }, nodes: [], edges: [] });
+  const first = session.replaceGraph(empty(), { before: 'case B', after: null });
+  session.editInputs((g) => { g.cfg.thr = 90; });
+  session.replaceGraph(diagram(), { before: null, after: 'import' });
+  assert.deepEqual(session.undo(), { replaced: true, origin: null });
+  assert.deepEqual(session.undo(), { replaced: false });
+  assert.deepEqual(session.undo(), { replaced: true, origin: 'case B' });
+  assert.deepEqual(session.redo(), { replaced: true, origin: null });
+  session.redo();
+  assert.deepEqual(session.redo(), { replaced: true, origin: 'import' });
+  assert.deepEqual(session.undoUntil(first), { replaced: true, origin: 'case B' }, 'the earliest replacement undone decides');
+});
+
 ok('a new step after undo drops the steps that could be redone', () => {
   const session = createEditorSession(diagram(), makeSim);
   session.editInputs((g) => { g.nodes[0].name = 'A'; });

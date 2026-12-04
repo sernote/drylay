@@ -62,8 +62,13 @@ function createEditorSession(graph, makeSim, options = {}) {
     sim = makeSim(graph);
   }
   // Puts the diagram of a step back: in place for an input edit, so the run goes on; as a new diagram for a replacement.
-  function apply(step, state) {
-    if (step.replace) { install(restore({}, state)); return { replaced: true }; }
+  // side: 'before' or 'after'. A replacement given origins also returns what the page said about that side's diagram.
+  function apply(step, side) {
+    const state = step[side];
+    if (step.replace) {
+      install(restore({}, state));
+      return step.origins ? { replaced: true, origin: step.origins[side] } : { replaced: true };
+    }
     cancelReplay();
     restore(graph, state);
     sim.touch();
@@ -94,16 +99,17 @@ function createEditorSession(graph, makeSim, options = {}) {
     get lastStep() { return lastStep; },
     get canUndo() { return steps.canUndo; },
     get canRedo() { return steps.canRedo; },
-    // {replaced}: whether a new run was made, or null when there is nothing to undo or redo.
-    undo() { const s = steps.undo(); return s && apply(s, s.before); },
-    redo() { const s = steps.redo(); return s && apply(s, s.after); },
-    // Undoes every step down to and including step: {replaced} when any of them made a new run, or null when step is
-    // no longer done.
+    // {replaced, origin}: whether a new run was made and, for a replacement given origins, the page's note on the
+    // diagram now open; null when there is nothing to undo or redo.
+    undo() { const s = steps.undo(); return s && apply(s, 'before'); },
+    redo() { const s = steps.redo(); return s && apply(s, 'after'); },
+    // Undoes every step down to and including step: the result of the earliest replacement undone, the one whose
+    // diagram is now open, else {replaced: false}; null when step is no longer done.
     undoUntil(step) {
       if (!step || !steps.has(step)) return null;
-      let replaced = false;
-      while (steps.has(step)) replaced = this.undo().replaced || replaced;
-      return { replaced };
+      let out = { replaced: false };
+      while (steps.has(step)) { const r = this.undo(); if (r.replaced) out = r; }
+      return out;
     },
     // Names in a new language: no number depends on them, so a job goes on and no step is recorded. change(state)
     // renames one diagram in place where its names are the editor's own; it sees the open diagram and then every state
@@ -111,10 +117,13 @@ function createEditorSession(graph, makeSim, options = {}) {
     relabel(change) { change(graph); for (const state of steps.states()) change(state); },
     cancelReplay,
     // Import, a template or a case: a new run, paused, without the old baseline or job. One undo step, returned.
-    replaceGraph(next) {
+    // origins: {before, after}, what the page says about the diagram on each side, returned by the undo and the redo.
+    replaceGraph(next, origins) {
       const before = snapshot(graph);
       install(next);
-      return (lastStep = steps.record(before, snapshot(graph), { replace: true }));
+      lastStep = steps.record(before, snapshot(graph), { replace: true });
+      if (origins) lastStep.origins = origins;
+      return lastStep;
     },
     // Reset: a new run of the same diagram. The baseline stays.
     restart() { end(); sim = makeSim(graph); },
