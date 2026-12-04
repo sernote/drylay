@@ -106,6 +106,70 @@ export const checks = [
     },
   },
   {
+    name: 'each pick in a list or a checkbox that redraws the form is one step; the destinations a pick fills are in its step',
+    async run({ open }) {
+      const { page } = await open();
+      const router = await page.evaluate(() => window.__drylay.G.nodes.find((n) => n.type === 'router').id);
+      const llms = await page.evaluate(() => window.__drylay.G.nodes.filter((n) => n.type === 'llm').map((n) => n.id));
+      const p = () => page.evaluate((id) => { const { strategy, primary, standby, spill } = window.__drylay.G.nodes.find((n) => n.id === id).p; return { strategy, primary, standby, spill }; }, router);
+      const field = (k) => page.locator(`#insp [data-k="${k}"]`);
+      const undo = async () => { await blur(page); await page.keyboard.press('Control+z'); };
+      const redo = async () => { await blur(page); await page.keyboard.press('Control+Shift+z'); };
+      // The template's router has affinity; Least loaded is the start, as a step closed by selecting the router again.
+      await node(page, router).click();
+      await field('strategy').selectOption('least');
+      await node(page, router).click();
+      const start = { strategy: 'least', primary: '', standby: '', spill: true };
+      assert.deepEqual(await p(), start);
+      // There and back in one list: two steps, not one that cancels itself.
+      await field('strategy').selectOption('rr');
+      await field('strategy').selectOption('least');
+      await undo();
+      assert.equal((await p()).strategy, 'rr', 'the pick back is undone alone');
+      assert.equal(await field('strategy').inputValue(), 'rr', 'the open form shows it');
+      await undo();
+      assert.deepEqual(await p(), start);
+      await redo(); await redo();
+      assert.deepEqual(await p(), start, 'redone, both picks');
+      await field('strategy').selectOption('rr');
+      await field('strategy').selectOption('affinity');
+      await undo();
+      assert.equal((await p()).strategy, 'rr');
+      await undo();
+      assert.equal((await p()).strategy, 'least');
+      await redo();
+      assert.equal((await p()).strategy, 'rr');
+      await redo();
+      assert.equal((await p()).strategy, 'affinity');
+      // The checkbox shows or hides the fields that depend on it.
+      await field('spill').uncheck();
+      assert.equal(await field('spillGap').count(), 0);
+      await field('spill').check();
+      assert.equal(await field('spillGap').count(), 1);
+      await undo();
+      assert.deepEqual(await p(), { ...start, strategy: 'affinity', spill: false }, 'the second click is undone alone');
+      await undo();
+      assert.deepEqual(await p(), { ...start, strategy: 'affinity' });
+      await undo();
+      assert.equal((await p()).strategy, 'rr', 'the checkbox clicks took no list pick with them');
+      await redo();
+      // Primary / standby takes the first two destinations in the same step; each later pick of one is its own step.
+      await field('strategy').selectOption('standby');
+      const filled = { ...start, strategy: 'standby', primary: llms[0], standby: llms[1] };
+      assert.deepEqual(await p(), filled);
+      await field('primary').selectOption(llms[1]);
+      await field('primary').selectOption(llms[2]);
+      await undo();
+      assert.deepEqual(await p(), { ...filled, primary: llms[1], standby: llms[0] }, 'the swap is a step of its own');
+      await undo();
+      assert.deepEqual(await p(), filled);
+      await undo();
+      assert.deepEqual(await p(), { ...start, strategy: 'affinity' }, 'the filled destinations go with the pick that filled them');
+      await redo(); await redo(); await redo();
+      assert.deepEqual(await p(), { ...filled, primary: llms[2], standby: llms[0] });
+    },
+  },
+  {
     name: 'the Undo and Redo buttons say what they do with their shortcut and are off when there is nothing to do',
     async run({ open }) {
       const { page } = await open();

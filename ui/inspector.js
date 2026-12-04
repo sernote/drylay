@@ -119,22 +119,23 @@ function createInspector(ctx) {
 
   insp.addEventListener('input', (ev) => {
     const sel = ctx.selected(), n = sel && sel.kind === 'node' && nodeById(sel.id); if (!n) return; const el = ev.target;
-    // Typing in one field is one undo step: its key joins the edits until the field commits its value (change).
+    // Typing in one field is one undo step: its key joins the edits until the field commits its value (change). A pick
+    // in a list or a checkbox is a step of its own: the form it redraws drops the control before its change event.
     if (el.hasAttribute('data-name')) { session.editInputs(() => { n.name = el.value || TYPES[n.type].label; }, { key: 'name:' + n.id }); diagram.fitName(n); ctx.save(); return; }
     const k = el.dataset.k; if (!k) return; const f = TYPES[n.type].fields.find((x) => x.k === k), key = 'field:' + n.id + ':' + k;
-    if (f.bool) { session.editInputs(() => { n.p[k] = el.checked; }, { key }); if (TYPES[n.type].fields.some((x) => x.showIf)) render(); }   // флажок может показать или скрыть зависимые поля
+    if (f.bool) { session.editInputs(() => { n.p[k] = el.checked; }); if (TYPES[n.type].fields.some((x) => x.showIf)) render(); }   // флажок может показать или скрыть зависимые поля
     else if (f.ref !== undefined) {
       // Two reference fields of a node never name the same node: picking the other field's node swaps the two.
       session.editInputs(() => {
         const was = n.p[k];
         for (const o of TYPES[n.type].fields) if (o.ref !== undefined && o.k !== k && el.value !== '' && n.p[o.k] === el.value) n.p[o.k] = was;
         n.p[k] = el.value;
-      }, { key });
+      });
       diagram.renderEdges(); render();
     }
     else if (f.options) {
       const hidden = TYPES[n.type].fields.filter((x) => x.ref !== undefined && x.showIf && !x.showIf(n.p));
-      session.editInputs(() => { n.p[k] = el.value; fillRefs(n, hidden); }, { key });
+      session.editInputs(() => { n.p[k] = el.value; fillRefs(n, hidden); });
       diagram.renderEdges(); render();
     }
     else {
