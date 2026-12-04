@@ -4,6 +4,7 @@ const fs = require('fs'), os = require('os');
 // The legacy assertions below verify the Russian CLI. Exercise English in a fresh process too.
 process.env.DRYLAY_LANG = 'ru';
 const { main, linfit, lastExit, resetExit, compareMetric, csvLine } = require('../cli.js');
+const { invocation } = require('../cli/program.js');
 const C = (f) => path.join(__dirname, '..', 'cases', f || '');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'drylay-'));
 const copyCase = (name) => { const d = path.join(tmp(), name); fs.cpSync(C(name), d, { recursive: true }); return d; };
@@ -32,6 +33,15 @@ ok('CLI language and bundled case lookup outside the project', () => {
     assert.deepStrictEqual([run(null, ...args).status, run(null, ...args).stdout], [0, version + '\n'], args.join(' '));
     assert.strictEqual(inRepo(...args).stdout, version + '\n');
   }
+  // From a folder beside a checkout the shorter relative path, computed on real paths, is the one shown. A process
+  // reports its working directory as a real path, while the script path it started with can pass through a link, as
+  // the temporary folder does on macOS. Two empty folders stand in for the checkout and its neighbour.
+  const parent = tmp();
+  try {
+    for (const dir of ['checkout', 'beside']) fs.mkdirSync(path.join(parent, dir));
+    const script = path.join(parent, 'checkout', 'cli.js');
+    assert.strictEqual(invocation({ argv1: script, mainFile: script, script, cwd: fs.realpathSync(path.join(parent, 'beside')) }), 'node ../checkout/cli.js');
+  } finally { fs.rmSync(parent, { recursive: true, force: true }); }
   for (const lang of ['en', 'ru']) {
     // A hint names the command that works from the directory it was run in: the script by its path elsewhere.
     const hint = / node (\S+) run scenarios\/gateway\.json/.exec(run(lang, 'run').stderr);
@@ -39,13 +49,6 @@ ok('CLI language and bundled case lookup outside the project', () => {
     assert(!run(lang, 'help').stdout.includes('node cli.js'));
     // The schema reference is a document: run by path from elsewhere it is still the committed one, without local paths.
     assert.strictEqual(run(lang, 'schema').stdout, fs.readFileSync(path.join(__dirname, '..', 'docs', lang === 'ru' ? 'SCHEMA.ru.md' : 'SCHEMA.md'), 'utf8'), lang);
-    // From a folder beside the checkout the shorter relative path, computed on real paths, is the one shown.
-    const beside = path.join(path.dirname(path.join(__dirname, '..')), 'drylay-beside-' + process.pid);
-    fs.mkdirSync(beside);
-    try {
-      const near = require('child_process').spawnSync(process.execPath, [cli, 'run'], { cwd: beside, encoding: 'utf8', env: { ...process.env, DRYLAY_LANG: lang } }).stderr;
-      assert(near.includes(`node ../${path.basename(path.join(__dirname, '..'))}/cli.js run scenarios/gateway.json`), near);
-    } finally { fs.rmdirSync(beside); }
     assert(inRepo('run').stderr.includes('node cli.js run scenarios/gateway.json'));
     const error = run(lang, 'run', S('gateway.json'), '--set', 'unknown.rps=1').stderr;
     assert.strictEqual(error.includes('«'), lang === 'ru', 'node names use localized quotes');
