@@ -9,7 +9,7 @@ npx @ser_no/drylay case run timestamp-in-prompt
 node cli.js case run cases/timestamp-in-prompt
 ```
 
-The 0.1.0 package on npm includes every case except GLM-5. Run that one from a checkout until 0.1.1 is published.
+The GLM-5 case arrived in 0.1.1. With 0.1.0, run it from a checkout.
 
 The numbers below are means over the seeds of each case; the GLM-5 case uses one seed. **Assumed** means that node speeds, prices and traffic are estimates: use them to compare variants, not as absolute forecasts. **Measured** means that the model was fitted to benchmark measurements and checked against a separate run.
 

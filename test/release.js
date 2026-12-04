@@ -34,6 +34,10 @@ function checkout(t) {
 }
 const tarList = (tgz) => execFileSync('tar', ['-tzf', tgz], { encoding: 'utf8' }).trim().split('\n').map((f) => f.replace(/^package\//, '')).filter((f) => !f.endsWith('/')).sort();
 const tarRead = (tgz, file) => execFileSync('tar', ['-xzOf', tgz, 'package/' + file]);
+// The READMEs in the archive of a version must not ask the reader to wait for that same version, as the 0.1.1 drafts did
+// in English and Russian.
+const READMES = ['README.md', 'README.ru.md', 'cases/README.md', 'cases/README.ru.md'];
+const waitFor = (version) => [`until ${version} is published`, `пока не вышла версия ${version}`];
 
 test('the package names its author, issue tracker and site from the repository', () => {
   const holder = /^Copyright \(c\) \d{4} (.+)$/m.exec(read('LICENSE'))[1];
@@ -134,7 +138,8 @@ test('issue forms ask for what a report needs and the chooser links the docs', (
 });
 
 // The archive a user installs: every tracked file of the packaged paths, the generated page and edition, and nothing
-// else. Installed offline outside the checkout, its CLI prints the schema references the archive ships.
+// else. Its READMEs do not wait for its own version. Installed offline outside the checkout, its CLI prints the schema
+// references the archive ships.
 test('the archive installed offline elsewhere ships the tracked distribution and matching schema references', (t) => {
   const src = checkout(t), out = temp(t), project = path.join(out, 'project'), elsewhere = path.join(out, 'elsewhere');
   const [{ filename }] = JSON.parse(execFileSync('npm', ['pack', '--json', '--pack-destination', out], { cwd: src, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
@@ -147,6 +152,10 @@ test('the archive installed offline elsewhere ships the tracked distribution and
   assert.deepEqual(shipped, want);
   for (const prefix of ['test/', 'private/', 'ui/', 'scripts/', '.github/', 'docs/social-preview', 'docs/showreel', 'docs/screenshot']) {
     assert.equal(shipped.some((f) => f.startsWith(prefix)), false, `the archive leaves out ${prefix}`);
+  }
+  for (const file of READMES) {
+    const text = tarRead(tgz, file).toString('utf8').toLowerCase();
+    for (const phrase of waitFor(pkg.version)) assert.equal(text.includes(phrase), false, `${file} in the archive says “${phrase}”`);
   }
   fs.mkdirSync(project); fs.mkdirSync(elsewhere);
   fs.writeFileSync(path.join(project, 'package.json'), '{"private":true}\n');

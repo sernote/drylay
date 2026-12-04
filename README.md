@@ -38,7 +38,7 @@ npx @ser_no/drylay case run timestamp-in-prompt
 
 With a stable prefix, three rented replicas serve 69.9% of prompt tokens from cache. Put a fresh timestamp first and the cache serves 0.003%. Across the same five seeds, p95 time to first token rises from **0.22 s to 2.00 s**. Both variants cost $15/hour, but peak load passes the 75% sizing target, and four of the five seeds need a fourth replica (3.8 on average). The case uses assumed node speeds and prices. [Scenario and results](cases/timestamp-in-prompt) · [Open in the simulator](https://drylay.tech/?case=timestamp-in-prompt)
 
-The excerpt comes from the current source. The 0.1.0 package on npm prints the same measurements with coarser rounding, for example 3 → 4 nodes.
+Version 0.1.0 prints the same measurements with coarser rounding, for example 3 → 4 nodes.
 
 ## Cases
 
@@ -75,7 +75,7 @@ Ask your agent *“With twice the traffic, how many replicas do we need for p95 
 
 The agent can run `npm exec --yes --package=github:sernote/drylay -- drylay schema --json` to discover the current CLI. [Read the skill](.claude/skills/drylay/SKILL.md)
 
-The 0.1.0 package on npm predates `--format agent-v1`, the skill file, the GLM-5 case and the primary / standby router. Until 0.1.1 is published, use them from GitHub as above or from a checkout. To reproduce the search from a checkout, run these commands.
+`--format agent-v1`, the skill file, the GLM-5 case and the primary / standby router arrived in 0.1.1. With 0.1.0, run them from GitHub as above or from a checkout. To reproduce the search from a checkout, run these commands.
 
 ```sh
 node cli.js init gateway -o platform.json
