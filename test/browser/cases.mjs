@@ -230,6 +230,48 @@ export const checks = [
     },
   },
   {
+    name: 'after a language switch the case links ask for the new language, and the menu, a variant, a reload and Return to my diagram keep the language chosen',
+    async run({ open }) {
+      const lang = (page) => page.evaluate(() => document.documentElement.lang);
+      for (const [start, next] of [['ru', 'en'], ['en', 'ru']]) {
+        const { page } = await open({ hash: `?lang=${start}&case=timestamp-in-prompt` });
+        assert.equal(await lang(page), start);
+        await page.locator('#language').click();
+        assert.equal(await lang(page), next);
+        const want = inLang(next, () => catalog.list()).map((c) => ({ slug: c.slug, text: c.title, href: `?lang=${next}&case=${c.slug}` }));
+        assert.deepEqual(await menuCases(page), want, `${start} → ${next}: the menu links ask for ${next}`);
+        const variant = page.locator('#insp .case-card .variants a');
+        assert.equal(await variant.getAttribute('href'), `?lang=${next}&case=timestamp-in-prompt&variant=b`);
+        await navigate(page, () => variant.click());
+        assert.deepEqual([await lang(page), await page.evaluate(() => location.search)], [next, `?lang=${next}&case=timestamp-in-prompt&variant=b`], 'variant B opens in the new language');
+        await page.locator('#menu summary').click();
+        await navigate(page, () => page.locator('#case-menu a[data-case="percentiles-keep-outcomes"]').click());
+        assert.equal(await lang(page), next, 'a case from the menu opens in it');
+        await navigate(page, () => page.reload());
+        assert.equal(await lang(page), next, 'and a reload keeps it');
+        // Switched back: from disk the address keeps naming the language it was opened in.
+        await page.locator('#language').click();
+        await page.locator('#menu summary').click();
+        await navigate(page, () => page.locator('#my-diagram').click());
+        assert.deepEqual([await lang(page), await caseParam(page)], [start, null], 'Return to my diagram keeps the language chosen last');
+      }
+    },
+  },
+  {
+    name: 'a case link from an address without ?lang= stays without it, and the language chosen on the page still holds after it',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=timestamp-in-prompt' });
+      await page.locator('#language').click();
+      assert.equal(await page.evaluate(() => document.documentElement.lang), 'ru');
+      assert.equal(await page.locator('#insp .case-card .variants a').getAttribute('href'), '?case=timestamp-in-prompt&variant=b');
+      await page.locator('#menu summary').click();
+      const link = page.locator('#case-menu a[data-case="percentiles-keep-outcomes"]');
+      assert.equal(await link.getAttribute('href'), '?case=percentiles-keep-outcomes');
+      await navigate(page, () => link.click());
+      assert.equal(await page.evaluate(() => document.documentElement.lang), 'ru');
+    },
+  },
+  {
     name: 'a held Ctrl+Z writes the history entry once at its first press and once after its last repeat',
     async run({ open }) {
       const init = `{ const replace = history.replaceState; window.__writes = 0; history.replaceState = function (...a) { window.__writes++; return replace.apply(this, a); }; }`;

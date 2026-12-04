@@ -277,11 +277,12 @@ function noticeTraceFiles() {
 }
 
 /* ---------- bundled cases ---------- */
-// The address of a case as a link from this page: ?case=<slug>, with &variant=b for B and the language the address
-// already asks for. Relative, so it opens in the same installation from disk and over HTTP.
+// The address of a case as a link from this page: ?case=<slug>, with &variant=b for B and, when the address names a
+// language, the page's language now: a switch can change it after the page opened. Relative, so it opens in the same
+// installation from disk and over HTTP.
 function caseHref(slug, variant = 'a') {
   const q = new URLSearchParams();
-  if (query.has('lang')) q.set('lang', query.get('lang'));
+  if (new URL(location.href).searchParams.has('lang')) q.set('lang', i18n.lang);
   q.set('case', slug);
   if (variant !== 'a') q.set('variant', variant);
   return '?' + q;
@@ -464,6 +465,8 @@ $('#my-diagram').addEventListener('click', () => {
   if (saveT) persistDraft();
   const url = new URL(location.href); url.hash = '';
   url.searchParams.delete('case'); url.searchParams.delete('variant');
+  // From disk a language switch leaves the address as it was; the draft opens in the language chosen last.
+  if (url.searchParams.has('lang')) url.searchParams.set('lang', i18n.lang);
   history.pushState(null, '', url.href);
   location.reload();
 });
