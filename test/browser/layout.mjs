@@ -121,7 +121,7 @@ const DATA = [
 ];
 
 export const checks = [
-  ...[1440, 1366, 1536, 1280, 1920].flatMap((width) => ['en', 'ru'].map((language) => ({
+  ...[1440, 1366, 1536, 1280, 1920, 1024].flatMap((width) => ['en', 'ru'].map((language) => ({
     name: `at ${width}×900 in ${language === 'en' ? 'English' : 'Russian'} every footer metric stays fully visible beside or above the TTFT chart`,
     async run({ open }) {
       for (const d of DATA) {
