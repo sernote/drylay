@@ -5,7 +5,7 @@ At what load do more than 5% of successful interactive responses take longer tha
 | Across five seeds | A · Half traffic | B · Current traffic |
 | --- | ---: | ---: |
 | Time per output token (TPOT), p95 | 29.9 ms | 36.6 ms |
-| Time to first token (TTFT), p95 | 0.21 s | 1.00 s |
+| Time to first token (TTFT), p95 | 0.24 s | 1.01 s |
 | Successful requests | 99.99% | 99.96% |
 
 Current traffic already exceeds the streaming threshold. Searching directly for the load that meets it gives about 0.57 times current traffic using the default three seeds (7–9). The case itself uses five seeds (7–11). The separate targets of TTFT p95 at or below 1.5 s and at least 99.5% success hold up to 1.00 times current traffic.

@@ -18,7 +18,7 @@ node cli.js compare cases/classifier-frees-capacity/scenario.json \
   --set "Classifier.resolvePct=30" --set-b "pool:@llm=2"
 ```
 
-The two-node run costs 11.44 per hour, about 30% less, but its mean peak utilization reaches 99.8% and TTFT p95 jumps from 0.31 s to 3.34 s. Here the classifier pays off by avoiding a fourth node rather than shrinking to two.
+The two-node run costs 11.44 per hour, about 30% less, but its mean peak utilization reaches 99.8% and TTFT p95 jumps from 0.35 s to 3.34 s. Here the classifier pays off by avoiding a fourth node rather than shrinking to two.
 
 The classifier's resolution rate and price are synthetic assumptions. The model treats each answer it gives as successful. The cost of an incorrect answer could outweigh the savings.
 

@@ -123,7 +123,7 @@ test('capacity of traffic bisects between the last passing and the first failing
   assert.equal(r.maxFactor, 1.078125);
   assert.equal(r.failsAt, 1.09375);
   assert.equal(r.atLimit.mean.okShare, 1);
-  assert.equal(r.atLimit.mean.ttft95, 0.9963874523974118);
+  assert.equal(r.atLimit.mean.ttft95, 1.046620573393973);
   assert.equal(r.firstViolation.length, 1);
   assert.equal(r.firstViolation[0].k, 'ttft95');
   assert.deepEqual(r.probes.map((p) => p.value), [1, 2, 1.5, 1.25, 1.125, 1.0625, 1.09375, 1.078125]);
@@ -205,7 +205,7 @@ test('a node range is checked upward to the first size that passes every seed, w
   assert.deepEqual([r.method, r.status, r.minimum, r.range, r.unknown, r.stopped], ['ascending', 'minimum', 6, { min: 1, max: 6 }, [], null]);
   assert.deepEqual(sizes(r), [[1, 1, false], [2, 1, false], [3, 1, false], [4, 1, false], [5, 1, false], [6, 1, true], [6, 2, true], [6, 3, true]], 'a failure stops a size at its first violating seed');
   const at6 = r.observations.filter((x) => x.nodes === 6);
-  assert.deepEqual(at6.map((x) => +x.summary.ttft95.toFixed(3)), [0.725, 1.144, 0.652]);
+  assert.deepEqual(at6.map((x) => +x.summary.ttft95.toFixed(3)), [0.814, 1.264, 0.76]);
   for (const x of at6) { near(x.summary.perHour, 30, 1e-9, '$ per hour of six nodes'); assert.equal(x.summary.okShare, 1); assert.deepEqual(x.window, { duration: 60, warmup: 0 }); }
   for (const x of r.observations.filter((o) => !o.ok)) assert.ok(x.violations.length > 0 && x.violations.every((v) => PRICE.some((c) => c.k === v.k && c.v === v.v)), `size ${x.nodes} names what it violated`);
   assert.deepEqual(r.observations.find((x) => x.nodes === 5).violations.map((v) => v.k), ['ttft95'], 'five nodes are too slow on seed 1');
@@ -257,7 +257,7 @@ test('a traffic search names the tested passing and failing multipliers closest 
   assert.deepEqual([bracket.status, bracket.highestPassing, bracket.lowestFailing, bracket.width, bracket.stopped], ['bracketed', 1.046875, 1.0625, 0.015625, null]);
   const failing = bracket.observations.filter((x) => !x.ok);
   assert.deepEqual(failing.find((x) => x.factor === 1.0625).seed, 3, 'seeds 1 and 2 pass at 1.0625, seed 3 fails');
-  near(failing.find((x) => x.factor === 1.0625).summary.ttft95, 1.8195396628652816, 1e-9, 'TTFT p95 of seed 3');
+  near(failing.find((x) => x.factor === 1.0625).summary.ttft95, 1.8600990332172813, 1e-9, 'TTFT p95 of seed 3');
   const none = searchTraffic(g, window, [{ k: 'perHour', op: '<=', v: 0 }]);
   assert.deepEqual([none.status, none.highestPassing, none.lowestFailing, none.width], ['no_pass_observed', null, 1 / 64, null], 'the innermost failure that was really checked');
   assert.deepEqual([...new Set(none.observations.map((x) => x.factor))], [1, 0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625]);

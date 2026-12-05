@@ -150,30 +150,37 @@ function step(ctx, node, state, dt) {
   for (let i = a.length - 1; i >= 0; i--) {
     const j = a[i], req = j.req;
     if (j.pre > 0) { j._preDoneAt = null; continue; }
-    let left, effRate;
+    let wall, left, effRate;
     if (j._preDoneAt != null) {
-      const wall = dt - j._preDoneAt;
+      wall = dt - j._preDoneAt;
       left = budget > 0 ? Math.min(dtDec, wall) : wall;
       effRate = wall > 1e-12 && left > 1e-12 ? decRate * (left / wall) : decRate;
-      req.tft = now - wall + 1 / effRate;
       j._preDoneAt = null;
     } else {
+      wall = dt;
       left = dtDec;
       effRate = dt > 1e-12 && left > 1e-12 ? decRate * (left / dt) : decRate;
     }
     if (left > 0) {
+      const doneBefore = j.n - j.dec;
       const gen = Math.min(j.dec, decRate * left); j.dec -= gen; state.cTok += gen; state.tOut += gen;
+      const doneAfter = j.n - j.dec;
+      // Record TTFT when the first output token actually finishes, so later prefill contention or pauses are reflected.
+      if (j.paused0 == null && doneAfter >= 1 - 1e-9) {
+        req.tft = now - wall + Math.min(wall, Math.max(0, 1 - doneBefore) / effRate);
+        j.paused0 = state.pausedT;
+      }
       // TPOT = (last token − first) / (n − 1): base ms/token plus correction for speed changes (batch size or prefill
       // contention). At constant speed the correction is zero and TPOT is exactly 1000 / speed.
-      const tokensAfterFirst = Math.min(gen, j.n - j.dec - 1);
+      const tokensAfterFirst = Math.min(gen, doneAfter - 1);
       if (tokensAfterFirst > 1e-9) {
         const msPerToken = 1000 / effRate;
         if (j.msPerTokenBase == null) j.msPerTokenBase = msPerToken;
         j.msPerTokenOffset += tokensAfterFirst * (msPerToken - j.msPerTokenBase);
       }
-      if (j.paused0 == null && j.n - j.dec >= 1 - 1e-9) j.paused0 = state.pausedT;
     }
     if (j.dec <= 1e-9) {
+      if (j.paused0 == null) req.tft = now - wall;
       drop(state, i);
       req.tpot = j.n > 1 && j.msPerTokenBase != null ? j.msPerTokenBase + (j.msPerTokenOffset + (state.pausedT - j.paused0) * 1000) / (j.n - 1) : null;
       if (cap > 0) {

@@ -339,7 +339,7 @@ test('B runs in the window of A with its own events; claims and the baseline are
   assert.deepEqual([r.a.mean.arr, r.b.mean.arr, r.a.mean.okShare, r.b.mean.tpot50], [980.5, 1439, 0.8819073447249297, 49.55235633284414]);
   assert.deepEqual([r.duration, r.warmup, r.b.duration, r.b.warmup], [120, 5, 120, 5]);
   assert.deepEqual(r.claims.map((q) => [q.metric, q.on, q.ok]), [['ttft95', 'ratio', false], ['okShare', 'diff', false], ['perHour', 'b', true], ['tpot95', 'a', false]]);
-  near(r.claims[0].value, 1.4607793562417364, 1e-12, 'ratio claim');
+  near(r.claims[0].value, 1.4596347470448752, 1e-12, 'ratio claim');
   near(r.claims[3].value, 39.04460182092878, 1e-12, 'tpot95 claim');
   assert.deepEqual(Object.keys(r.claims[3]), ['metric', 'max', 'on', 'value', 'ok']);
   assert.equal(r.goldOk, false);

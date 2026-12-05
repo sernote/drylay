@@ -193,11 +193,11 @@ test('capacity in a node range proves the minimum the legacy bisection misses, w
   const six = res.tested[5];
   assert.deepEqual(six.window, { duration: 60, warmup: 0, unit: 's' });
   assert.deepEqual([six.seeds, six.omitted, six.samples.map((x) => x.seed), 'violation' in six], [{ checked: 3, passed: 3, ranges: [[1, 3]] }, 0, [1, 2, 3], false]);
-  assert.deepEqual(sampled(res, six, 'ttft95').map((v) => +v.toFixed(3)), [0.725, 1.144, 0.652]);
+  assert.deepEqual(sampled(res, six, 'ttft95').map((v) => +v.toFixed(3)), [0.814, 1.264, 0.76]);
   assert.deepEqual(sampled(res, six, 'okShare'), [1, 1, 1]);
   for (const v of sampled(res, six, 'perHour')) assert.ok(Math.abs(v - 30) < 1e-9, `$${v} per hour`);
   const ttft = summary(res, six, 'ttft95');
-  assert.deepEqual([ttft.condition, ttft.met, +ttft.min.toFixed(3), +ttft.max.toFixed(3), ttft.worst.seed, +ttft.worst.value.toFixed(3)], [0, 3, 0.652, 1.144, 2, 1.144]);
+  assert.deepEqual([ttft.condition, ttft.met, +ttft.min.toFixed(3), +ttft.max.toFixed(3), ttft.worst.seed, +ttft.worst.value.toFixed(3)], [0, 3, 0.76, 1.264, 2, 1.264]);
   assert.deepEqual([summary(res, six, 'okShare').worst.value, summary(res, six, 'okShare').met], [1, 3]);
   for (const t of res.tested.slice(0, 5)) {
     assert.deepEqual([t.outcome, t.seeds, 'samples' in t], ['fail', { checked: 1, passed: 0, ranges: [[1, 1]] }, false], `size ${t.nodes}`);
@@ -263,9 +263,9 @@ test('capacity of traffic names the tested passing and failing multipliers, or t
   const two = answer(capacity(['--slo', 'ttft95<=1.5,okShare>=99.5', ...TRAFFIC, ...AGENT])), s = two.result.search;
   assert.deepEqual([two.status, s.status, s.highestPassing, s.lowestFailing, s.width, s.stopped], ['ok', 'bracketed', 1.046875, 1.0625, 0.015625, null]);
   const pass = two.result.tested.find((t) => t.factor === 1.046875), fail = two.result.tested.find((t) => t.factor === 1.0625);
-  assert.deepEqual(sampled(two.result, pass, 'ttft95').map((v) => +v.toFixed(6)), [1.347449, 0.524466, 1.392919]);
+  assert.deepEqual(sampled(two.result, pass, 'ttft95').map((v) => +v.toFixed(6)), [1.363965, 0.57536, 1.419077]);
   assert.deepEqual([fail.seeds, fail.violation.seed], [{ checked: 3, passed: 2, ranges: [[1, 3]] }, 3], 'seeds 1 and 2 pass at 1.0625, seed 3 fails');
-  assert.deepEqual(broken(two.result, fail).map(([m, v]) => [m, +v.toFixed(6)]), [['ttft95', 1.81954]]);
+  assert.deepEqual(broken(two.result, fail).map(([m, v]) => [m, +v.toFixed(6)]), [['ttft95', 1.860099]]);
   assert.deepEqual(two.result.conditions[fail.violation.conditions[0].condition], { metric: 'ttft95', op: '<=', threshold: 1.5, unit: 's' });
 });
 

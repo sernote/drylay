@@ -106,7 +106,7 @@ test('the headline case prints the node count, the small cache share and its cla
   assert.match(text, /^- pass: At most 0\.01 % of prompt tokens come from cache \(B = 0 %, requires ≤ 0\.01 %\)$/m);
   assert.match(text, /^- pass: Peak pool load rises by at least 5 percentage points \(B − A = 43\.52 pp, requires ≥ 5 pp\)$/m);
   assert.match(text, /^- pass: Requests still succeed, so error rates do not reveal the problem \(B = 99\.61 %, requires ≥ 99 %\)$/m);
-  assert.match(text, /^- pass: TTFT p95 is at least three times worse \(B\/A = 10\.5422, requires ≥ 3\)$/m);
+  assert.match(text, /^- pass: TTFT p95 is at least three times worse \(B\/A = 9\.1904, requires ≥ 3\)$/m);
   assert.match(text, /relative change of the means over seeds/);
 });
 

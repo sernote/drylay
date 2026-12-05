@@ -777,8 +777,8 @@ ok('gateway на seed 1–3: поступления 891/932/1013 и те же и
   const arrivals = r.runs.map((x) => x.arr);
   assert.deepStrictEqual(arrivals, [891, 932, 1013]);
   assert.deepStrictEqual(r.runs.map((x) => [x.ok, x.cost, x.util, x.peak, x.ttft95, x.tpot95, x.hit, x.tokOut]), [
-    [817, 0.49999999999999545, 0.6957517361109938, 0.7946102167505232, 0.4364854786781703, 36.19504226469999, 0.6631527910286689, 256423.22883306083],
-    [859, 0.49999999999999545, 0.7267873263887722, 0.7901558744415133, 0.45280410640762625, 35.93865841998058, 0.6641934579779165, 265497.7481503592],
+    [817, 0.49999999999999545, 0.6957517361109938, 0.7946102167505232, 0.4762098192476756, 36.19504226469999, 0.6631527910286689, 256423.22883306083],
+    [859, 0.49999999999999545, 0.7267873263887722, 0.7901558744415133, 0.5013091216349963, 35.93865841998058, 0.6641934579779165, 265497.7481503592],
     [911, 0.49999999999999545, 0.8119201388887974, 0.8764034792365397, 1.0495396628654348, 37.528370358261014, 0.6585223444571808, 277838.6422829584],
   ]);
 });
@@ -926,6 +926,52 @@ ok('vLLM KV-пул: строгий FCFS не пускает короткий з�
   assert.strictEqual(sFail.R('lSmall').nIn, 1, 'малый узел получил одну попытку');
   assert.strictEqual(sFail.R('lBig').nIn, 1, 'failover перенаправил kv_oom на крупный узел');
   assert.strictEqual(sFail.summary(75, true).ok, 1, 'запрос выполнен после failover');
+});
+
+ok('vLLM KV-пул: незакреплённый хвост кэшированного префикса подрезается при нехватке памяти; put не переполняет пул', () => {
+  // 1) Контрпример Codex: cacheK=10 (10 000 токенов). Префикс P (9000) закэширован; затем приходят
+  // запрос 1 (shared=1000, prompt=1000, out=1000 → пинит только 1000 токенов P, kvPinned=2000) и
+  // запрос 2 (prompt=7000, out=1000 → +8000, kvPinned=10 000). Хвост P сверх 1000 должен подрезаться до 1000.
+  const rows = [
+    { t: 0, prefix: 'sys', shared: 9000, prompt: 9000, out: 10 },
+    { t: 2, prefix: 'sys', shared: 1000, prompt: 1000, out: 1000 },
+    { t: 2.05, prefix: 'other', shared: 0, prompt: 7000, out: 1000 },
+  ];
+  const g = G([N('s', 'source', { timeout: 60 }, { trace: rows }), N('l', 'llm', { maxSeqs: 32, cacheK: 10, prefillTps: 1e6, decodeTps: 100, batchPenalty: 0 })], [['s', 'l']]);
+  const s = sim(g), r = s.R('l');
+  steps(s, 2.2);
+  assert.strictEqual(r.active.length, 2);
+  assert.strictEqual(r.kvPinned, 10000);
+  const pe = r.cache.get('Ps:sys');
+  assert(pe && pe.size === 1000 && pe.len === 1000, `хвост закреплённого префикса подрезан до 1000: ${JSON.stringify(pe)}`);
+  assert(r.cacheUsed <= 1000, `незакреплённые токены кэша не переполняют пул: cacheUsed=${r.cacheUsed}`);
+
+  // 2) put не вставляет незакреплённую запись, которая вместе с закреплённым полом превышает бюджет
+  const cache = require('../nodes/llm/cache.js');
+  const st = { cache: new Map(), cacheUsed: 0 };
+  const pin = new Map([['P1', { lens: [8000], len: 8000 }]]);
+  cache.put(st, 'P1', { len: 8000, size: 8000 }, 10000, pin);
+  cache.put(st, 'U1', { len: 0, size: 5000 }, 10000, pin); // 8000 + 5000 > 10000 → отказ
+  assert(!st.cache.has('U1') && st.cacheUsed === 8000, `U1 не должен переполнять пул: cacheUsed=${st.cacheUsed}`);
+  cache.put(st, 'U2', { len: 0, size: 2000 }, 10000, pin); // 8000 + 2000 <= 10000 → проходит
+  assert(st.cache.has('U2') && st.cacheUsed === 10000);
+});
+
+ok('vLLM chunked prefill: TTFT фиксируется по фактическому выходу первого токена (учитывает последующую конкуренцию)', () => {
+  // Контрпример Codex: prefillTps=12000, decodeTps=60, batchPenalty=0, maxBatchedTokens=2048.
+  // Два одновременных запроса: короткий (prompt=48, out=1) и длинный (prompt=12000, out=10).
+  // У однотокенного запроса TTFT и E2E должны совпадать (оба ~190 мс, а не 41 мс vs 190 мс).
+  const rows = [
+    { t: 0, prompt: 48, out: 1, shared: 0, prefix: 'a' },
+    { t: 0, prompt: 12000, out: 10, shared: 0, prefix: 'b' },
+  ];
+  const g = G([N('s', 'source', { timeout: 60 }, { trace: rows }), N('l', 'llm', { prefillTps: 12000, decodeTps: 60, batchPenalty: 0, maxBatchedTokens: 2048, cacheK: 0 })], [['s', 'l']]);
+  const s = steps(sim(g), 5);
+  assert.strictEqual(s.done.length, 2);
+  const shortDone = s.done.find((d) => d.e2e < 0.5);
+  assert(shortDone, 'короткий запрос завершился');
+  assert(shortDone.ttft > 0.15, `TTFT учитывает конкуренцию на следующих шагах: ttft=${shortDone.ttft}`);
+  assert(Math.abs(shortDone.e2e - shortDone.ttft) <= 0.015, `для out=1 TTFT и E2E совпадают с точностью до шага: ttft=${shortDone.ttft}, e2e=${shortDone.e2e}`);
 });
 
 /* ---------- check: замечания к некорректному сценарию ---------- */

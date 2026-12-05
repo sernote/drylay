@@ -215,7 +215,7 @@ ok('TPOT: граница SLO на постоянных 40 ток/с — <= пр�
 ok('прежние метрики не сдвинулись: длинный прогон, больше 40 000 ответов', () => {
   const r = J('run', S('gateway.json'), '--seeds', '1', '--duration', '1500', '--set', 'traffic=4', '--set', 'pool:@llm=9');
   assert(r.mean.arr > 40000);   // числа сняты с физикой vLLM (chunked prefill + единый KV-пул)
-  assert.deepStrictEqual([r.mean.arr, r.mean.ttft50, r.mean.ttft95, r.mean.e2e50, r.mean.e2e95], [47939, 20.93617542553048, 23.33075913070104, 29.62999999997305, 43.67999999996027]);
+  assert.deepStrictEqual([r.mean.arr, r.mean.ttft50, r.mean.ttft95, r.mean.e2e50, r.mean.e2e95], [47939, 20.941806106409672, 23.33575066102651, 29.62999999997305, 43.67999999996027]);
 });
 ok('TPOT: compare не выдумывает разницу, если у одной стороны нет выборки', () => {
   const pick = (r) => r.metrics.tpot95;

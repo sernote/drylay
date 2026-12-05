@@ -10,8 +10,9 @@ function touch(state, key) {
   return e;
 }
 
-// Evicts the oldest unpinned entries until cacheUsed <= cap. Single-pass iteration guarantees termination even when
-// every remaining entry is pinned.
+// Evicts the oldest unpinned entries until cacheUsed <= cap. If cacheUsed still exceeds cap, trims the unpinned tail
+// (above pin.len) of pinned prefix entries so total physical KV stays within capacity. Two bounded passes guarantee
+// termination even when every remaining token is pinned.
 function evict(state, cap, keep, pin) {
   if (state.cacheUsed <= cap) return;
   for (const k of state.cache.keys()) {
@@ -19,12 +20,29 @@ function evict(state, cap, keep, pin) {
     if (k === keep || (pin && pin.has(k))) continue;
     state.cacheUsed -= state.cache.get(k).size; state.cache.delete(k);
   }
+  if (state.cacheUsed <= cap || !pin) return;
+  for (const k of state.cache.keys()) {
+    if (state.cacheUsed <= cap) break;
+    if (k === keep) continue;
+    const p = pin.get(k); if (!p) continue;
+    const e = state.cache.get(k);
+    if (e.size <= p.len) continue;
+    const trim = Math.min(e.size - p.len, state.cacheUsed - cap);
+    e.size -= trim; e.len = Math.min(e.len, e.size); state.cacheUsed -= trim;
+  }
 }
 
-// Puts an entry and evicts the oldest unpinned ones beyond cap tokens. An entry that does not fit does not erase the
-// one already under its key.
+// Puts an entry and evicts the oldest unpinned ones beyond cap tokens. An entry that does not fit alongside the
+// pinned floors of other entries does not erase the one already under its key.
 function put(state, key, e, cap, pin) {
   if (!(e.size > 0) || e.size > cap) return;
+  let floor = 0;
+  if (pin) for (const [k, p] of pin) {
+    if (k === key) continue;
+    const pe = state.cache.get(k);
+    if (pe) floor += Math.min(pe.size, p.len);
+  }
+  if (floor + e.size > cap) return;
   const old = state.cache.get(key);
   if (old) { state.cacheUsed -= old.size; state.cache.delete(key); }
   state.cache.set(key, e); state.cacheUsed += e.size;

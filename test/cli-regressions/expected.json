@@ -33,7 +33,7 @@
           {
             "seed": 2,
             "arr": 9483,
-            "ttft95": 23.6255,
+            "ttft95": 23.6331,
             "okShare": 0.19039,
             "passes": false,
             "violated": [
@@ -44,7 +44,7 @@
           {
             "seed": 3,
             "arr": 9701,
-            "ttft95": 23.7038,
+            "ttft95": 23.7114,
             "okShare": 0.185131,
             "passes": false,
             "violated": [
@@ -65,7 +65,7 @@
           {
             "seed": 1,
             "arr": 9732,
-            "ttft95": 23.4832,
+            "ttft95": 23.484,
             "okShare": 0.368029,
             "passes": false,
             "violated": [
@@ -76,7 +76,7 @@
           {
             "seed": 2,
             "arr": 9483,
-            "ttft95": 23.8924,
+            "ttft95": 23.8926,
             "okShare": 0.381701,
             "passes": false,
             "violated": [
@@ -87,7 +87,7 @@
           {
             "seed": 3,
             "arr": 9701,
-            "ttft95": 23.172,
+            "ttft95": 23.1926,
             "okShare": 0.374737,
             "passes": false,
             "violated": [
@@ -108,7 +108,7 @@
           {
             "seed": 1,
             "arr": 9732,
-            "ttft95": 23.1011,
+            "ttft95": 23.1144,
             "okShare": 0.564531,
             "passes": false,
             "violated": [
@@ -119,7 +119,7 @@
           {
             "seed": 2,
             "arr": 9483,
-            "ttft95": 23.4896,
+            "ttft95": 23.4908,
             "okShare": 0.579228,
             "passes": false,
             "violated": [
@@ -130,7 +130,7 @@
           {
             "seed": 3,
             "arr": 9701,
-            "ttft95": 23.0575,
+            "ttft95": 23.0619,
             "okShare": 0.56683,
             "passes": false,
             "violated": [
@@ -151,7 +151,7 @@
           {
             "seed": 1,
             "arr": 9732,
-            "ttft95": 23.2305,
+            "ttft95": 23.2353,
             "okShare": 0.759465,
             "passes": false,
             "violated": [
@@ -162,7 +162,7 @@
           {
             "seed": 2,
             "arr": 9483,
-            "ttft95": 23.0539,
+            "ttft95": 23.0641,
             "okShare": 0.788988,
             "passes": false,
             "violated": [
@@ -173,7 +173,7 @@
           {
             "seed": 3,
             "arr": 9701,
-            "ttft95": 23.134,
+            "ttft95": 23.1346,
             "okShare": 0.766316,
             "passes": false,
             "violated": [
@@ -194,7 +194,7 @@
           {
             "seed": 1,
             "arr": 9732,
-            "ttft95": 22.4753,
+            "ttft95": 22.4809,
             "okShare": 0.959327,
             "passes": false,
             "violated": [
@@ -205,7 +205,7 @@
           {
             "seed": 2,
             "arr": 9483,
-            "ttft95": 19.9496,
+            "ttft95": 19.956,
             "okShare": 0.994891,
             "passes": false,
             "violated": [
@@ -216,7 +216,7 @@
           {
             "seed": 3,
             "arr": 9701,
-            "ttft95": 22.2321,
+            "ttft95": 22.2329,
             "okShare": 0.971373,
             "passes": false,
             "violated": [
@@ -237,7 +237,7 @@
           {
             "seed": 1,
             "arr": 9732,
-            "ttft95": 1.33523,
+            "ttft95": 1.3449,
             "okShare": 0.999583,
             "passes": true,
             "violated": []
@@ -245,7 +245,7 @@
           {
             "seed": 2,
             "arr": 9483,
-            "ttft95": 0.304762,
+            "ttft95": 0.347968,
             "okShare": 0.999463,
             "passes": true,
             "violated": []
@@ -253,7 +253,7 @@
           {
             "seed": 3,
             "arr": 9701,
-            "ttft95": 0.312609,
+            "ttft95": 0.354558,
             "okShare": 0.999895,
             "passes": true,
             "violated": []
@@ -283,7 +283,7 @@
           {
             "seed": 1,
             "arr": 2968,
-            "ttft95": 0.656226,
+            "ttft95": 0.663655,
             "perHour": 53.3247,
             "perReq": 0.0015478,
             "okShare": 0.999304
@@ -291,7 +291,7 @@
           {
             "seed": 2,
             "arr": 2962,
-            "ttft95": 0.684549,
+            "ttft95": 0.685113,
             "perHour": 52.9849,
             "perReq": 0.00153793,
             "okShare": 1
@@ -299,14 +299,14 @@
           {
             "seed": 3,
             "arr": 3055,
-            "ttft95": 0.696097,
+            "ttft95": 0.700143,
             "perHour": 59.8444,
             "perReq": 0.0016888,
             "okShare": 1
           }
         ],
         "mean": {
-          "ttft95": 0.678957,
+          "ttft95": 0.682971,
           "perHour": 55.3847,
           "perReq": 0.00159151
         }
@@ -316,7 +316,7 @@
           {
             "seed": 1,
             "arr": 2968,
-            "ttft95": 1.54784,
+            "ttft95": 1.55714,
             "perHour": 50.2315,
             "perReq": 0.00145649,
             "okShare": 0.999305
@@ -332,14 +332,14 @@
           {
             "seed": 3,
             "arr": 3055,
-            "ttft95": 1.76604,
+            "ttft95": 1.77045,
             "perHour": 57.6202,
             "perReq": 0.00162659,
             "okShare": 0.999323
           }
         ],
         "mean": {
-          "ttft95": 2.23568,
+          "ttft95": 2.24025,
           "perHour": 52.8155,
           "perReq": 0.00151755
         }
@@ -364,7 +364,7 @@
       },
       "site-b.json": {
         "computed": true,
-        "ttft95": 0.436485,
+        "ttft95": 0.47621,
         "perHour": 15,
         "basis": "assumed"
       },
@@ -394,7 +394,7 @@
         "metric": "ttft95",
         "on": "b",
         "max": 1.5,
-        "value": 12.0423,
+        "value": 12.0495,
         "holds": false
       },
       {
