@@ -29,12 +29,12 @@ function planOf(g, extra) {                 // события сценария �
 /* ---------- основание чисел: на что опираются параметры сценария ---------- */
 const BASIS = {
   __proto__: null,
-  get assumed() { return typeText('assumed', 'выдумано'); },
+  get assumed() { return typeText('assumed', 'условно'); },
   get calibrated() { return typeText('calibrated', 'откалибровано'); },
   get validated() { return typeText('validated', 'сверено с фактом'); },
 };
 const BASIS_HINT = {
-  get assumed() { return typeText('Parameters are estimates. Use them to compare variants. Absolute values need measurements', 'Параметры взяты с потолка: сравнивать варианты можно, абсолютным числам верить нельзя'); },
+  get assumed() { return typeText('Parameters are estimates. Use them to compare variants. Absolute values need measurements', 'Параметры условные: сравнивать варианты можно, абсолютным числам верить нельзя'); },
   get calibrated() { return typeText('Node parameters were fitted to measurements. Predictions still need a backtest against observed traffic', 'Нода подогнана по замерам, но модель не сверена с фактом: числа ориентировочные'); },
   get validated() { return typeText('Checked against observed traffic; predictions apply only to the compared metrics under the measured conditions', 'Сверено с фактом; абсолютным числам можно доверять только по проверенным метрикам и в измеренных условиях'); },
 };
