@@ -1350,6 +1350,18 @@ test('compare, sweep, capacity and backtest report the warnings of the events[] 
   assert.equal('warnings' in JSON.parse(cli(['sweep', GATEWAY, '--vary', 'traffic=1', ...SHORT, '--json']).stdout), false, 'no warnings, no key');
 });
 
+test('an --event time or duration too large for a finite number of seconds is invalid_event', () => {
+  const huge = '1' + '0'.repeat(400);   // digits only, but beyond the largest finite double
+  for (const spec of [`${huge}:kill:NoSuchNode`, `${huge}:kill:n4`, '10:spike:n1:1e999', `10:spike:n1:${huge}`]) {
+    const r = cli(['run', GATEWAY, ...SHORT, '--event', spec, ...AGENT]), out = answer(r);
+    assert.equal(r.status, 2, spec);
+    assert.deepEqual([out.error.code, out.error.field], ['invalid_event', '--event'], spec);
+    const text = cli(['run', GATEWAY, ...SHORT, '--event', spec]);
+    assert.equal(text.status, 2, spec);
+    assert.equal(text.stdout, '', spec);
+  }
+});
+
 test('sweep runs an --event node that some combinations lack with a warning and stops when every combination lacks it', () => {
   const some = cli(['sweep', GATEWAY, '--vary', 'pool:@llm=3,4', '--event', '0:kill:n4~4', ...SHORT, '--json']);
   assert.equal(some.status, 0, some.stderr);

@@ -225,8 +225,9 @@ function parseEvents(list) {                  // --event "120:kill:LLM-2" или
     const bad = { code: 'invalid_event', field: '--event' };
     const p = s.split(':'); if (p.length < 3) die(msg("Invalid event \"{0}\". Use \"second:action:node[:seconds]\". Actions: {1}", s, Object.keys(T.EVENTS).join(', ')), bad);
     if (!T.EVENTS[p[1]]) die(msg("Unknown action \"{0}\". Available: {1}", p[1], Object.keys(T.EVENTS).join(', ')), bad);
-    if (!/^\d+(\.\d+)?$/.test(p[0].trim())) die(msg("Event \"{0}\": time \"{1}\" must be a number of seconds", s, p[0]), bad);
-    if (p[3] && !(+p[3] > 0)) die(msg("Event \"{0}\": duration \"{1}\" must be a positive number of seconds", s, p[3]), bad);
+    // Digits alone can still overflow to Infinity, which no run reaches
+    if (!/^\d+(\.\d+)?$/.test(p[0].trim()) || !Number.isFinite(+p[0])) die(msg("Event \"{0}\": time \"{1}\" must be a number of seconds", s, p[0]), bad);
+    if (p[3] && !(+p[3] > 0 && Number.isFinite(+p[3]))) die(msg("Event \"{0}\": duration \"{1}\" must be a positive number of seconds", s, p[3]), bad);
     return { t: +p[0], do: p[1], node: p[2], ...(p[3] ? { sec: +p[3] } : {}) };
   });
 }
