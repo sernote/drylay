@@ -43,6 +43,9 @@ function loadCase(dir, parse) {
   const file = path.join(dir, 'case.json'); if (!fs.existsSync(file)) die(msg("No case.json in {0}", dir));
   const c = caseCopy(readJSON(file, { role: 'case', base: dir, reference: 'case.json' })); if (!c.title || !c.question) die(msg("{0}: title and question are required", file));
   const scenario = c.scenario || 'scenario.json', { g, warn } = loadMeasured(path.join(dir, scenario), { input: { base: dir, reference: scenario } });
+  // The scenario's note on its evidence is authored text too; the case may translate it
+  const dictionary = c.translations && c.translations[locale.lang];
+  if (dictionary && typeof g.basisNote === 'string' && Object.hasOwn(dictionary, g.basisNote)) g.basisNote = dictionary[g.basisNote];
   const norm = (v, d) => ({ label: (v && v.label) || d, set: (v && v.set) || [], events: parse.events((v && v.events) || []) });
   const v = c.variants || {}, run = c.run || {};
   const o = { duration: parse.duration(run.duration), warmup: run.warmup != null ? parse.duration(run.warmup) : null, seed: run.seed != null ? +run.seed : 7, seeds: run.seeds != null ? Math.max(1, +run.seeds) : 5 };

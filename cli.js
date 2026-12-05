@@ -710,28 +710,33 @@ function runCase(k) {
 // The scenario's own note on its evidence speaks for the scenario as written: only for a proven case whose variants keep
 // the declared evidence
 const caseNote = (k, r) => (r.proven && r.basis === k.g.basis && r.basis !== 'assumed' && k.g.basisNote ? k.g.basisNote : null);
+// A claimed basis the case files do not prove keeps its name, marked unconfirmed, without the promise of its hint
+const evidenceLine = (r) => (r.basis !== 'assumed' && !r.proven ? msg("Evidence: {0} (UNCONFIRMED — see the evidence check below).", T.BASIS[r.basis])
+  : msg("Evidence: {0}. {1}.", T.BASIS[r.basis], T.BASIS_HINT[r.basis]));
 function caseText(r) {
   const { k, a, b } = r, keys = GOLD.concat(['need']).filter((m) => a.mean[m] != null), note = caseNote(k, r);
   const rel = (m) => change(b && a.mean[m] && num(b.mean[m]) ? b.mean[m] / a.mean[m] - 1 : null);
   const L = [msg("# Case: {0}", k.c.title), '', msg("Question: {0}", k.c.question), ...(k.c.answer ? [msg("Author’s answer: {0}", k.c.answer)] : []), '',
-    msg("Evidence: {0}. {1}.", T.BASIS[r.basis], T.BASIS_HINT[r.basis]) + (note ? ' ' + sentence(note) : ''), head(k.file, { duration: r.duration, warmup: r.warmup }, { ...k.o, events: [] }), ...k.warn.map((w) => '> ' + w), '',
+    evidenceLine(r) + (note ? ' ' + sentence(note) : ''), head(k.file, { duration: r.duration, warmup: r.warmup }, { ...k.o, events: [] }), ...k.warn.map((w) => '> ' + w), '',
     b ? table([msg("Metric"), 'A: ' + k.a.label, 'B: ' + k.b.label, msg("B vs. A")], keys.map((m) => [M[m][0], ...abCells(m, a, b), rel(m)])) : table([msg("Metric"), msg("Value")], keys.map((m) => [M[m][0], fmtR(a, m, a.mean[m])])), '', ...(b ? [changeNote(msg("B vs. A")), ''] : [])];
   if (r.claims.length) L.push(msg("Claims:"), ...r.claims.map((q) => msg("- {0}: {1} ({2} = {3}, requires {4})", q.ok ? msg("pass") : msg("FAILED"), q.text || q.metric, q.on === 'ratio' ? 'B/A' : q.on === 'diff' ? 'B − A' : q.on.toUpperCase(), claimNum(q, q.value), claimNeed(q))), '');
   else L.push(msg("This case has no claims to check."), '');
   L.push(r.goldOk == null ? msg("No baseline recorded. Record one with node cli.js case record ") + k.dir : r.goldOk ? msg("Baseline matches within {0} % tolerance.", ((k.c.golden.tolerance != null ? k.c.golden.tolerance : 0.1) * 100).toFixed(0)) : msg("Baseline mismatch:\n") + r.gold.map((x) => '- ' + x).join('\n'));
-  // What the observations checked: the aggregate metrics in the table, the replica-window loads, or both
+  // What the observations checked: the aggregate metrics in the table, the replica-window loads, or both. They are
+  // compared with variant A, which a case with variant B says
   if (r.fact && r.fact.rows.length) L.push('', table([msg("Metric"), msg("Observed"), msg("Model"), msg("Error"), msg("Verdict")], r.fact.rows), '',
-    msg("Only the aggregate metrics listed in this table were checked against observations.") + (r.fact.replicas ? ' ' + msg("Replica-window loads were checked as well.") : ''));
-  else if (r.fact && r.fact.replicas) L.push('', msg("Replica-window loads were checked against observations. No aggregate metrics were compared."));
+    (b ? msg("Only the aggregate metrics listed in this table, for variant A, were checked against observations.") : msg("Only the aggregate metrics listed in this table were checked against observations."))
+      + (r.fact.replicas ? ' ' + (b ? msg("Replica-window loads of variant A were checked as well.") : msg("Replica-window loads were checked as well.")) : ''));
+  else if (r.fact && r.fact.replicas) L.push('', b ? msg("Replica-window loads of variant A were checked against observations. No aggregate metrics were compared.") : msg("Replica-window loads were checked against observations. No aggregate metrics were compared."));
   if (r.proof.length) L.push('', msg("Evidence check failed:"), ...r.proof.map((x) => '- ' + x));
   L.push('', r.ok ? msg("Result: case passed.") : msg("Result: case FAILED."));
   return L.join('\n');
 }
 // Кейс для agent-v1: утверждения со значениями, эталон, исход проверки основания тем же evaluateCase, что и в X3,
 // и причины. Непрошедший кейс — исход 'failed' с кодом выхода 1, как у case run
-// What the observations of a validated case compared: the aggregate metrics of variant A in order, whether replica windows
-// were compared, and the scenario note when it applies
-const evidenceScope = (k, r) => { const note = caseNote(k, r); return { compared: Object.keys(r.fact.metrics), ...(r.fact.replicas ? { comparedReplicas: true } : {}), ...(note ? { note } : {}) }; };
+// What the observations of a validated case compared: the aggregate metrics of variant A in order, the variant they were
+// compared with, whether replica windows were compared, and the scenario note when it applies
+const evidenceScope = (k, r) => { const note = caseNote(k, r); return { compared: Object.keys(r.fact.metrics), comparedVariant: 'a', ...(r.fact.replicas ? { comparedReplicas: true } : {}), ...(note ? { note } : {}) }; };
 function caseOutcome(k, r, detail) {
   const claims = r.claims.map((q) => ({ metric: q.metric, on: q.on, min: orNull(q.min), max: orNull(q.max), value: orNull(q.value), unit: q.on === 'ratio' ? 'ratio' : unitOf(q.metric), aggregation: CLAIM_AGGREGATION, ok: q.ok, text: orNull(q.text) }));
   const reasons = r.codes.proof.map(({ error: unread, ...p }, i) => ({ ...p, message: r.proof[i] }));

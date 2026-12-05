@@ -1469,9 +1469,9 @@ test('a validated case names the metrics its observations checked, with the scen
   assert.match(text.stdout, FACT_TABLE);
   assert.ok(text.stdout.includes(ONLY_TABLE), text.stdout);
   const out = answer(cli(['case', 'run', 'inferencex-glm5-decode', ...AGENT]));
-  assert.deepEqual(out.result.evidence, { claimed: 'validated', proven: true, reasons: [], compared: ['tpot50'], note: GLM5_NOTE });
+  assert.deepEqual(out.result.evidence, { claimed: 'validated', proven: true, reasons: [], compared: ['tpot50'], comparedVariant: 'a', note: GLM5_NOTE });
   const ru = cli(['case', 'run', 'inferencex-glm5-decode'], { lang: 'ru' }).stdout;
-  assert.ok(ru.includes('Сверено с фактом; абсолютным числам можно доверять только по проверенным метрикам и в измеренных условиях'), ru);
+  assert.ok(ru.includes('сверено с фактом. Модель проверена на реальном трафике; абсолютным числам можно доверять только по проверенным метрикам и в измеренных условиях'), ru);
 });
 
 test('a case validated by replica windows alone prints no empty metric table and says the replica loads were checked', () => {
@@ -1481,7 +1481,7 @@ test('a case validated by replica windows alone prints no empty metric table and
   assert.ok(!text.stdout.includes(ONLY_TABLE), 'no aggregate metric was compared');
   assert.match(text.stdout, /Replica-window loads were checked against observations/);
   const out = answer(cli(['case', 'run', dir, ...AGENT]));
-  assert.deepEqual(out.result.evidence, { claimed: 'validated', proven: true, reasons: [], compared: [], comparedReplicas: true, note: 'Replica load of two LLM nodes only' });
+  assert.deepEqual(out.result.evidence, { claimed: 'validated', proven: true, reasons: [], compared: [], comparedVariant: 'a', comparedReplicas: true, note: 'Replica load of two LLM nodes only' });
 });
 
 test('a validated case never endorses a modified variant or a failed check with its note', () => {
@@ -1497,6 +1497,44 @@ test('a validated case never endorses a modified variant or a failed check with 
   assert.equal(f.status, 1);
   assert.deepEqual([fo.result.evidence.proven, fo.result.evidence.compared, 'note' in fo.result.evidence], [false, ['tpot50'], false]);
   assert.ok(!cli(['case', 'run', failed]).stdout.includes(GLM5_NOTE));
+});
+
+test('a validated case with variant B says the observations checked variant A only', () => {
+  const dir = glm5Case((c) => { c.variants.b = { label: 'model down', set: [], events: ['0:kill:model'] }; c.claims = []; delete c.golden; });
+  const text = cli(['case', 'run', dir]);
+  assert.equal(text.status, 0, text.stdout + text.stderr);
+  assert.ok(!text.stdout.includes(ONLY_TABLE), 'the unscoped sentence would cover variant B too');
+  assert.match(text.stdout, /^Only the aggregate metrics listed in this table, for variant A, were checked against observations\.$/m, text.stdout);
+  const out = answer(cli(['case', 'run', dir, ...AGENT]));
+  assert.equal(out.basis, 'validated');
+  assert.deepEqual([out.result.evidence.proven, out.result.evidence.compared, out.result.evidence.comparedVariant], [true, ['tpot50'], 'a']);
+  assert.equal(out.result.variants.b.metrics.tpot50.mean, null, 'variant B is down and has no TPOT');
+  const ru = cli(['case', 'run', dir], { lang: 'ru' }).stdout;
+  assert.match(ru, /варианту? A/, ru);
+});
+
+test('case run prints unconfirmed evidence on its evidence line, not only below', () => {
+  const failed = glm5Case((c, ob) => { ob.metrics.tpot50 = 60; });
+  const text = cli(['case', 'run', failed]);
+  assert.equal(text.status, 1);
+  const evidence = text.stdout.split('\n').find((l) => l.startsWith('Evidence: '));
+  assert.ok(evidence.startsWith('Evidence: validated (UNCONFIRMED — see the evidence check below).'), evidence);
+  assert.ok(!evidence.includes('Checked against observed traffic'), 'no promise for an unconfirmed check');
+  assert.match(text.stdout, /Evidence check failed:/);
+  const ru = cli(['case', 'run', failed], { lang: 'ru' }).stdout.split('\n').find((l) => l.startsWith('Основание чисел: '));
+  assert.ok(ru.startsWith('Основание чисел: сверено с фактом (не подтверждено — см. проверку ниже).'), ru);
+  const unproven = cli(['case', 'run', unprovenCase()]).stdout.split('\n').find((l) => l.startsWith('Evidence: '));
+  assert.ok(unproven.startsWith('Evidence: validated (UNCONFIRMED'), unproven);
+});
+
+test('the Russian GLM-5 case names its evidence once and translates the scenario note', () => {
+  const ru = cli(['case', 'run', 'inferencex-glm5-decode'], { lang: 'ru' }), line = ru.stdout.split('\n').find((l) => l.startsWith('Основание чисел: '));
+  assert.equal(ru.status, 0, ru.stderr);
+  assert.equal((line.match(/[Сс]верено с фактом/g) || []).length, 1, line);
+  assert.doesNotMatch(line, /Median decode time per output token/, 'the note is translated');
+  assert.match(line, /16 одновременных запросах/, line);
+  const dir = glm5Case((c) => { delete c.translations; });
+  assert.ok(cli(['case', 'run', dir], { lang: 'ru' }).stdout.includes(GLM5_NOTE), 'an untranslated note is printed as written');
 });
 
 // capacity --find nodes grows a pool by copying its first node and shrinks it by keeping the first nodes: a pool whose
