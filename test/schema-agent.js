@@ -95,6 +95,15 @@ test('command.capacity describes its inputs, defaults, units, conditions, format
   assert.equal(topic('command.run').flags.find((f) => f.flag === '--seeds').default, 5);
 });
 
+test('the run topic declares the result fields an installed run answers with, per-node load and bottleneck included', () => {
+  const declared = topic('command.run').agent.result;
+  assert.deepEqual(declared, ['window', 'seeds', 'metrics', 'needAtLeast', 'errors', 'nodes']);
+  const gateway = path.join(official.pkg, 'scenarios', 'gateway.json');
+  const out = json(ask(official.bin, ['run', gateway, '--duration', '60', '--warmup', '0', '--seed', '1', '--seeds', '1', '--format', 'agent-v1']));
+  assert.deepEqual(Object.keys(out.result), declared);
+  assert.deepEqual(Object.keys(out.result.nodes[0]), ['id', 'name', 'type', 'load', 'bind']);
+});
+
 test('writes are discoverable: case record and case new always write, --apply, --mark and -o only on request', () => {
   const ops = Object.fromEntries(JSON.parse(schema().stdout).operations.map((o) => [o.id, o]));
   assert.deepEqual([ops['case.record'].writes, ops['case.new'].writes], ['always', 'always']);

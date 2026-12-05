@@ -235,10 +235,16 @@ const claimNum = (q, v) => (v == null ? '—' : q.on === 'ratio' || getMetric(q.
 // The requirement of a claim as printed. need in --json keeps the stored units
 const claimNeed = (q) => [q.min != null ? '≥ ' + claimNum(q, q.min) : null, q.max != null ? '≤ ' + claimNum(q, q.max) : null].filter(Boolean).join(msg(" and "));
 const needNote = (r, file, set) => (r.needAtLeast ? msg("Nodes needed is a lower bound. The pool reached {0} % peak load and rejected work or timed out queued requests. Utilization omits unmet demand. To size for an SLO, run node cli.js capacity {1} --find nodes --pool \"@llm\" --slo \"okShare>=99\"{2}", fmt('peak', r.mean.peak), file, (set || []).map((x) => (/^traffic=/.test(x) ? ` --traffic ${x.slice(8)}` : ` --set "${x}"`)).join('')) + '.' : null);
+// The bottleneck most seeds report, a tie going to the one an earlier seed reported; null when no seed reports one
+function modeBind(binds) {
+  const seen = binds.filter((b) => b != null), count = (b) => seen.filter((x) => x === b).length;
+  return seen.length ? seen.reduce((best, b) => (count(b) > count(best) ? b : best)) : null;
+}
 function nodeMeans(runs) {
   return runs[0].nodes.map((n, i) => {
     const m = { ...n };
     for (const k of ['rps', 'errShare', 'cost', 'load', 'slot', 'prefill', 'hit', 'awake']) { const v = runs.map((r) => r.nodes[i][k]).filter((x) => x != null); m[k] = v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; }
+    m.bind = modeBind(runs.map((r) => r.nodes[i].bind));
     return m;
   });
 }
@@ -293,7 +299,8 @@ function cmdRun(pos, opt, agent) {
   const r = runSeeds(g, o), nodes = nodeMeans(r.runs), standby = standbyMeans(r.runs);
   const doc = () => ({ command: 'run', scenario: pos[0], set: opt.set || [], duration: r.duration, warmup: r.warmup, seeds: o.seeds, basis: basisOf(g), warnings: warn, needAtLeast: r.needAtLeast, mean: r.mean, min: r.min, max: r.max, errors: r.errs, nodes, ...(standby ? { standby } : {}), runs: r.runs.map((x) => x.s) });
   if (agent) return { status: 'ok', basis: basisOf(g), warnings: warn, detail: doc(),
-    result: { window: windowOf(r), seeds: seedsOf(o), metrics: metricTable(KEYS, r), needAtLeast: r.needAtLeast, errors: r.errs },
+    result: { window: windowOf(r), seeds: seedsOf(o), metrics: metricTable(KEYS, r), needAtLeast: r.needAtLeast, errors: r.errs,
+      nodes: nodes.map((n) => ({ id: n.id, name: n.name, type: n.type, load: orNull(n.load), bind: orNull(n.bind) })) },
     recipe: { seed: o.seed, seeds: o.seeds, windows: { run: planned(r) }, scenarios: { run: path.resolve(pos[0]) }, overrides: { run: opt.set || [] }, events: { run: o.events }, metrics: KEYS } };
   if (opt.json) return JSON.stringify(doc(), null, 1);
   const keys = KEYS.filter((k) => r.mean[k] != null && !((k === 'bOk' || k === 'bFail') && !r.runs[0].s.bArr));

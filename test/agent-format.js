@@ -158,7 +158,7 @@ test('the catalog lists capacity among the commands that answer in agent-v1, wit
   assert.deepEqual(capacity.agent.result, ['find', 'pool', 'traffic', 'current', 'baseRps', 'seeds', 'conditions', 'search', 'budget', 'tested']);
   const run = answer(cli(['schema', '--json', '--topic', 'command.run']));
   assert.deepEqual(run.agent.flags.map((f) => f.flag), ['--format', '--report-file'], '--node-range belongs to capacity alone');
-  assert.deepEqual(run.agent.result, ['window', 'seeds', 'metrics', 'needAtLeast', 'errors']);
+  assert.deepEqual(run.agent.result, ['window', 'seeds', 'metrics', 'needAtLeast', 'errors', 'nodes']);
   assert.ok(run.writes.some((w) => w.flag === '--report-file'), 'the report is a discoverable write');
   for (const id of ['compare', 'check', 'case.run']) assert.ok(answer(cli(['schema', '--json', '--topic', 'command.' + id])).agent.result.length > 0, id);
 });
@@ -1013,7 +1013,7 @@ test('a private edition’s client, agent and router answer in agent-v1 as the s
   const stock = agent(['run', fed(STOCK, 'stock-file.json', 'requests.jsonl'), ...RUN]);
   assert.equal(replay.file.result.metrics.arr.mean, 3, 'the private client replays the three requests of its trace file');
   assert.deepEqual(replay.rows.result, replay.file.result, 'embedded rows replay as the same requests');
-  assert.deepEqual(replay.file.result, stock.result, 'and as the stock client');
+  assert.deepEqual(plain(replay.file.result), stock.result, 'and as the stock client, up to the type IDs result.nodes names');
   assert.deepEqual(replay.file.recipe.inputs, [
     { role: 'scenario', ref: 'private-file.json', sha256: sha256(fs.readFileSync(path.join(dir, 'private-file.json'))) },
     { role: 'trace', ref: 'requests.jsonl', scenario: 'private-file.json', node: 'feed', sha256: sha256(trace) },
@@ -1453,4 +1453,40 @@ test('capacity --find nodes refuses a --pool that the overrides removed before i
   const text = cli(['capacity', GATEWAY, '--find', 'nodes', '--set', 'pool:@llm=1', '--pool', 'n6', ...CAP_FAIL]);
   assert.equal(text.status, 2);
   assert.match(text.stderr, /n6/);
+});
+
+// run --format agent-v1: per-node load and bottleneck in graph order. load is the mean over the seeds; bind is the most
+// frequent non-null bottleneck across seeds, a tie going to the one seen first, and null when no seed has one.
+const nodesOf = (args) => answer(cli(['run', ...args, ...AGENT])).result.nodes;
+// The gateway with prefill near the slot share, where the bottleneck of LLM-1 and LLM-2 changes from seed to seed.
+const EDGE = ['--set', '@llm.prefillTps=6000', '--set', '@llm.maxBatchedTokens=0', '--duration', '60', '--warmup', '0'];
+const modeOf = (binds) => { const seen = binds.filter((b) => b != null); if (!seen.length) return null; const n = (b) => seen.filter((x) => x === b).length; return seen.reduce((best, b) => (n(b) > n(best) ? b : best)); };
+
+test('run --format agent-v1 lists every node in graph order with its id, name, type, mean load and modal bottleneck', () => {
+  const out = answer(cli(['run', GATEWAY, ...SHORT, ...AGENT])), g = JSON.parse(fs.readFileSync(GATEWAY, 'utf8'));
+  assert.deepEqual(Object.keys(out.result), ['window', 'seeds', 'metrics', 'needAtLeast', 'errors', 'nodes']);
+  assert.deepEqual(out.result.nodes.map((n) => [n.id, n.type]), g.nodes.map((n) => [n.id, n.type]));
+  for (const n of out.result.nodes) assert.deepEqual(Object.keys(n), ['id', 'name', 'type', 'load', 'bind'], n.id);
+  const detail = JSON.parse(cli(['run', GATEWAY, ...SHORT, '--json']).stdout).nodes;
+  assert.deepEqual(out.result.nodes.map((n) => [n.name, n.load, n.bind]), detail.map((n) => [n.name, n.load, n.bind]), 'the same numbers as --json');
+  assert.deepEqual(out.result.nodes.filter((n) => n.type !== 'llm').map((n) => [n.load, n.bind]), [[null, null], [null, null], [null, null]], 'nodes without a load report null');
+  for (let first = 1; first <= 3; first++) {
+    const per = [first, first + 1, first + 2].map((s) => nodesOf([GATEWAY, ...EDGE, '--seed', String(s), '--seeds', '1']));
+    const many = nodesOf([GATEWAY, ...EDGE, '--seed', String(first), '--seeds', '3']);
+    many.forEach((n, i) => assert.equal(n.bind, modeOf(per.map((p) => p[i].bind)), `${n.id} from seed ${first}`));
+    if (first === 2) assert.deepEqual(per.map((p) => p[3].bind), ['pre', 'slot', 'slot'], 'LLM-1 from seed 2: the majority differs from the first seed');
+  }
+  const tie = nodesOf([GATEWAY, ...EDGE, '--seed', '2', '--seeds', '2']);
+  assert.equal(tie[3].bind, 'pre', 'a tie goes to the bottleneck of the earliest seed');
+});
+
+test('run --format agent-v1 tells nodes with one name apart by id and reports service slot utilization', () => {
+  const dir = temp(), g = JSON.parse(fs.readFileSync(GATEWAY, 'utf8'));
+  g.nodes.find((n) => n.id === 'n5').name = 'LLM-1';
+  fs.writeFileSync(path.join(dir, 'twins.json'), JSON.stringify(g));
+  const twins = nodesOf([path.join(dir, 'twins.json'), ...SHORT]).filter((n) => n.name === 'LLM-1');
+  assert.deepEqual(twins.map((n) => n.id), ['n4', 'n5']);
+  const rag = nodesOf([path.join(repo, 'scenarios', 'rag.json'), ...SHORT]), service = rag.find((n) => n.type === 'service');
+  assert.ok(service.load > 0, `service load ${service.load}`);
+  assert.equal(service.bind, 'slot');
 });
