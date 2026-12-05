@@ -792,7 +792,11 @@ function cmdShare(pos, opt) {
   if (made.embedded) notes.push(msg("The link carries {0} embedded trace requests. Anyone with the link can read them.", made.embedded));
   if (made.href.length > 8000) notes.push(msg("If a chat cuts off this link, send the JSON file instead."));
   for (const n of notes) console.error(n);
-  return made.href;
+  // A link made in Russian opens the editor in Russian; English is the default and needs no query. --base has none.
+  if (locale.lang !== 'ru') return made.href;
+  const url = new URL(made.href);
+  url.searchParams.set('lang', 'ru');
+  return url.href;
 }
 
 // What each event action does, for the scenario format; the node types it changes come from the catalog (eventTypes)

@@ -256,6 +256,34 @@ export const checks = [
     },
   },
   {
+    // A clean browser has no language chosen, so the link names Russian when it was made in Russian; an English link
+    // stays without a query. The scenario in the fragment is the same in both.
+    name: 'a link made in Russian asks for Russian and opens the same diagram in Russian in a clean browser',
+    async run({ open, target }) {
+      // A diagram of its own: the names of a template follow the language, these stay as written.
+      const graph = { dir: 'h', cfg: { thr: 75 }, nodes: [{ id: 'c', type: 'source', name: 'Team Ω', x: 40, y: 40 }, { id: 's', type: 'service', name: 'API Ω', x: 300, y: 40 }], edges: [{ id: 'e', from: 'c', to: 's' }] };
+      const { page } = await open({ hash: '?lang=en#s=1j.' + Buffer.from(JSON.stringify(graph)).toString('base64url') });
+      const en = new URL((await shareDialog(page)).link);
+      await page.locator('#dlg-share [data-close]').click();
+      await page.locator('#language').click();
+      assert.equal(await page.evaluate(() => document.documentElement.lang), 'ru');
+      const ru = new URL((await shareDialog(page)).link);
+      const base = target.name === 'file' ? 'https://drylay.tech/' : new URL(target.href).href.replace(/[?#].*$/, '');
+      assert.deepEqual([en.origin + en.pathname, en.search], [base, ''], en.href.slice(0, 80));
+      assert.deepEqual([ru.origin + ru.pathname, ru.search], [base, '?lang=ru'], ru.href.slice(0, 80));
+      assert.match(ru.hash, /^#s=1/);
+      assert.equal(ru.hash, en.hash, 'the same scenario in both languages');
+      // Opened by a colleague: the official page from disk stands in for its public address.
+      const want = await page.evaluate(() => window.__drylay.G.nodes.map((n) => [n.type, n.name]));
+      const colleague = await open({ hash: ru.search + ru.hash });
+      assert.equal(await colleague.page.evaluate(() => document.documentElement.lang), 'ru');
+      assert.equal(await colleague.page.locator('#language').textContent(), 'EN', 'the page offers English, so it is in Russian');
+      assert.deepEqual(await colleague.page.evaluate(() => window.__drylay.G.nodes.map((n) => [n.type, n.name])), want);
+      const english = await open({ hash: en.search + en.hash });
+      assert.equal(await english.page.evaluate(() => document.documentElement.lang), 'en', 'without ?lang=ru the link opens in English');
+    },
+  },
+  {
     name: 'a private page asks no outside host for anything, while the official page over HTTP asks only for its web font',
     async run({ open, target }) {
       const { page, requests } = await open(await where(target, 'one'));

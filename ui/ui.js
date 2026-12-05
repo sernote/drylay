@@ -490,6 +490,8 @@ $('#share').addEventListener('click', async () => {
   }
   try {
     const url = new URL(base);
+    // A link made in Russian opens in Russian; English is the default and needs no query.
+    if (i18n.lang === 'ru') url.searchParams.set('lang', 'ru');
     url.hash = await share.encode(exportScenario(session.graph));
     field.value = url.href;
     if (url.href.length > 8000) status.textContent = tr('If your chat cuts off this link, send the JSON file instead.', 'Если чат обрежет ссылку, отправьте схему в JSON.');
