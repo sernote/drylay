@@ -191,7 +191,11 @@ const inspector = createInspector({
   renderStand: () => results.renderStand(),
 });
 
-function select(s) { session.sealEdit(); sel = s; diagram.markSel(); inspector.render(); renderLive(true); if (s && s.kind === 'node' && narrow()) requestAnimationFrame(() => diagram.reveal(s.id)); }
+// On a small screen the node drawer moves the diagram to keep the node in view; leaving the node puts the view back.
+function select(s) {
+  session.sealEdit(); sel = s; diagram.markSel(); inspector.render(); renderLive(true);
+  if (s && s.kind === 'node') { if (narrow()) requestAnimationFrame(() => diagram.reveal(s.id)); } else diagram.restoreView();
+}
 // Import or a template: a new paused run of the new diagram, one undo step, returned. The step keeps the case it
 // replaced, so an undo opens that case again; a new diagram is never a case, whatever it holds.
 function setGraph(g, keepSel) {

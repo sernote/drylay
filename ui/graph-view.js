@@ -92,6 +92,8 @@ function createGraphView(ctx) {
   const $ = (s) => document.querySelector(s);
   const svg = $('#cv'), world = $('#world'), gNodes = $('#nodes'), gEdges = $('#edges'), draft = $('#draft');
   let view = { x: 0, y: 0, k: 1 }, linkFrom = null;
+  // The view from before the node drawer moved the diagram on a small screen; null once the user pans or zooms.
+  let savedView = null;
   const graph = () => session.graph;
   const nodeById = (id) => graph().nodes.find((n) => n.id === id);
   const V = () => graph().dir === 'v';
@@ -228,6 +230,7 @@ function createGraphView(ctx) {
     $('#grid-minor-rect').style.display = view.k < 0.55 ? 'none' : '';
   }
   function fit() {
+    savedView = null;
     const G = graph(), r = svg.getBoundingClientRect(); if (!G.nodes.length || !r.width) { view = { x: 40, y: 40, k: 1 }; return applyView(); }
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const n of G.nodes) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x + W); y1 = Math.max(y1, n.y + nodeH(n)); }
@@ -237,17 +240,31 @@ function createGraphView(ctx) {
     applyView();
   }
   function zoomAt(cx, cy, f) {
+    savedView = null;
     const k = Math.min(2.2, Math.max(0.25, view.k * f)), r = svg.getBoundingClientRect();
     const px = cx - r.left, py = cy - r.top;
     view.x = px - (px - view.x) * (k / view.k); view.y = py - (py - view.y) * (k / view.k); view.k = k; applyView();
   }
   const toWorld = (cx, cy) => { const r = svg.getBoundingClientRect(); return { x: (cx - r.left - view.x) / view.k, y: (cy - r.top - view.y) / view.k }; };
-  // On a small screen the inspector covers the bottom of the canvas: bring the node into the part left visible.
+  // On a small screen the inspector covers the bottom of the canvas: bring the node into the part left visible. Called a
+  // frame after the selection, so a node no longer selected is left alone. The view from before the first move is kept
+  // for restoreView, also across a switch to another node.
   function reveal(id) {
+    const sel = ctx.selected(); if (!sel || sel.kind !== 'node' || sel.id !== id) return;
     const n = nodeById(id); if (!n) return; const r = svg.getBoundingClientRect(), ih = $('#insp').getBoundingClientRect().height, vis = r.height - ih;
     const top = n.y * view.k + view.y, bot = top + nodeH(n) * view.k, left = n.x * view.k + view.x, right = left + W * view.k;
-    if (top < 8 || bot > vis - 8) view.y += (vis - (bot - top)) / 2 - top;
-    if (left < 8 || right > r.width - 8) view.x += (r.width - (right - left)) / 2 - left;
+    let dx = 0, dy = 0;
+    if (top < 8 || bot > vis - 8) dy = (vis - (bot - top)) / 2 - top;
+    if (left < 8 || right > r.width - 8) dx = (r.width - (right - left)) / 2 - left;
+    if (Math.abs(dx) <= 0.5 && Math.abs(dy) <= 0.5) return;
+    if (!savedView) savedView = { ...view };
+    view.x += dx; view.y += dy;
+    applyView();
+  }
+  // The node drawer closed: put back the view reveal moved, unless the user has panned or zoomed since.
+  function restoreView() {
+    if (!savedView) return;
+    view = savedView; savedView = null;
     applyView();
   }
 
@@ -332,7 +349,7 @@ function createGraphView(ctx) {
       zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, d / mode.d); mode.d = d; return;
     }
     if (mode.type === 'pan') {
-      if (Math.abs(ev.clientX - mode.sx) + Math.abs(ev.clientY - mode.sy) > 4) mode.moved = true;
+      if (Math.abs(ev.clientX - mode.sx) + Math.abs(ev.clientY - mode.sy) > 4) { mode.moved = true; savedView = null; }
       view.x = mode.vx + ev.clientX - mode.sx; view.y = mode.vy + ev.clientY - mode.sy; applyView();
     } else if (mode.type === 'drag') {
       if (!mode.moved && Math.abs(ev.clientX - mode.sx) + Math.abs(ev.clientY - mode.sy) < 5) return;
@@ -421,7 +438,7 @@ function createGraphView(ctx) {
   }
 
   return {
-    renderNodes, renderEdges, rebuildNode, fitName, markSel, fit, reveal, renderLive,
+    renderNodes, renderEdges, rebuildNode, fitName, markSel, fit, reveal, restoreView, renderLive,
     addNode, addEdge, removeSel, duplicate, setLink, forgetLink,
     get linking() { return linkFrom; },
     get measured() { return svg.getBoundingClientRect().width > 0; },
