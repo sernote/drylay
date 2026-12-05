@@ -428,7 +428,7 @@ test('the command line refuses unproven validated evidence in both languages; an
     'missing observed': [node, '{}', '@llm', /^The observed file has neither known metrics nor replica windows to compare with the model\.$/],
     'unknown metric': [node, '{"metrics":{"extra_guess":1}}', '@llm', /neither known metrics/],
     'config only': ['{"costHour":0}', good, '@llm', /no decode or prefill measurements/],
-    'wrong family': [node, good, '@gateway', /^LLM-шлюз\.decodeTps is missing, but measurements give 65\.98\. Calibration is unconfirmed\.$/],
+    'wrong family': [node, good, '@gateway', /^LLM gateway\.decodeTps is missing, but measurements give 65\.98\. Calibration is unconfirmed\.$/],
     'no nodes': [node, good, 'LLM-9', /^Calibration selector LLM-9 matches no nodes\. Calibration is unconfirmed\.$/],
     'negative overflow': [node, '{"metrics":{"perHour":-1e999}}', '@llm', /exceeds 15 %/],
     'positive overflow': [node, '{"metrics":{"perHour":1e999}}', '@llm', /exceeds 15 %/],
@@ -447,7 +447,7 @@ test('the command line refuses unproven validated evidence in both languages; an
   sample(node, good, 'LLM-9');
   assert.match(run(['case', 'run', c], { lang: 'ru' }).out, /\n- Селектор калибровки LLM-9 не выбирает ни одной ноды: калибровка не подтверждается\.\n/);
   sample(node, good, '@gateway');
-  assert.match(run(['case', 'run', c], { lang: 'ru' }).out, /\n- У «LLM-шлюз» нет поля decodeTps, а замеры дают 65\.98: калибровка не подтверждается\.\n/);
+  assert.match(run(['case', 'run', c], { lang: 'ru' }).out, /\n- У «LLM gateway» нет поля decodeTps, а замеры дают 65\.98: калибровка не подтверждается\.\n/);
   sample(JSON.stringify(PREFILL_OVERFLOW), good);
   assert.match(run(['case', 'run', c], { lang: 'ru' }).out, /\nОснование не подтверждено:\n- Замеры дают prefillTps = Infinity — это не конечное число: калибровка не подтверждается\.\n\nИтог: кейс НЕ держится\.\n$/);
   const before = fs.readFileSync(f), empty = path.join(root, 'empty.json');

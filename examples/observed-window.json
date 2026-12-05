@@ -1,5 +1,5 @@
 {
-  "_comment": "Пример факта за окно наблюдения. Числа выдуманы: подставьте свои из мониторинга. duration — длина окна в секундах. tpot50/tpot95 — мс на токен, среднее на запрос (vllm:request_time_per_output_token_seconds), не паузы стрима.",
+  "_comment": "Sample observations for one measurement window. The numbers are made up: substitute your own from monitoring. duration is the window length in seconds. tpot50/tpot95 are milliseconds per token, averaged per request (vllm:request_time_per_output_token_seconds), not stream pauses.",
   "duration": 600,
   "metrics": { "ttft50": 0.12, "ttft95": 0.26, "e2e95": 16.0, "tpot50": 23, "tpot95": 27, "hit": 68, "tokPerSec": 2400, "okShare": 99.9 }
 }

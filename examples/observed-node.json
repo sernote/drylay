@@ -1,5 +1,5 @@
 {
-  "_comment": "Пример замеров одной LLM-ноды. Числа выдуманы: замените своими. decode — время на выходной токен при разной параллельности; prefill — TTFT при одном запросе в работе и разной длине промпта мимо кэша.",
+  "_comment": "Sample measurements of one LLM node. The numbers are made up: replace them with your own. decode is the time per output token at different concurrency levels; prefill is TTFT with one request in flight at different uncached prompt lengths.",
   "decode": [
     { "concurrency": 1, "tpot_ms": 15.2 },
     { "concurrency": 8, "tpot_ms": 17.9 },
