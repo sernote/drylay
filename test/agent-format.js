@@ -1317,6 +1317,39 @@ test('compare and sweep report an --event that changes nothing on its node once;
   assert.match(csv.stdout.split('\n')[0], /^traffic,/);
 });
 
+// A scenario file whose own events[] slows the router, which has no slow action: the loader's warning reaches every
+// output of every command, once.
+function fileEventScenario() {
+  const dir = temp(), g = JSON.parse(fs.readFileSync(GATEWAY, 'utf8'));
+  g.events = [{ t: 0, do: 'slow', node: 'n3' }];
+  fs.writeFileSync(path.join(dir, 'events.json'), JSON.stringify(g, null, 1));
+  return path.join(dir, 'events.json');
+}
+test('compare, sweep, capacity and backtest report the warnings of the events[] in the scenario file', () => {
+  const file = fileEventScenario(), once = (list, label) => assert.equal(list.filter((w) => /no effect/.test(w)).length, 1, `${label}: ${list.join('\n')}`);
+  const cases = {
+    compare: ['compare', file, '--set-b', '@router.strategy=rr', ...SHORT],
+    compare2: ['compare', file, file, ...SHORT],
+    sweep: ['sweep', file, '--vary', 'traffic=1,2', ...SHORT],
+    capacity: ['capacity', file, ...CAP_FAIL],
+    nodes: ['capacity', file, '--find', 'nodes', ...CAP_FAIL],
+    range: ['capacity', file, '--find', 'nodes', '--node-range', '1:1', ...CAP_FAIL],
+    backtest: ['backtest', file, '--obs', OBS_WINDOW, '--seeds', '1'],
+  };
+  for (const [label, args] of Object.entries(cases)) {
+    const json = cli([...args, '--json']);
+    assert.equal(json.status, 0, `${label}: ${json.stderr}`);
+    once(JSON.parse(json.stdout).warnings || [], label + ' --json');
+    const text = cli(args).stdout.split('\n').filter((l) => l.startsWith('> '));
+    once(text, label + ' text');
+  }
+  for (const label of ['compare', 'compare2', 'capacity', 'range']) once(answer(cli([...cases[label], ...AGENT])).warnings, label + ' agent-v1');
+  const csv = cli([...cases.sweep, '--csv']);
+  assert.match(csv.stderr, /no effect/);
+  assert.doesNotMatch(csv.stdout, /no effect/);
+  assert.equal('warnings' in JSON.parse(cli(['sweep', GATEWAY, '--vary', 'traffic=1', ...SHORT, '--json']).stdout), false, 'no warnings, no key');
+});
+
 test('sweep runs an --event node that some combinations lack with a warning and stops when every combination lacks it', () => {
   const some = cli(['sweep', GATEWAY, '--vary', 'pool:@llm=3,4', '--event', '0:kill:n4~4', ...SHORT, '--json']);
   assert.equal(some.status, 0, some.stderr);

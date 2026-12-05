@@ -212,6 +212,7 @@ function testedEvents(base, events, sel, tested) {
   return check.warnings();
 }
 const quoted = (warn) => warn.map((w) => '> ' + w);
+const unique = (...lists) => [...new Set(lists.flat())];
 // capacity --find nodes grows a pool with copies of its first node and shrinks it to its first nodes in scenario order.
 // Nodes of the pool that differ from the first in type or parameters, names and positions aside → a warning, or none
 const canonical = (p) => JSON.stringify(Object.keys(p).sort().map((k) => [k, p[k]]));
@@ -362,7 +363,7 @@ function cmdCompare(pos, opt, agent) {
   const setsB = (opt.set || []).concat(opt['set-b'] || []);
   const gA = withSets(A0.g, opt.set), gB = withSets(B0.g, setsB, () => { try { V.withSets(B0.g, opt.set); return '--set-b'; } catch (e) { return '--set'; } });
   const sideless = (e, lacking) => { const [no, yes] = lacking[0] === 0 ? ['A', 'B'] : ['B', 'A']; return msg("Variant {0} has no node \"{1}\", so the event at {2} s applies only to variant {3}.", no, e.node, e.t, yes); };
-  const evWarn = inspectEvents([gA, gB], o.events, { partial: sideless });
+  const evWarn = unique(A0.warn, B0.warn, inspectEvents([gA, gB], o.events, { partial: sideless }));
   const slo = parseSlo(opt.slo), res = X.compare.compare(gA, gB, o, slo), { a, b } = res;
   const rows = [], out = {};
   for (const [k, c] of Object.entries(res.metrics)) {
@@ -375,7 +376,7 @@ function cmdCompare(pos, opt, agent) {
   const basis = basisOf(gB) === basisOf(gA) ? basisOf(gA) : 'assumed';
   const doc = () => ({ command: 'compare', a: pos[0], b: pos[1] || pos[0], set: opt.set || [], setB: opt['set-b'] || [], basis, duration: a.duration, warmup: a.warmup, seeds: o.seeds, metrics: out,
     annualEffect: { mean: effMean, min: effMin, max: effMax }, volumeDiffers: volume, slo: slo.length ? { a: sloA, b: sloB } : null, errors: { a: a.errs, b: b.errs }, ...(evWarn.length ? { warnings: evWarn } : {}) });
-  if (agent) return compareOutcome(pos, opt, o, slo, res, { basis, setsB, sloA, sloB, detail: doc(), warnings: (B0 === A0 ? A0.warn : A0.warn.concat(B0.warn)).concat(evWarn) });
+  if (agent) return compareOutcome(pos, opt, o, slo, res, { basis, setsB, sloA, sloB, detail: doc(), warnings: evWarn });
   if (opt.json) return JSON.stringify(doc(), null, 1);
   const lines = [msg("# Before and after"), '', msg("A (baseline): {0}", pos[0]) + (opt.set ? ' + ' + opt.set.join('; ') : ''), `B: ${pos[1] || pos[0]}` + (opt['set-b'] ? ' + ' + opt['set-b'].join('; ') : ''), basisLine(basisOf(gB) === 'assumed' ? gB : gA), head(pos[0], a, o), ...quoted(evWarn), '',
     table([msg("Metric"), 'A', 'B', 'Δ', msg("Direction"), msg("Consistency")], rows), '', changeNote('Δ'), '',
@@ -418,7 +419,7 @@ function parseVary(list) {
 function cmdSweep(pos, opt) {
   if (!pos[0]) die(msg("Supply a scenario file"));
   const vary = parseVary(opt.vary); if (!vary.length) die(msg("Supply at least one --vary, e.g. --vary \"traffic=1,1.5,2\" --vary \"pool:@llm=3,4,5\""));
-  const { g: g0 } = loadMeasured(pos[0]), o = common(opt), base = withSets(g0, opt.set), slo = parseSlo(opt.slo);
+  const { g: g0, warn: loaded } = loadMeasured(pos[0]), o = common(opt), base = withSets(g0, opt.set), slo = parseSlo(opt.slo);
   const size = local(() => X.sweep.checkSweepSize(vary, o.seeds));   // предел числа прогонов по размерам — до проверки метрик, как раньше
   const keys = (opt.metrics ? opt.metrics.split(',').map((x) => x.trim()) : ['okShare', 'ttft95', 'e2e95', 'perReq', 'perHour', 'util', 'peak', 'need']);
   for (const k of keys) if (!getMetric(k)) die(msg("Unknown metric {0}. Available: {1}", k, KEYS.join(', ')));
@@ -426,7 +427,7 @@ function cmdSweep(pos, opt) {
   // Every combination as sweep builds it, one at a time, so an --event node is checked before any run
   const check = eventCheck(o.events, { partial: (e, lacking) => msg("Event at {0} s: node \"{1}\" is missing from {2} of {3} combinations. They run without this event.", e.t, e.node, lacking.length, size) });
   if (o.events.length) local(() => { for (const c of X.sweep.combinations(vary)) { const g = V.cloneGraph(base); c.forEach((v, i) => V.applySet(g, vary[i].lhs + '=' + v)); check.add(g); } });
-  const warn = check.warnings();
+  const warn = unique(loaded, check.warnings());
   const res = local(() => X.sweep.sweep(base, vary, o, slo, bestKey)), best = res.best;
   const rows = res.rows.map((r) => ({ values: r.values, mean: r.mean, min: r.min, max: r.max, needAtLeast: r.needAtLeast, slo: r.slo, violations: violationTexts(r.violations) }));
   if (opt.json) return JSON.stringify({ command: 'sweep', scenario: pos[0], basis: basisOf(base), vary, seeds: o.seeds, rows, best: best ? best.values : null, bestBy: bestKey, ...(warn.length ? { warnings: warn } : {}) }, null, 1);
@@ -450,7 +451,7 @@ function cmdCapacity(pos, opt, agent) {
   const slo = parseSlo(opt.slo); if (!slo.length) die(msg("Supply a condition, e.g. --slo \"ttft95<=1.5,okShare>=99.5\""));
   if (opt['node-range'] != null && opt.find !== 'nodes') die(msg("--{0} applies only to --find nodes.", 'node-range'));
   const range = nodeRange(opt);
-  const { g: g0 } = loadMeasured(pos[0]), o = { ...common(opt), seeds: Math.max(1, int(opt.seeds, 'seeds', 3)) }, base = withSets(g0, opt.set);
+  const { g: g0, warn: loaded } = loadMeasured(pos[0]), o = { ...common(opt), seeds: Math.max(1, int(opt.seeds, 'seeds', 3)) }, base = withSets(g0, opt.set);
   const mode = opt.find || 'traffic', keys = ['okShare', 'ttft95', 'e2e95', 'perHour', 'perReq', 'util', 'peak'];
   for (const c of slo) if (!keys.includes(c.k)) keys.splice(3, 0, c.k);   // метрика из условия видна в таблице на пределе
   const show = (r) => table([msg("Metric"), msg("Value")], keys.map((k) => [M[k][0], fmt(k, r.mean[k])]));
@@ -458,7 +459,7 @@ function cmdCapacity(pos, opt, agent) {
   if (mode === 'traffic' && (opt.pool != null || opt.traffic != null)) die(msg("--pool and --traffic apply only to --find nodes. With --find traffic the multiplier is the result"));
   const warned = (warn) => (warn.length ? { warnings: warn } : {}), after = (text, warn) => [text, ...quoted(warn)].join('\n');
   if (mode === 'traffic') {
-    const warn = capacityEvents(base, o.events, null);
+    const warn = unique(loaded, capacityEvents(base, o.events, null));
     const res = local(() => X.capacity.capacity(base, { find: 'traffic' }, o, slo)), lo = res.maxFactor, hi = res.failsAt, rps = res.baseRps;
     const rLo = res.atLimit, bad = violationTexts(res.firstViolation);
     if (opt.json) return JSON.stringify({ command: 'capacity', find: 'traffic', scenario: pos[0], basis: basisOf(base), slo: opt.slo, seeds: o.seeds, maxFactor: lo, failsAt: hi, baseRps: rps, atLimit: rLo ? rLo.mean : null, firstViolation: bad, ...warned(warn) }, null, 1);
@@ -471,7 +472,7 @@ function cmdCapacity(pos, opt, agent) {
   if (!cur) die(msg("--pool: node \"{0}\" was not found. Available: {1}", sel, names(base)));
   // The legacy bisection doubles the pool from its current size while it fails and hi < 256, then halves toward one node
   let top = cur * 2; while (top < 256) top *= 2;
-  const warn = [...mixedPool(base, sel), ...capacityEvents(base, o.events, { sel, lo: range ? range.min : 1, hi: range ? range.max : top })];
+  const warn = unique(loaded, mixedPool(base, sel), capacityEvents(base, o.events, { sel, lo: range ? range.min : 1, hi: range ? range.max : top }));
   if (range) return capacityRange(pos[0], opt, { base, sel, f, cur, o, slo, range, show, warn });
   const res = local(() => X.capacity.capacity(base, { find: 'nodes', pool: sel, traffic: f }, o, slo)), hi = res.minNodes, rHi = res.atMin;
   warn.push(...testedEvents(base, o.events, sel, res.probes.map((p) => p.value)));
@@ -596,7 +597,7 @@ function capacityOutcome(pos, opt) {
   }
   const detail = { command: 'capacity', scenario: pos[0], basis: basisOf(base), slo: opt.slo, set: opt.set || [], seed: o.seed, seeds: o.seeds, ...head, search, budget,
     observations: res.observations.map((x) => ({ [key]: x[key], seed: x.seed, ok: x.ok, window: windowOf(x.window), violations: x.violations.map((v) => ({ ...conditionOf(v), value: orNull(v.value) })), metrics: x.summary })) };
-  return { status: error ? 'failed' : 'ok', basis: basisOf(base), warnings: warn, detail, ...(error ? { error } : {}),
+  return { status: error ? 'failed' : 'ok', basis: basisOf(base), warnings: unique(warn), detail, ...(error ? { error } : {}),
     result: { ...head, seeds: seedsOf(o), conditions, search, budget, tested },
     recipe: { seed: o.seed, seeds: o.seeds, windows: { search: planned(plan(base, o)) }, scenarios: { search: path.resolve(pos[0]) }, overrides: { search: opt.set || [] }, events: { search: o.events },
       conditions, metrics: [...new Set(slo.map((c) => c.k))], budget: { pairs: res.budget.pairs, steps: res.budget.steps } } };
@@ -662,9 +663,9 @@ const MARK = {                                 // причина не стави
 };
 function cmdBacktest(pos, opt) {
   if (!pos[0] || !opt.obs) die(msg("Usage: node cli.js backtest scenario.json --obs examples/observed-window.json [--mark]"));
-  const obs = readEvidence(opt, isPrometheus, pos[0]); const { g: g0 } = loadMeasured(pos[0]);
+  const obs = readEvidence(opt, isPrometheus, pos[0]); const { g: g0, warn: loaded } = loadMeasured(pos[0]);
   if (!isPlainObj(obs)) die(msg("{0}: expected an object with metrics and/or replicas", opt.obs));
-  const o = common(opt), g = withSets(g0, opt.set), warn = inspectEvents([g], o.events);
+  const o = common(opt), g = withSets(g0, opt.set), warn = unique(loaded, inspectEvents([g], o.events));
   const res = local(() => backtestGraph(g, obs, o)), { run: r, metrics, replicas: rep, windows, worst, idle } = res, rows = factRows(metrics);
   const verdict = backtestVerdict(worst, idle), names = new Map(g.nodes.map((n) => [n.id, n.name]));
   let mark = '';
