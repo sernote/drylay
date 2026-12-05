@@ -29,7 +29,7 @@ An unknown topic returns exit code 2 and suggestions in `error.near`. Use `capac
 
 ## Interpret the evidence
 
-Read `basis` before reporting a forecast. With `assumed` parameters, compare alternatives and label the assumptions. `calibrated` parameters come from node measurements. A `validated` scenario has also been checked against observed traffic. Give absolute latency or cost forecasts only for calibrated or validated inputs, with their evidence and limitations. Ask for missing rates, prices, concurrency or prefix distribution. In the source tree, see `docs/GUIDELLM.md` for GuideLLM calibration, `docs/VLLM.md` for vLLM backtests and `docs/MODEL.md` for model assumptions.
+Read `basis` before reporting a forecast. With `assumed` parameters, compare alternatives and label the assumptions. `calibrated` parameters come from node measurements. A `validated` scenario has also been checked against observed traffic. For `validated` cases, check `result.evidence.proven`, `result.evidence.compared` and `result.evidence.note` (plus `basis` vs `claimed`) and limit absolute claims to the checked metrics and conditions. Give absolute latency or cost forecasts only for calibrated or validated inputs, with their evidence and limitations. Ask for missing rates, prices, concurrency or prefix distribution. In the source tree, see `docs/GUIDELLM.md` for GuideLLM calibration, `docs/VLLM.md` for vLLM backtests and `docs/MODEL.md` for model assumptions.
 
 Calculations run in memory. `case record` and `case new` always write files. Only use these commands or file-writing flags (`--apply`, `--mark`, `-o`, `--report-file`) when the user requests a file change.
 

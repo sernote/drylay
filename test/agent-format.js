@@ -1349,3 +1349,75 @@ test('capacity shows --event warnings in every text branch, its legacy JSON and 
   assert.equal(absent.status, 2);
   assert.equal(answer(absent).error.code, 'invalid_event');
 });
+
+// Scoped validated evidence: what the observations checked, and the scenario's note only for a proven, unmodified run.
+const GLM5 = path.join(repo, 'cases', 'inferencex-glm5-decode');
+const GLM5_NOTE = 'InferenceX GLM-5-FP8 on vLLM with tensor parallelism 8. Median decode time per output token at concurrency 16 only.';
+const ONLY_TABLE = 'Only the aggregate metrics listed in this table were checked against observations.';
+const FACT_TABLE = /^\| Metric \| Observed \| Model \|/m;
+// A copy of the GLM-5 case with change(caseJSON, observedJSON) applied.
+function glm5Case(change) {
+  const dir = path.join(temp(), 'glm5');
+  fs.cpSync(GLM5, dir, { recursive: true });
+  const c = JSON.parse(fs.readFileSync(path.join(dir, 'case.json'), 'utf8')), ob = JSON.parse(fs.readFileSync(path.join(dir, 'observed.json'), 'utf8'));
+  change(c, ob);
+  fs.writeFileSync(path.join(dir, 'case.json'), JSON.stringify(c, null, 1) + '\n');
+  fs.writeFileSync(path.join(dir, 'observed.json'), JSON.stringify(ob, null, 1) + '\n');
+  return dir;
+}
+// A validated case proven by replica windows alone: two LLM replicas, ten long requests and no aggregate metrics.
+function replicaCase() {
+  const dir = path.join(temp(), 'replica-only'), trace = Array.from({ length: 10 }, (_, i) => ({ t: 0.1 * (i + 1), prompt: 10, out: 2000, prefix: i }));
+  const llm = (id, i) => ({ id, type: 'llm', name: 'LLM-' + (i + 1), x: 400, y: 100 * i, p: { maxSeqs: 32, queueMax: 64, decodeTps: 1, batchPenalty: 0, warmup: 0, sleepAfter: 0, prefillTps: 12000 } });
+  const files = {
+    'scenario.json': { dir: 'h', basis: 'validated', basisNote: 'Replica load of two LLM nodes only', cfg: { thr: 75 }, edges: [{ from: 'src', to: 'rt' }, { from: 'rt', to: 'a' }, { from: 'rt', to: 'b' }],
+      nodes: [{ id: 'src', type: 'source', name: 'Client', x: 0, y: 0, p: { rps: 0, timeout: 1800 }, trace },
+        { id: 'rt', type: 'router', name: 'Router', x: 200, y: 0, p: { strategy: 'rr', burst: false, failover: false } }, llm('a', 0), llm('b', 1)] },
+    'calibration.json': { decode: [{ concurrency: 1, tok_per_sec: 1 }, { concurrency: 4, tok_per_sec: 1 }] },
+    'observed.json': { replicas: { intervalSeconds: 300, windows: [{ a: 5, b: 5 }, { a: 5, b: 5 }] } },
+    'case.json': { title: 'Replica windows', question: 'Do the replicas agree?', scenario: 'scenario.json', run: { warmup: '10', seed: 7, seeds: 1 },
+      calibration: { node: '@llm', obs: 'calibration.json' }, observed: 'observed.json', variants: { a: { label: 'base', set: [] } }, claims: [] },
+  };
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [name, doc] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), JSON.stringify(doc, null, 1) + '\n');
+  return dir;
+}
+
+test('a validated case names the metrics its observations checked, with the scenario note, in text and agent-v1', () => {
+  const text = cli(['case', 'run', 'inferencex-glm5-decode']);
+  assert.equal(text.status, 0, text.stderr);
+  const evidence = text.stdout.split('\n').find((l) => l.startsWith('Evidence: '));
+  assert.ok(evidence.startsWith('Evidence: validated. Checked against observed traffic; predictions apply only to the compared metrics under the measured conditions.'), evidence);
+  assert.ok(evidence.includes(GLM5_NOTE), evidence);
+  assert.match(text.stdout, FACT_TABLE);
+  assert.ok(text.stdout.includes(ONLY_TABLE), text.stdout);
+  const out = answer(cli(['case', 'run', 'inferencex-glm5-decode', ...AGENT]));
+  assert.deepEqual(out.result.evidence, { claimed: 'validated', proven: true, reasons: [], compared: ['tpot50'], note: GLM5_NOTE });
+  const ru = cli(['case', 'run', 'inferencex-glm5-decode'], { lang: 'ru' }).stdout;
+  assert.ok(ru.includes('Сверено с фактом; абсолютным числам можно доверять только по проверенным метрикам и в измеренных условиях'), ru);
+});
+
+test('a case validated by replica windows alone prints no empty metric table and says the replica loads were checked', () => {
+  const dir = replicaCase(), text = cli(['case', 'run', dir]);
+  assert.equal(text.status, 0, text.stdout + text.stderr);
+  assert.doesNotMatch(text.stdout, FACT_TABLE);
+  assert.ok(!text.stdout.includes(ONLY_TABLE), 'no aggregate metric was compared');
+  assert.match(text.stdout, /Replica-window loads were checked against observations/);
+  const out = answer(cli(['case', 'run', dir, ...AGENT]));
+  assert.deepEqual(out.result.evidence, { claimed: 'validated', proven: true, reasons: [], compared: [], comparedReplicas: true, note: 'Replica load of two LLM nodes only' });
+});
+
+test('a validated case never endorses a modified variant or a failed check with its note', () => {
+  const modified = glm5Case((c) => { c.variants.b = { label: 'slower decode', set: ['@llm.decodeTps=40'] }; });
+  const text = cli(['case', 'run', modified]).stdout, evidence = text.split('\n').find((l) => l.startsWith('Evidence: '));
+  assert.ok(evidence.startsWith('Evidence: assumed.'), evidence);
+  assert.ok(!text.includes(GLM5_NOTE), 'the note describes the unmodified scenario');
+  const m = answer(cli(['case', 'run', modified, ...AGENT]));
+  assert.equal(m.basis, 'assumed');
+  assert.deepEqual([m.result.evidence.compared, 'note' in m.result.evidence], [['tpot50'], false]);
+  const failed = glm5Case((c, ob) => { ob.metrics.tpot50 = 60; });
+  const f = cli(['case', 'run', failed, ...AGENT]), fo = answer(f);
+  assert.equal(f.status, 1);
+  assert.deepEqual([fo.result.evidence.proven, fo.result.evidence.compared, 'note' in fo.result.evidence], [false, ['tpot50'], false]);
+  assert.ok(!cli(['case', 'run', failed]).stdout.includes(GLM5_NOTE));
+});

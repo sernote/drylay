@@ -155,7 +155,8 @@ function local(f, field = null) {
 const applySet = (g, spec) => local(() => V.applySet(g, spec), '--set');
 const withSets = (g, sets, field = '--set') => local(() => V.withSets(g, sets), field);
 const isPlainObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
-const basisLine = (g) => { const b = basisOf(g); return msg("Evidence: {0}. {1}.", T.BASIS[b], T.BASIS_HINT[b]) + (g.lowered && g.basis !== 'assumed' ? msg(" The file specified \"{0}\", but an override changed the node's model parameters.", T.BASIS[g.basis]) : '') + (g.basisNote && !g.lowered ? ` ${g.basisNote}${/[.!?…]$/.test(g.basisNote) ? '' : '.'}` : ''); };
+const sentence = (text) => text + (/[.!?…]$/.test(text) ? '' : '.');
+const basisLine = (g) => { const b = basisOf(g); return msg("Evidence: {0}. {1}.", T.BASIS[b], T.BASIS_HINT[b]) + (g.lowered && g.basis !== 'assumed' ? msg(" The file specified \"{0}\", but an override changed the node's model parameters.", T.BASIS[g.basis]) : '') + (g.basisNote && !g.lowered ? ' ' + sentence(g.basisNote) : ''); };
 const today = () => new Date().toISOString().slice(0, 10);
 // --event targets on the graphs a command evaluates. A node that none of them has stops the command before it runs; a
 // node that only some of them have, and an event that changes nothing on its node, are warnings, each given once.
@@ -650,22 +651,31 @@ function runCase(k) {
     gold: r.gold.map((x) => msg("{0}, {1}: expected {2}, got {3}", x.side.toUpperCase(), M[x.metric][0], fmt(x.metric, x.want), fmt(x.metric, x.got))),
     proof: r.proof.map((p) => PROOF[p.code](p)), fact: r.fact && { ...r.fact, rows: factRows(r.fact.metrics) } };
 }
+// The scenario's own note on its evidence speaks for the scenario as written: only for a proven case whose variants keep
+// the declared evidence
+const caseNote = (k, r) => (r.proven && r.basis === k.g.basis && r.basis !== 'assumed' && k.g.basisNote ? k.g.basisNote : null);
 function caseText(r) {
-  const { k, a, b } = r, keys = GOLD.concat(['need']).filter((m) => a.mean[m] != null);
+  const { k, a, b } = r, keys = GOLD.concat(['need']).filter((m) => a.mean[m] != null), note = caseNote(k, r);
   const rel = (m) => change(b && a.mean[m] && num(b.mean[m]) ? b.mean[m] / a.mean[m] - 1 : null);
   const L = [msg("# Case: {0}", k.c.title), '', msg("Question: {0}", k.c.question), ...(k.c.answer ? [msg("Author’s answer: {0}", k.c.answer)] : []), '',
-    msg("Evidence: {0}. {1}.", T.BASIS[r.basis], T.BASIS_HINT[r.basis]), head(k.file, { duration: r.duration, warmup: r.warmup }, { ...k.o, events: [] }), ...k.warn.map((w) => '> ' + w), '',
+    msg("Evidence: {0}. {1}.", T.BASIS[r.basis], T.BASIS_HINT[r.basis]) + (note ? ' ' + sentence(note) : ''), head(k.file, { duration: r.duration, warmup: r.warmup }, { ...k.o, events: [] }), ...k.warn.map((w) => '> ' + w), '',
     b ? table([msg("Metric"), 'A: ' + k.a.label, 'B: ' + k.b.label, msg("B vs. A")], keys.map((m) => [M[m][0], ...abCells(m, a, b), rel(m)])) : table([msg("Metric"), msg("Value")], keys.map((m) => [M[m][0], fmtR(a, m, a.mean[m])])), '', ...(b ? [changeNote(msg("B vs. A")), ''] : [])];
   if (r.claims.length) L.push(msg("Claims:"), ...r.claims.map((q) => msg("- {0}: {1} ({2} = {3}, requires {4})", q.ok ? msg("pass") : msg("FAILED"), q.text || q.metric, q.on === 'ratio' ? 'B/A' : q.on === 'diff' ? 'B − A' : q.on.toUpperCase(), claimNum(q, q.value), claimNeed(q))), '');
   else L.push(msg("This case has no claims to check."), '');
   L.push(r.goldOk == null ? msg("No baseline recorded. Record one with node cli.js case record ") + k.dir : r.goldOk ? msg("Baseline matches within {0} % tolerance.", ((k.c.golden.tolerance != null ? k.c.golden.tolerance : 0.1) * 100).toFixed(0)) : msg("Baseline mismatch:\n") + r.gold.map((x) => '- ' + x).join('\n'));
-  if (r.fact) L.push('', table([msg("Metric"), msg("Observed"), msg("Model"), msg("Error"), msg("Verdict")], r.fact.rows));
+  // What the observations checked: the aggregate metrics in the table, the replica-window loads, or both
+  if (r.fact && r.fact.rows.length) L.push('', table([msg("Metric"), msg("Observed"), msg("Model"), msg("Error"), msg("Verdict")], r.fact.rows), '',
+    msg("Only the aggregate metrics listed in this table were checked against observations.") + (r.fact.replicas ? ' ' + msg("Replica-window loads were checked as well.") : ''));
+  else if (r.fact && r.fact.replicas) L.push('', msg("Replica-window loads were checked against observations. No aggregate metrics were compared."));
   if (r.proof.length) L.push('', msg("Evidence check failed:"), ...r.proof.map((x) => '- ' + x));
   L.push('', r.ok ? msg("Result: case passed.") : msg("Result: case FAILED."));
   return L.join('\n');
 }
 // Кейс для agent-v1: утверждения со значениями, эталон, исход проверки основания тем же evaluateCase, что и в X3,
 // и причины. Непрошедший кейс — исход 'failed' с кодом выхода 1, как у case run
+// What the observations of a validated case compared: the aggregate metrics of variant A in order, whether replica windows
+// were compared, and the scenario note when it applies
+const evidenceScope = (k, r) => { const note = caseNote(k, r); return { compared: Object.keys(r.fact.metrics), ...(r.fact.replicas ? { comparedReplicas: true } : {}), ...(note ? { note } : {}) }; };
 function caseOutcome(k, r, detail) {
   const claims = r.claims.map((q) => ({ metric: q.metric, on: q.on, min: orNull(q.min), max: orNull(q.max), value: orNull(q.value), unit: q.on === 'ratio' ? 'ratio' : unitOf(q.metric), aggregation: CLAIM_AGGREGATION, ok: q.ok, text: orNull(q.text) }));
   const reasons = r.codes.proof.map(({ error: unread, ...p }, i) => ({ ...p, message: r.proof[i] }));
@@ -679,7 +689,7 @@ function caseOutcome(k, r, detail) {
     result: { title: k.c.title, question: k.c.question, ok: r.ok, window: windowOf(r), seeds: seedsOf(k.o),
       variants: { a: variant(k.a, r.a), b: r.b ? variant(k.b, r.b) : null }, claims,
       golden: { ok: r.goldOk, mismatches: r.codes.gold.map((x) => ({ ...x, unit: unitOf(x.metric) })) },
-      evidence: { claimed: k.g.basis, proven: r.proven, reasons } },
+      evidence: { claimed: k.g.basis, proven: r.proven, reasons, ...(r.fact ? evidenceScope(k, r) : {}) } },
     recipe: { seed: k.o.seed, seeds: k.o.seeds, windows: each(() => planned(r)), scenarios: each(() => scenario), overrides: each((v) => v.set), events: each((v) => v.events),
       conditions: claims.map((q) => ({ metric: q.metric, on: q.on, min: q.min, max: q.max })), metrics: [...new Set(claims.map((q) => q.metric))] } };
 }
