@@ -224,10 +224,12 @@ const sess = (rows, cacheK) => {   // запросы одной ноде по з
   for (let i = 0; i < rows.length; i++) { const c0 = r.tCached; steps(s, 5); got.push(r.tCached - c0); snap.push(Object.fromEntries([...r.cache].map(([k, e]) => [k, e.size]))); }
   assert.strictEqual(s.summary(75, true).ok, rows.length); return { got, snap };
 };
-ok('LLM, сессия: общий префикс не влез в кэш — сессия не отдаёт токены, которых нет', () => {
-  // cacheK=1: префикс 1500 не помещается в 1000, вся сессия 1700 тоже; хвост 200 сам по себе не продолжает начало промпта
-  const { got } = sess([{ session: 'x', prompt: 1600, shared: 1500, out: 100 }, { session: 'x', prompt: 1800, shared: 1500, out: 100 }], 1);
-  assert.deepStrictEqual(got, [0, 0]);
+ok('LLM, сессия: запрос больше KV-кэша отклоняется с kv_oom и не считается перегрузкой пула', () => {
+  const g = G([N('s', 'source', { timeout: 600 }, { trace: [{ t: 0, session: 'x', prefix: 'p', prompt: 1600, shared: 1500, out: 100 }] }), N('l', 'llm', { cacheK: 1, decodeTps: 1000 })], [['s', 'l']]);
+  const s = steps(sim(g), 5), sm = s.summary(75, true);
+  assert.strictEqual(sm.ok, 0);
+  assert.strictEqual(sm.errs.kv_oom, 1);
+  assert.strictEqual(s.R('l').nShed, 0);
 });
 ok('LLM, сессия: общий префикс вытеснен, хвост сессии остался — сессия не засчитывается', () => {
   const { got, snap } = sess([{ session: 'x', prompt: 1600, shared: 1500, out: 100 }, { prefix: 'q', prompt: 2500, shared: 2500, out: 1 },
@@ -235,17 +237,22 @@ ok('LLM, сессия: общий префикс вытеснен, хвост с
   assert(!('Ps:p' in snap[1]) && snap[1].STx === 200, 'перед третьим запросом общий префикс вытеснен, хвост сессии на месте');
   assert.deepStrictEqual(got, [0, 0, 0]);
 });
-ok('LLM, сессия: префикс вытеснен до конца ответа — сессия пишется целиком; при смене длины префикса засчитывается общее начало', () => {
-  // cacheK=3: чужой префикс 2000 (запрос в том же первом окне) вытесняет общий 1500, пока сессия ещё генерирует.
+ok('LLM, сессия: префикс сброшен до конца ответа — сессия пишется целиком; при смене длины префикса засчитывается общее начало', () => {
+  // flush в 0,3 с очищает префикс 1500, пока сессия ещё генерирует (активный KV остаётся целым).
   // Сессия 2600 ложится целиком; следующий шаг сессии во втором окне берёт из неё столько, сколько совпадает с началом его промпта
-  const run = (next) => sess([{ t: 0, session: 'x', prompt: 1600, shared: 1500, out: 1000 }, { t: 0.3, prefix: 'q', prompt: 2000, shared: 2000, out: 1 },
-    { t: 5, session: 'x', prompt: 2800, out: 100, ...next }], 3);
+  const run = (next) => {
+    const rows = [{ t: 0, session: 'x', prefix: 'p', prompt: 1600, shared: 1500, out: 1000 }, { t: 5, session: 'x', prefix: 'p', prompt: 2800, out: 100, ...next }];
+    const g = G([N('s', 'source', { timeout: 600 }, { trace: rows }), N('l', 'llm', { cacheK: 4, decodeTps: 1000 })], [['s', 'l']]);
+    const s = sim(g, { plan: [{ t: 0.3, m: 'flush', id: 'l' }] }), r = s.R('l'), got = [], snap = [];
+    for (let i = 0; i < rows.length; i++) { const c0 = r.tCached; steps(s, 5); got.push(r.tCached - c0); snap.push(Object.fromEntries([...r.cache].map(([k, e]) => [k, e.size]))); }
+    assert.strictEqual(s.summary(75, true).ok, rows.length); return { got, snap };
+  };
   const same = run({ shared: 1500 });
-  assert.deepStrictEqual(same.got, [0, 2600, 0]);   // окна: [0, 5) — первые два запроса, [5, 10) — третий
+  assert.deepStrictEqual(same.got, [0, 2600]);
   assert.strictEqual(same.snap[0].STx, 2600, 'сессия без префикса в кэше занимает место целиком');
-  assert.deepStrictEqual(run({ shared: 1000 }).got, [0, 1000, 0], 'префикс короче: совпадают первые 1000');
-  assert.deepStrictEqual(run({ shared: 1800 }).got, [0, 1500, 0], 'префикс длиннее: совпадают первые 1500');
-  assert.deepStrictEqual(run({ shared: 1500, prefix: 'p2' }).got, [0, 0, 0], 'другой префикс: начало не совпадает');
+  assert.deepStrictEqual(run({ shared: 1000 }).got, [0, 1000], 'префикс короче: совпадают первые 1000');
+  assert.deepStrictEqual(run({ shared: 1800 }).got, [0, 1500], 'префикс длиннее: совпадают первые 1500');
+  assert.deepStrictEqual(run({ shared: 1500, prefix: 'p2' }).got, [0, 0], 'другой префикс: начало не совпадает');
 });
 ok('LLM, сессия: без общего префикса и при обычном кэше сессия засчитывается целиком', () => {
   assert.deepStrictEqual(sess([{ session: 'x', prompt: 500, out: 100 }, { session: 'x', prompt: 700, out: 100 }], 1).got, [0, 600]);
@@ -255,9 +262,13 @@ ok('LLM, сессия: сменился префикс или его длина 
   assert.deepStrictEqual(sess([{ session: 'x', prompt: 1600, shared: 1500, out: 100 }, { session: 'x', prefix: 'p2', prompt: 1800, shared: 1500, out: 100 }], 400).got, [0, 0]);
   assert.deepStrictEqual(sess([{ session: 'x', prompt: 1600, shared: 1500, out: 100 }, { session: 'x', prompt: 1800, shared: 1000, out: 100 }], 400).got, [0, 1000]);
 });
-ok('LLM: неудачная запись большего префикса не стирает лежащий меньший', () => {
-  const { got } = sess([{ prompt: 800, shared: 800, out: 1 }, { prompt: 1200, shared: 1200, out: 1 }, { prompt: 800, shared: 800, out: 1 }], 1);
-  assert.deepStrictEqual(got, [0, 800, 800]);
+ok('LLM: запрос с kv_oom не стирает уже лежащий меньший префикс', () => {
+  const rows = [{ t: 0, prefix: 'p', prompt: 800, shared: 800, out: 1 }, { t: 5, prefix: 'p', prompt: 1200, shared: 1200, out: 1 }, { t: 10, prefix: 'p', prompt: 800, shared: 800, out: 1 }];
+  const g = G([N('s', 'source', { timeout: 600 }, { trace: rows }), N('l', 'llm', { cacheK: 1, decodeTps: 1000 })], [['s', 'l']]);
+  const s = steps(sim(g), 15), sm = s.summary(75, true);
+  assert.strictEqual(sm.ok, 2);
+  assert.strictEqual(sm.errs.kv_oom, 1);
+  assert.strictEqual(s.R('l').tCached, 800);
 });
 
 /* ---------- перцентили: сбор выборки не двигает генератор модели ---------- */
@@ -312,7 +323,7 @@ ok('TPOT, внешний API: делитель — все токены отве�
 ok('TPOT на постоянной скорости 40 ток/с — ровно 25 мс у каждого ответа, без погрешности вычитания времён', () => {
   const rows = Array.from({ length: 150 }, (_, i) => ({ t: i * 2 + 0.003 * i, prompt: 20 + i, out: 2 + (i * 7) % 300 }));
   const api = steps(sim(G([N('s', 'source', { timeout: 600 }, { trace: tr(rows) }), N('a', 'api', { tps: 40, ttftMs: 15 })], [['s', 'a']])), 320);
-  const llm = steps(sim(G([N('s', 'source', { timeout: 600 }, { trace: tr(rows) }), N('l', 'llm', { decodeTps: 40, batchPenalty: 0, cacheK: 0 })], [['s', 'l']])), 320);
+  const llm = steps(sim(G([N('s', 'source', { timeout: 600 }, { trace: tr(rows) }), N('l', 'llm', { decodeTps: 40, batchPenalty: 0, maxBatchedTokens: 0, cacheK: 0 })], [['s', 'l']])), 320);
   for (const [name, s] of [['API', api], ['LLM', llm]]) {
     assert.strictEqual(s.resP.n, 150, name);
     const off = s.resP.a.filter((v) => v !== 25); assert.deepStrictEqual(off, [], name + ': не ровно 25 мс');
@@ -751,7 +762,7 @@ ok('нужно нод: при перегрузке — нижняя границ
   const txt = main(['run', S('gateway.json'), '--set', 'traffic=4', '--seeds', '1', '--duration', '120']);
   assert(/\| Нужно нод при пороге \| ≥ \d+/.test(txt) && /capacity .* --traffic 4/.test(txt));
   const calm = JSON.parse(main(['run', S('gateway.json'), '--seeds', '2', '--json']));
-  assert.strictEqual(calm.needAtLeast, false); assert.strictEqual(calm.mean.need, 3);
+  assert.strictEqual(calm.needAtLeast, false); assert.strictEqual(calm.mean.need, 4);
 });
 ok('нужно нод: ровно на пороге нет лишней ноды из-за округления', () => {
   const rows = Array.from({ length: 3 }, () => ({ t: 0, prompt: 10, out: 6000 }));
@@ -766,9 +777,9 @@ ok('gateway на seed 1–3: поступления 891/932/1013 и те же и
   const arrivals = r.runs.map((x) => x.arr);
   assert.deepStrictEqual(arrivals, [891, 932, 1013]);
   assert.deepStrictEqual(r.runs.map((x) => [x.ok, x.cost, x.util, x.peak, x.ttft95, x.tpot95, x.hit, x.tokOut]), [
-    [840, 0.49999999999999545, 0.531118923611041, 0.5971741722781091, 0.3043333333332754, 26.437097722317827, 0.6694089494345997, 260835.0994592448],
-    [881, 0.49999999999999545, 0.5488767361110221, 0.5868724948883125, 0.3035833333333784, 26.38522514868389, 0.6731791642865242, 269107.81337750633],
-    [942, 0.49999999999999545, 0.5956050347221463, 0.6230286896742313, 0.27683333333347093, 26.64105287545216, 0.674674636530455, 286338.81720470724],
+    [817, 0.49999999999999545, 0.6957517361109938, 0.7946102167505232, 0.4364854786781703, 36.19504226469999, 0.6631527910286689, 256423.22883306083],
+    [859, 0.49999999999999545, 0.7267873263887722, 0.7901558744415133, 0.45280410640762625, 35.93865841998058, 0.6641934579779165, 265497.7481503592],
+    [911, 0.49999999999999545, 0.8119201388887974, 0.8764034792365397, 1.0495396628654348, 37.528370358261014, 0.6585223444571808, 277838.6422829584],
   ]);
 });
 ok('LLM: своя нода платит и в простое, и во сне; арендованная — только пока не спит', () => {
@@ -801,6 +812,120 @@ ok('LLM: очередь стоит весь прогрев и разбирает
   assert.deepStrictEqual({ ok: sm.ok, errs: sm.errs, ttft: [sm.ttft50, sm.ttft95], e2e: [sm.e2e50, sm.e2e95], tpot: [sm.tpot50, sm.tpot95], paused: [s.R('l').pausedT, s.R('z').pausedT], cost: [s.R('l').cost, s.R('z').cost] }, {
     ok: 5, errs: { down: 1 }, ttft: [3.151000000000001, 5.350999999999996], e2e: [4.200000000000001, 6.399999999999993], tpot: [50, 155.26315789473688], paused: [2.0000000000000004, 1.5000000000000002], cost: [0.013888888888888853, 0.006666666666666667],
   });
+});
+
+/* ---------- vLLM-физика: конкуренция prefill/decode и единый KV-пул ---------- */
+ok('vLLM chunked prefill: prefill замедляет decode при maxBatchedTokens > 0 и не замедляет при 0; меньший бюджет снижает TPOT ценой TTFT', () => {
+  const run = (maxBatchedTokens) => {
+    // Запрос 1 уже генерирует (decode); запрос 2 приходит с длинным prefill на 12 000 токенов (1 с чистого prefill)
+    const rows = [
+      { t: 0, prompt: 10, out: 120, shared: 0, prefix: 'a' },
+      { t: 0.2, prompt: 12000, out: 20, shared: 0, prefix: 'b' },
+    ];
+    const g = G([N('s', 'source', { timeout: 60 }, { trace: rows }), N('l', 'llm', { prefillTps: 12000, decodeTps: 60, batchPenalty: 0, maxBatchedTokens, cacheK: 0 })], [['s', 'l']]);
+    const s = steps(sim(g), 10);
+    return { sm: s.summary(75, true), done: s.done.slice() };
+  };
+  const off = run(0), small = run(512), large = run(4096);
+  near(off.sm.tpot50, 1000 / 60, 1e-6, 'при maxBatchedTokens=0 prefill не тормозит decode');
+  assert(small.sm.tpot95 > off.sm.tpot95 && large.sm.tpot95 > small.sm.tpot95, `TPOT растёт с бюджетом чанка: off=${off.sm.tpot95}, small=${small.sm.tpot95}, large=${large.sm.tpot95}`);
+  assert(small.sm.ttft95 > large.sm.ttft95, `меньший чанк увеличивает TTFT длинного промпта: small=${small.sm.ttft95}, large=${large.sm.ttft95}`);
+});
+
+ok('vLLM chunked prefill: одиночный запрос и prefill на границе шага (wall=0) без NaN и без сдвига TTFT', () => {
+  const g1 = G([N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 37, out: 20 }]) }), N('l', 'llm', { prefillTps: 1000, decodeTps: 30, batchPenalty: 0, maxBatchedTokens: 2048, cacheK: 0 })], [['s', 'l']]);
+  const s1 = steps(sim(g1), 5).summary(75, true);
+  assert(Number.isFinite(s1.ttft50) && s1.ttft50 < 0.09, `одиночный TTFT не искажён: ${s1.ttft50}`);
+  // prompt = 120 при prefillTps = 12000 → need = 0.01 = dt ровно (wall === 0)
+  const g2 = G([N('s', 'source', {}, { trace: tr([{ t: 0, prompt: 120, out: 20 }]) }), N('l', 'llm', { prefillTps: 12000, decodeTps: 60, batchPenalty: 0, maxBatchedTokens: 2048, cacheK: 0 })], [['s', 'l']]);
+  const s2 = steps(sim(g2), 5).summary(75, true);
+  assert(Number.isFinite(s2.ttft50) && Number.isFinite(s2.tpot50), `граница шага без NaN: ttft=${s2.ttft50}, tpot=${s2.tpot50}`);
+});
+
+ok('vLLM KV-пул: дедупликация общего префикса разной длины, сжатие кэша, очередь и чистое освобождение kvPinned', () => {
+  // cacheK=10 (10 000 токенов). Запрос 1: shared 4000, prompt 5000, out 1000 → kvPinned = 4000 + 2000 = 6000.
+  // Запрос 2 (тот же префикс, shared 5000, prompt 6000, out 1000): добавит (2000 хвост) + (5000-4000 префикс) = 3000 → итого 9000 <= 10000 (влезают вдвоём!).
+  // Запрос 3 (без общего префикса, prompt 2500, out 500 = 3000): не влезает (9000 + 3000 > 10000) → ждёт в очереди до завершения запроса 1.
+  const rows = [
+    { t: 0, prefix: 'sys', shared: 4000, prompt: 5000, out: 1000 },
+    { t: 0.1, prefix: 'sys', shared: 5000, prompt: 6000, out: 1000 },
+    { t: 0.2, prefix: 'other', shared: 0, prompt: 2500, out: 500 },
+  ];
+  const g = G([N('s', 'source', { timeout: 60 }, { trace: rows }), N('l', 'llm', { maxSeqs: 32, cacheK: 10, prefillTps: 1e6, decodeTps: 200, batchPenalty: 0, maxBatchedTokens: 2048 })], [['s', 'l']]);
+  const s = sim(g), r = s.R('l');
+  steps(s, 0.3);
+  assert.strictEqual(r.active.length, 2, 'два запроса с общим префиксом поместились по дедуплицированному KV');
+  assert.strictEqual(r.queue.length, 1, 'третий ждёт освобождения KV-памяти');
+  assert.strictEqual(r.kvPinned, 9000, 'kvPinned точно равен 5000 (max префикс) + 2000 + 2000');
+  // После завершения всех запросов kvPinned и pin полностью обнуляются, а закреплённый префикс попал в кэш
+  steps(s, 20);
+  assert.strictEqual(s.summary(75, true).ok, 3);
+  assert.strictEqual(r.kvPinned, 0);
+  assert.strictEqual(r.pin.size, 0);
+  assert(r.cache.has('Ps:sys'), 'префикс записался в кэш даже при высокой занятости KV');
+});
+
+ok('vLLM KV-пул: не зацикливается при evict со старейшим закреплённым префиксом; kv_oom не повторяется шлюзом; роутер и автоскейлер видят KV-нагрузку', () => {
+  // 1) evict при старейшем закреплённом ключе не зависает
+  const cache = require('../nodes/llm/cache.js');
+  const st = { cache: new Map(), cacheUsed: 0 };
+  const pin = new Map([['P1', { lens: [500], len: 500 }]]);
+  cache.put(st, 'P1', { len: 500, size: 500 }, 1000, pin);
+  cache.put(st, 'U2', { len: 0, size: 400 }, 1000, pin);
+  cache.evict(st, 500, null, pin);
+  assert(st.cache.has('P1') && !st.cache.has('U2') && st.cacheUsed === 500);
+  cache.evict(st, 0, null, pin); // все оставшиеся закреплены — должен завершиться
+  assert(st.cache.has('P1'));
+
+  // 2) kv_oom не повторяется шлюзом
+  const gOom = G([N('s', 'source', {}, { trace: [{ t: 0, prompt: 1500, out: 100, shared: 0, prefix: 'x' }] }), N('gw', 'gateway', { ms: 0, retries: 3 }), N('l', 'llm', { cacheK: 1 })], [['s', 'gw'], ['gw', 'l']]);
+  const sOom = steps(sim(gOom), 2);
+  assert.strictEqual(sOom.R('l').nIn, 1, 'шлюз не повторяет kv_oom');
+  assert.strictEqual(sOom.summary(75, true).errs.kv_oom, 1);
+
+  // 3) роутер переливает с KV-насыщенной ноды и будит спящую реплику при давлении по KV
+  const gRt = G([
+    N('s', 'source', { timeout: 60 }, { trace: [{ t: 0, prompt: 9600, out: 400, shared: 0, prefix: 'p1' }, { t: 0.1, prompt: 2000, out: 200, shared: 0, prefix: 'p2' }] }),
+    N('rt', 'router', { strategy: 'affinity', spill: true }),
+    N('l1', 'llm', { maxSeqs: 32, cacheK: 10, prefillTps: 1e6, decodeTps: 50, sleepAfter: 10, warmup: 0 }),
+    N('l2', 'llm', { maxSeqs: 32, cacheK: 10, prefillTps: 1e6, decodeTps: 50, sleepAfter: 10, warmup: 0 }),
+  ], [['s', 'rt'], ['rt', 'l1'], ['rt', 'l2']]);
+  const sRt = sim(gRt);
+  sRt.R('l2').asleep = true;
+  steps(sRt, 0.2);
+  assert(sRt.R('l1').kvPinned >= 9500 || sRt.R('l2').kvPinned > 0, 'первый запрос насытил KV');
+  assert.strictEqual(sRt.R('l2').asleep, false, 'автоскейлер разбудил вторую реплику из-за KV-давления');
+});
+
+ok('vLLM KV-пул: строгий FCFS не пускает короткий запрос в обход головы очереди; роутер с failover обходит kv_oom на узел с большим cacheK', () => {
+  // 1) FCFS: cacheK=10 (10 000 токенов). Запрос 1 занимает 7000; запрос 2 (5000) встаёт в голову очереди;
+  // запрос 3 (200) не должен проскочить вперёд запроса 2, хотя 7000 + 200 <= 10 000.
+  const fcfsRows = [
+    { t: 0, prompt: 6000, out: 1000, shared: 0, prefix: 'a' },
+    { t: 0.1, prompt: 4000, out: 1000, shared: 0, prefix: 'b' },
+    { t: 0.2, prompt: 100, out: 100, shared: 0, prefix: 'c' },
+  ];
+  const gFcfs = G([N('s', 'source', { timeout: 60 }, { trace: fcfsRows }), N('l', 'llm', { maxSeqs: 32, cacheK: 10, prefillTps: 1e6, decodeTps: 100, batchPenalty: 0 })], [['s', 'l']]);
+  const sFcfs = sim(gFcfs), rFcfs = sFcfs.R('l');
+  steps(sFcfs, 0.3);
+  assert.strictEqual(rFcfs.active.length, 1, 'короткий запрос не обогнал голову очереди');
+  assert.strictEqual(rFcfs.queue.length, 2, 'оба ожидающих стоят в очереди в порядке FCFS');
+  steps(sFcfs, 30);
+  assert.strictEqual(sFcfs.summary(75, true).ok, 3);
+
+  // 2) Гетерогенный пул: узел lSmall (cacheK=1) возвращает kv_oom на запрос в 2000 токенов,
+  // роутер с failover=true переводит его на lBig (cacheK=10), а при одном узле не повторяет.
+  const bigReq = [{ t: 0, prompt: 1500, out: 500, shared: 0, prefix: 'x' }];
+  const gFail = G([
+    N('s', 'source', { timeout: 60 }, { trace: bigReq }),
+    N('rt', 'router', { strategy: 'rr', failover: true, burst: false }),
+    N('lSmall', 'llm', { cacheK: 1, prefillTps: 1e6, decodeTps: 200 }),
+    N('lBig', 'llm', { cacheK: 10, prefillTps: 1e6, decodeTps: 200 }),
+  ], [['s', 'rt'], ['rt', 'lSmall'], ['rt', 'lBig']]);
+  const sFail = steps(sim(gFail), 5);
+  assert.strictEqual(sFail.R('lSmall').nIn, 1, 'малый узел получил одну попытку');
+  assert.strictEqual(sFail.R('lBig').nIn, 1, 'failover перенаправил kv_oom на крупный узел');
+  assert.strictEqual(sFail.summary(75, true).ok, 1, 'запрос выполнен после failover');
 });
 
 /* ---------- check: замечания к некорректному сценарию ---------- */

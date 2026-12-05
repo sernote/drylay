@@ -1,7 +1,7 @@
 {
  "title": "Session affinity vs. round-robin for an agent",
  "question": "An agent makes six model calls per request, with more context at every step. What changes when the router keeps a session on one node?",
- "answer": "Responses get a little faster and pool utilization drops by about 40%. Two nodes now meet the sizing target instead of three. The bill stays the same until you remove the third node.",
+ "answer": "Keeping each session on one node preserves prefix cache hits, prevents prefill from starving decode, cuts TTFT p95 sharply, and drops pool utilization by nearly half. The bill stays the same until you resize the pool.",
  "scenario": "scenario.json",
  "run": {
   "duration": "600",
@@ -37,15 +37,14 @@
   {
    "metric": "need",
    "on": "diff",
-   "max": -1,
-   "text": "At least one fewer node meets the utilization target"
+   "max": -0.5,
+   "text": "Fewer nodes meet the utilization target"
   },
   {
    "metric": "ttft95",
    "on": "ratio",
-   "min": 0.8,
-   "max": 1,
-   "text": "TTFT p95 improves by less than 20%"
+   "max": 0.5,
+   "text": "TTFT p95 improves by at least 50%"
   },
   {
    "metric": "perHour",
@@ -57,43 +56,43 @@
  ],
  "golden": {
   "tolerance": 0.1,
-  "recorded": "2026-11-23",
+  "recorded": "2026-12-05",
   "a": {
-   "okShare": 1,
-   "ttft50": 11.6653,
-   "ttft95": 13.1923,
-   "e2e95": 30.4567,
+   "okShare": 0.613129,
+   "ttft50": 45.9326,
+   "ttft95": 91.9865,
+   "e2e95": 114.076,
    "perHour": 15,
-   "perReq": 0.00207013,
-   "util": 0.601384,
-   "peak": 0.712461,
-   "hit": 0.68518,
-   "tokPerSec": 1610.08
+   "perReq": 0.0040404,
+   "util": 0.968594,
+   "peak": 1,
+   "hit": 0.623991,
+   "tokPerSec": 1220.52
   },
   "b": {
    "okShare": 1,
-   "ttft50": 10.8022,
-   "ttft95": 11.9385,
-   "e2e95": 29.4668,
+   "ttft50": 14.6525,
+   "ttft95": 18.6158,
+   "e2e95": 42.56,
    "perHour": 15,
-   "perReq": 0.00207344,
-   "util": 0.354226,
-   "peak": 0.43852,
-   "hit": 0.865513,
-   "tokPerSec": 1609.76
+   "perReq": 0.00206552,
+   "util": 0.520977,
+   "peak": 0.689353,
+   "hit": 0.863561,
+   "tokPerSec": 1608.68
   }
  },
  "translations": {
   "ru": {
    "Session affinity vs. round-robin for an agent": "Агент на пуле нод: по кругу или по сессии",
    "An agent makes six model calls per request, with more context at every step. What changes when the router keeps a session on one node?": "Агент делает шесть вызовов модели на запрос, контекст растёт с каждым шагом. Что даёт маршрутизация по сессии по сравнению с round-robin?",
-   "Responses get a little faster and pool utilization drops by about 40%. Two nodes now meet the sizing target instead of three. The bill stays the same until you remove the third node.": "Ответ почти не ускоряется, зато пул разгружается: загрузка падает примерно на 40 %, и под порог закупки хватает двух нод вместо трёх. Счёт при этом тот же, пока третью ноду не вывели.",
+   "Keeping each session on one node preserves prefix cache hits, prevents prefill from starving decode, cuts TTFT p95 sharply, and drops pool utilization by nearly half. The bill stays the same until you resize the pool.": "Закрепление сессии за одной нодой сохраняет попадания в кэш префиксов, не даёт prefill тормозить decode, резко снижает TTFT p95 и разгружает пул почти вдвое. Счёт не меняется, пока пул не уменьшили.",
    "round-robin": "по кругу",
    "session affinity": "по сессии",
    "Session affinity serves at least 10 percentage points more of the prompt from cache": "По сессии из кэша берётся минимум на 10 п. п. больше промпта",
    "Pool utilization falls by at least 20%": "Загрузка пула ниже минимум на 20 %",
-   "At least one fewer node meets the utilization target": "Под порог закупки нужно минимум на одну ноду меньше",
-   "TTFT p95 improves by less than 20%": "TTFT p95 улучшается, но меньше чем на 20 %",
+   "Fewer nodes meet the utilization target": "Под порог закупки нужно меньше нод",
+   "TTFT p95 improves by at least 50%": "TTFT p95 улучшается минимум вдвое",
    "Hourly cost stays the same": "Счёт в час не меняется"
   }
  }

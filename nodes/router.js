@@ -64,7 +64,7 @@ function cascade(ctx, node, state, req, finish) {
   ctx.callEdge(small, req, (ok, err) => {
     if (req.dead) return finish(ok, err);
     if (ok && ctx.random() >= p.escalatePct / 100) return finish(true);
-    if (!ok && (!p.failover || noRetry(err))) return finish(false, err);
+    if (!ok && (!p.failover || (noRetry(err) && err !== 'kv_oom'))) return finish(false, err);
     if (ok) state.cEsc++;
     req.tpot = tp0;                       // the big model gives the answer: the small model's generation does not count
     ctx.callEdge(big, req, finish);
@@ -120,7 +120,7 @@ function onRequest(ctx, node, state, req, finish) {
     const e = pick(); if (!e) return finish(false, lastErr);
     tried.add(e.id);
     ctx.callEdge(e, req, (ok, err) => {
-      if (ok || req.dead || !p.failover || noRetry(err)) return finish(ok, err);
+      if (ok || req.dead || !p.failover || (noRetry(err) && err !== 'kv_oom')) return finish(ok, err);
       lastErr = err; req.tpot = tp0; go();   // failover: the failed attempt's generation does not count
     });
   };

@@ -97,22 +97,22 @@ test('every bundled case prints changes that agree with its printed values', () 
   }
 });
 
-test('the headline case prints the mean node count, the small cache share and its claims in % and percentage points', () => {
+test('the headline case prints the node count, the small cache share and its claims in % and percentage points', () => {
   const text = caseRun('timestamp-in-prompt'), table = new Map(rows(text, 'Metric').map(([label, ...rest]) => [label, rest]));
-  assert.deepEqual(table.get('Nodes needed at target utilization'), ['3.0', '3.8', '+26.7 %']);
-  assert.deepEqual(table.get('Prompt served from cache, %'), ['69.9', '0.0030', '-99.996 %']);
-  assert.deepEqual(table.get('Successful, %'), ['99.99', '99.99', '-0.00001 %']);
+  assert.deepEqual(table.get('Nodes needed at target utilization'), ['3', '≥ 4', '+33.3 %']);
+  assert.deepEqual(table.get('Prompt served from cache, %'), ['69.8', '0.0', '-100.0 %']);
+  assert.deepEqual(table.get('Successful, %'), ['99.99', '99.61', '-0.4 %']);
   assert.deepEqual(table.get('$ per hour'), ['15.00', '15.00', '0.0 %']);
-  assert.match(text, /^- pass: At most 0\.01 % of prompt tokens come from cache \(B = 0\.003 %, requires ≤ 0\.01 %\)$/m);
-  assert.match(text, /^- pass: Peak pool load rises by at least 5 percentage points \(B − A = 9\.73 pp, requires ≥ 5 pp\)$/m);
-  assert.match(text, /^- pass: Requests still succeed, so error rates do not reveal the problem \(B = 99\.99 %, requires ≥ 99 %\)$/m);
-  assert.match(text, /^- pass: TTFT p95 is at least three times worse \(B\/A = 9\.0865, requires ≥ 3\)$/m);
+  assert.match(text, /^- pass: At most 0\.01 % of prompt tokens come from cache \(B = 0 %, requires ≤ 0\.01 %\)$/m);
+  assert.match(text, /^- pass: Peak pool load rises by at least 5 percentage points \(B − A = 43\.52 pp, requires ≥ 5 pp\)$/m);
+  assert.match(text, /^- pass: Requests still succeed, so error rates do not reveal the problem \(B = 99\.61 %, requires ≥ 99 %\)$/m);
+  assert.match(text, /^- pass: TTFT p95 is at least three times worse \(B\/A = 10\.5422, requires ≥ 3\)$/m);
   assert.match(text, /relative change of the means over seeds/);
 });
 
 test('the Russian report writes percentage points as п. п.', () => {
   const text = caseRun('timestamp-in-prompt', 'ru');
-  assert.match(text, /\(B − A = 9\.73 п\. п\., нужно ≥ 5 п\. п\.\)/);
+  assert.match(text, /\(B − A = 43\.52 п\. п\., нужно ≥ 5 п\. п\.\)/);
   assert.doesNotMatch(text, /-0\.0 %/);
 });
 

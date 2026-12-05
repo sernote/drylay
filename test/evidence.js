@@ -50,7 +50,7 @@ test('calibrate applies GuideLLM streaming decode and single-request cache-miss 
   const r = run(['calibrate', '--obs', obs, '--apply', path.join(repo, 'scenarios', 'gateway.json'), '-o', out, '--json']);
   assert.equal(r.code, 0, r.err);
   const { fitted } = JSON.parse(r.out);
-  assert.deepEqual(fitted, { decodeTps: 50, batchPenalty: 10, decodePoints: 3, decodeR2: 1,
+  assert.deepEqual(fitted, { decodeTps: 50, batchPenalty: 10, maxBatchedTokens: 0, decodePoints: 3, decodeR2: 1,
     prefillTps: 10000, fixedTtftMs: 20, prefillR2: 1, prefillPoints: 2 });
   const g = scenario(out);
   assert.equal(g.basis, 'calibrated');
@@ -65,7 +65,7 @@ test('GuideLLM with only isolated decode rows estimates baseline and leaves the 
 
 test('GuideLLM fit quality describes the nonnegative slowdown the simulator can apply', () => {
   const r = fitNode({ benchmarks: [benchmark(1, 1, 40), benchmark(2, 2, 20)] });
-  assert.deepEqual(r.fitted, { decodeTps: 33.33, batchPenalty: 0, decodeR2: 0, decodePoints: 2 });
+  assert.deepEqual(r.fitted, { decodeTps: 33.33, batchPenalty: 0, maxBatchedTokens: 0, decodeR2: 0, decodePoints: 2 });
   assert.ok(r.diagnostics.some((d) => d.code === 'decode_poor_fit'));
 });
 
@@ -105,15 +105,18 @@ test('GuideLLM fails before --apply when the schema version or fitted speed is u
 
 test('fitting the example node returns parameters, ordered overrides and diagnostics', () => {
   const r = fitNode(example('observed-node.json'));
-  assert.deepEqual(r.fitted, { decodeTps: 65.98, batchPenalty: 2.599, decodeR2: 0.9999108571568409, decodePoints: 4,
+  assert.deepEqual(r.fitted, { decodeTps: 65.98, batchPenalty: 2.599, maxBatchedTokens: 0, decodeR2: 0.9999108571568409, decodePoints: 4,
     prefillTps: 16652, fixedTtftMs: 31.5, prefillR2: 0.9999893018146129, prefillPoints: 3, maxSeqs: 32, costHour: 5 });
-  assert.deepEqual(r.sets, [['decodeTps', 65.98], ['batchPenalty', 2.599], ['prefillTps', 16652], ['maxSeqs', 32], ['costHour', 5]]);
+  assert.deepEqual(r.sets, [['decodeTps', 65.98], ['batchPenalty', 2.599], ['maxBatchedTokens', 0], ['prefillTps', 16652], ['maxSeqs', 32], ['costHour', 5]]);
   assert.deepEqual(r.diagnostics.map((d) => d.code), ['decode_fit', 'prefill_fit', 'fixed_ttft']);
 });
 
 test('few or scattered measurements are diagnosed, unusable ones are input errors', () => {
   const two = fitNode({ decode: [{ concurrency: 2, tok_per_sec: 50 }] });
   assert.deepEqual(two.diagnostics.map((d) => d.code), ['decode_fit', 'decode_few_points']);
+  assert.equal(two.fitted.maxBatchedTokens, 0);
+  const one = fitNode({ decode: [{ concurrency: 1, tok_per_sec: 50 }] });
+  assert.equal(one.fitted.maxBatchedTokens, undefined);
   const noisy = fitNode({ prefill: [{ uncached_tokens: 10, ttft_ms: 5 }, { uncached_tokens: 20, ttft_ms: 50 }, { uncached_tokens: 30, ttft_ms: 6 }, { uncached_tokens: 40, ttft_ms: 60 }] });
   assert.deepEqual(noisy.diagnostics.map((d) => d.code), ['prefill_fit', 'fixed_ttft', 'prefill_poor_fit']);
   assert.throws(() => fitNode({ decode: [{ concurrency: 0, tpot_ms: 10 }] }), inputError('decode_points'));
@@ -151,7 +154,7 @@ const DECODE_OVERFLOW = { decode: [{ concurrency: 1, tpot_ms: 1e-320 }, { concur
 test('a fit that overflows to a non-finite model field confirms no node, while finite fields are still compared', () => {
   const g = scenario(path.join(repo, 'scenarios', 'gateway.json')), n = g.nodes.find((x) => x.type === 'llm');
   assert.deepEqual(fitNode(PREFILL_OVERFLOW).sets, [['prefillTps', Infinity]]);
-  assert.deepEqual(fitNode(DECODE_OVERFLOW).sets, [['decodeTps', Infinity], ['batchPenalty', 0]]);
+  assert.deepEqual(fitNode(DECODE_OVERFLOW).sets, [['decodeTps', Infinity], ['batchPenalty', 0], ['maxBatchedTokens', 0]]);
   assert.deepEqual(calibrationProof(g, '@llm', fitNode(PREFILL_OVERFLOW).sets), [{ code: 'calibration_overflow', key: 'prefillTps', fitted: Infinity }]);
   for (const v of [Infinity, -Infinity, NaN])
     assert.deepEqual(calibrationProof(g, n.name, [['decodeTps', v], ['batchPenalty', n.p.batchPenalty]]), [{ code: 'calibration_overflow', key: 'decodeTps', fitted: v }], String(v));
@@ -219,7 +222,7 @@ test('the mark is refused for overrides first, then an idle window, then the err
 const WARMUP = 10, INTERVAL = 300;
 // Two LLM replicas behind round robin. Ten long requests arrive during warmup and keep both replicas at 5 in flight.
 function replicaGraph(basis = 'calibrated') {
-  const trace = Array.from({ length: 10 }, (_, i) => ({ t: 0.1 * (i + 1), prompt: 10, out: 100000, prefix: i }));
+  const trace = Array.from({ length: 10 }, (_, i) => ({ t: 0.1 * (i + 1), prompt: 10, out: 2000, prefix: i }));
   const llm = (id, i) => ({ id, type: 'llm', name: 'LLM-' + (i + 1), x: 400, y: 100 * i, p: { maxSeqs: 32, queueMax: 64, decodeTps: 1, batchPenalty: 0, warmup: 0, sleepAfter: 0, prefillTps: 12000 } });
   const doc = { dir: 'h', basis, cfg: { thr: 75 }, edges: [{ from: 'src', to: 'rt' }, { from: 'rt', to: 'a' }, { from: 'rt', to: 'b' }],
     nodes: [{ id: 'src', type: 'source', name: 'Client', x: 0, y: 0, p: { rps: 0, timeout: 1800 }, trace },
@@ -333,14 +336,14 @@ test('B runs in the window of A with its own events; claims and the baseline are
     run: { duration: 120, warmup: 5, seed: 3, seeds: 2 },
     a: { set: [], events: [{ t: 30, do: 'kill', node: 'LLM-2' }] },
     b: { set: ['traffic=1.5', '@llm.decodeTps=40'], events: [{ t: 20, do: 'slow', node: 'LLM-1', sec: 10 }] } }));
-  assert.deepEqual([r.a.mean.arr, r.b.mean.arr, r.a.mean.okShare, r.b.mean.tpot50], [980.5, 1439, 1, 40.5]);
+  assert.deepEqual([r.a.mean.arr, r.b.mean.arr, r.a.mean.okShare, r.b.mean.tpot50], [980.5, 1439, 0.8819073447249297, 49.55235633284414]);
   assert.deepEqual([r.duration, r.warmup, r.b.duration, r.b.warmup], [120, 5, 120, 5]);
   assert.deepEqual(r.claims.map((q) => [q.metric, q.on, q.ok]), [['ttft95', 'ratio', false], ['okShare', 'diff', false], ['perHour', 'b', true], ['tpot95', 'a', false]]);
-  near(r.claims[0].value, 5.02255217494766, 1e-12, 'ratio claim');
-  assert.equal(r.claims[3].value, 27);
+  near(r.claims[0].value, 1.4607793562417364, 1e-12, 'ratio claim');
+  near(r.claims[3].value, 39.04460182092878, 1e-12, 'tpot95 claim');
   assert.deepEqual(Object.keys(r.claims[3]), ['metric', 'max', 'on', 'value', 'ok']);
   assert.equal(r.goldOk, false);
-  assert.deepEqual(r.gold.map((x) => [x.side, x.metric, x.want]), [['a', 'ttft95', 0.2], ['a', 'perHour', 1], ['b', 'hit', 0.5]]);
+  assert.deepEqual(r.gold.map((x) => [x.side, x.metric, x.want]), [['a', 'okShare', 1], ['a', 'ttft95', 0.2], ['a', 'perHour', 1], ['b', 'hit', 0.5]]);
   assert.deepEqual([r.basis, r.proof, r.fact, r.ok], ['assumed', [], null, false]);
 });
 

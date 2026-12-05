@@ -144,7 +144,7 @@ export const checks = [
       await setLanguage(page, language);
       await page.locator('[data-sp="16"]').click();
       await page.locator('#run').click();
-      await page.waitForFunction(() => window.__drylay.sim.t >= 20);
+      await page.waitForFunction(() => window.__drylay.sim.t >= 25);
       await page.locator('#run').click();
       await frame(page);
       // Samples come once a simulated second; the chart shows the run so far, from 0 to now, across its width.

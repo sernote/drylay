@@ -10,17 +10,25 @@ function touch(state, key) {
   return e;
 }
 
-// Puts an entry and evicts the oldest ones beyond cap tokens. An entry that does not fit does not erase the one
-// already under its key.
-function put(state, key, e, cap) {
+// Evicts the oldest unpinned entries until cacheUsed <= cap. Single-pass iteration guarantees termination even when
+// every remaining entry is pinned.
+function evict(state, cap, keep, pin) {
+  if (state.cacheUsed <= cap) return;
+  for (const k of state.cache.keys()) {
+    if (state.cacheUsed <= cap) break;
+    if (k === keep || (pin && pin.has(k))) continue;
+    state.cacheUsed -= state.cache.get(k).size; state.cache.delete(k);
+  }
+}
+
+// Puts an entry and evicts the oldest unpinned ones beyond cap tokens. An entry that does not fit does not erase the
+// one already under its key.
+function put(state, key, e, cap, pin) {
   if (!(e.size > 0) || e.size > cap) return;
   const old = state.cache.get(key);
   if (old) { state.cacheUsed -= old.size; state.cache.delete(key); }
   state.cache.set(key, e); state.cacheUsed += e.size;
-  while (state.cacheUsed > cap) {
-    const k = state.cache.keys().next().value; if (k === key) break;
-    state.cacheUsed -= state.cache.get(k).size; state.cache.delete(k);
-  }
+  evict(state, cap, key, pin);
 }
 
 // The tokens of a request's session that the cache holds. The session context lies either as a tail on top of the
@@ -39,4 +47,4 @@ function sessionHit(state, req, pk) {
   return hit;
 }
 
-module.exports = { touch, put, sessionHit };
+module.exports = { touch, put, evict, sessionHit };

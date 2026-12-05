@@ -1,7 +1,7 @@
 {
  "title": "An agent with too little prefix cache",
  "question": "An agent uses three nodes with session affinity. What happens if each node's prefix cache shrinks from 400,000 to 20,000 tokens?",
- "answer": "The pool can no longer keep up. The cached share of the prompt roughly halves, utilization more than doubles, and some requests time out. Caching a session tail helps only while the preceding common prefix is available.",
+ "answer": "The pool can no longer keep up. Active agent contexts fill the 20,000-token KV cache pool, concurrency stalls, cached prompt share drops steeply, output throughput collapses by more than half, and most requests time out.",
  "scenario": "scenario.json",
  "run": {
   "duration": "600",
@@ -41,51 +41,51 @@
    "text": "The cached share of the prompt falls by at least 25 percentage points"
   },
   {
-   "metric": "util",
+   "metric": "tokPerSec",
    "on": "ratio",
-   "min": 2,
-   "text": "Pool utilization at least doubles"
+   "max": 0.5,
+   "text": "Output throughput falls by at least half"
   }
  ],
  "golden": {
   "tolerance": 0.1,
-  "recorded": "2026-11-30",
+  "recorded": "2026-12-05",
   "a": {
    "okShare": 1,
-   "ttft50": 10.8066,
-   "ttft95": 11.9346,
-   "e2e95": 28.99,
+   "ttft50": 14.6525,
+   "ttft95": 18.6158,
+   "e2e95": 42.56,
    "perHour": 15,
-   "perReq": 0.00207414,
-   "util": 0.354283,
-   "peak": 0.438905,
-   "hit": 0.865501,
-   "tokPerSec": 1608.29
+   "perReq": 0.00206552,
+   "util": 0.520977,
+   "peak": 0.689353,
+   "hit": 0.863561,
+   "tokPerSec": 1608.68
   },
   "b": {
-   "okShare": 0.818927,
-   "ttft50": 24.3656,
-   "ttft95": 62.6077,
-   "e2e95": 73.874,
+   "okShare": 0.0119538,
+   "ttft50": 76.632,
+   "ttft95": 104.404,
+   "e2e95": 111.972,
    "perHour": 15,
-   "perReq": 0.00302472,
-   "util": 0.923526,
-   "peak": 0.990932,
-   "hit": 0.468189,
-   "tokPerSec": 1399.78
+   "perReq": 0.200245,
+   "util": 0.456953,
+   "peak": 0.478677,
+   "hit": 0.311289,
+   "tokPerSec": 413.238
   }
  },
  "translations": {
   "ru": {
    "An agent with too little prefix cache": "Агенту мало кэша префиксов",
    "An agent uses three nodes with session affinity. What happens if each node's prefix cache shrinks from 400,000 to 20,000 tokens?": "Агент на трёх нодах с маршрутизацией по сессии. Что будет, если урезать кэш префиксов каждой ноды с 400 до 20 тыс. токенов?",
-   "The pool can no longer keep up. The cached share of the prompt roughly halves, utilization more than doubles, and some requests time out. Caching a session tail helps only while the preceding common prefix is available.": "Пул перестаёт справляться: из кэша берётся вдвое меньше промпта, загрузка подскакивает больше чем вдвое, и заметная доля запросов не дожидается ответа. Хвост сессии без общего префикса перед ним ничего не ускоряет.",
+   "The pool can no longer keep up. Active agent contexts fill the 20,000-token KV cache pool, concurrency stalls, cached prompt share drops steeply, output throughput collapses by more than half, and most requests time out.": "Пул перестаёт справляться: активные контексты агента забивают KV-пул на 20 тыс. токенов, параллельность упирается в память, доля кэша и скорость генерации падают больше чем вдвое, а большинство запросов истекает по таймауту.",
    "400k-token cache": "кэш 400 тыс.",
    "20k-token cache": "кэш 20 тыс.",
    "All requests succeed with the larger cache": "С большим кэшем все запросы успешны",
    "More than 5% of requests fail or time out with the smaller cache": "С малым кэшем отказов и таймаутов больше 5 %",
    "The cached share of the prompt falls by at least 25 percentage points": "Из кэша берётся минимум на 25 п. п. меньше промпта",
-   "Pool utilization at least doubles": "Загрузка пула вырастает минимум вдвое"
+   "Output throughput falls by at least half": "Скорость генерации падает минимум вдвое"
   }
  }
 }

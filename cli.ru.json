@@ -76,6 +76,7 @@
   "gateway rate limit (429)": "лимит шлюза (429)",
   "external API rate limit (429)": "лимит внешнего API (429)",
   "queue full": "очередь полна",
+  "KV cache full": "не хватает KV-памяти",
   "timeout": "таймаут",
   "node down": "узел лежит",
   "no upstream": "некуда слать",

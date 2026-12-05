@@ -20,7 +20,7 @@ function runOne(cli, file, sets, o, seed) {
 function capacityTask(cli, fixtures) {
   const file = path.join(fixtures, 'capacity', 'platform.json');
   const window = { duration: 600, warmup: 0, seeds: [1, 2, 3], traffic: 2 }, slo = { ttft95Max: 1.5, okShareMin: 0.995 };
-  const sizes = [1, 2, 3, 4, 5].map((nodes) => {
+  const sizes = [1, 2, 3, 4, 5, 6].map((nodes) => {
     const seeds = window.seeds.map((seed) => {
       const m = runOne(cli, file, ['traffic=2', `pool:@llm=${nodes}`], window, seed);
       const violated = [!(m.ttft95 != null && m.ttft95 <= slo.ttft95Max) && 'ttft95', !(m.okShare != null && m.okShare >= slo.okShareMin) && 'okShare'].filter(Boolean);

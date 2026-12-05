@@ -14,6 +14,8 @@ function createInspector(ctx) {
   const { session, diagram } = ctx;
   const insp = document.querySelector('#insp');
   const nodeById = (id) => session.graph.nodes.find((n) => n.id === id);
+  let advOpen = false;
+  insp.addEventListener('toggle', (ev) => { if (ev.target.classList && ev.target.classList.contains('adv')) advOpen = ev.target.open; }, true);
 
   function render() {
     const sel = ctx.selected();
@@ -28,11 +30,14 @@ function createInspector(ctx) {
     }
     const n = nodeById(sel.id); if (!n) { ctx.forget(); return render(); }
     const T = TYPES[n.type];
-    const fields = T.fields.map((f) => {
+    const renderGroup = (list) => list.map((f) => {
+      if (f.showIf && !f.showIf(n.p)) return '';
       const head = f.g ? `<h3>${esc(f.g)}</h3>` : '';
-      if (f.showIf && !f.showIf(n.p)) return head;
       return head + field(f, n.p);
     }).join('');
+    const primaryFields = renderGroup(T.fields.filter((f) => !f.advanced));
+    const advFields = renderGroup(T.fields.filter((f) => f.advanced));
+    const fields = primaryFields + (advFields ? `<details class="adv"${advOpen ? ' open' : ''}><summary>${tr('Advanced settings', 'Расширенные настройки')}</summary><div class="fields">${advFields}</div></details>` : '');
     function field(f) {
       if (f.ref !== undefined) {
         // The node's own destinations by name. A stored ID that is no longer one of them stays selected as missing:
@@ -88,7 +93,7 @@ function createInspector(ctx) {
       rows.push(['<i class="sw pre"></i>prefill', num(r.pre)], [tr('Queue', 'Очередь'), message('{0} of {1}', '{0} из {1}', num(r.queued), num(n.p.queueMax))]);
       if (r.batchQueued) rows.push([tr('Queued batch requests', 'Пакетных ждёт'), num(r.batchQueued)]);
       rows.push([tr('Slots occupied', 'Слоты заняты'), pct(Math.min(1, r.eSlot))], [tr('Prefill utilization', 'Prefill занят'), pct(Math.min(1, r.ePre))], [tr('Generation', 'Генерация'), num(r.tokRate) + tr(' tok/s', ' ток/с')],
-        [tr('Cached prompt share', 'Промпт из кэша'), pct(r.sPrompt > 1 ? r.sCached / r.sPrompt : null)], [tr('Cache occupancy', 'Кэш заполнен'), pct(n.p.cacheK > 0 ? r.cacheUsed / (n.p.cacheK * 1000) : null)], [tr('Cost', 'Потрачено'), usd(r.cost)]);
+        [tr('Cached prompt share', 'Промпт из кэша'), pct(r.sPrompt > 1 ? r.sCached / r.sPrompt : null)], [tr('KV cache used', 'KV-память занята'), pct(n.p.cacheK > 0 ? r.kvUsed / (n.p.cacheK * 1000) : null)], [tr('Cost', 'Потрачено'), usd(r.cost)]);
     } else if (k === 'api') rows.push([tr('In flight', 'В работе'), num(r.busy)], [tr('Generation', 'Генерация'), num(r.tokRate) + tr(' tok/s', ' ток/с')], [tr('Cached prompt share', 'Промпт из кэша'), pct(r.sPrompt > 1 ? r.sCached / r.sPrompt : null)], [tr('Cost', 'Потрачено'), usd(r.cost)]);
     else if (k === 'classifier') rows.push([tr('Resolved by classifier', 'Решил сам'), pct(r.sLook > 0 ? r.sHit / r.sLook : null)], [tr('Cost', 'Потрачено'), usd(r.cost)]);
     else if (k === 'service') { rows.push([tr('Workers busy', 'Занято потоков'), message('{0} of {1}', '{0} из {1}', num(r.busy), num(n.p.conc))], [tr('Queue', 'Очередь'), num(r.queued)]); if (n.p.costHour > 0) rows.push([tr('Cost', 'Потрачено'), usd(r.cost)]); }

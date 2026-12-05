@@ -94,8 +94,9 @@ Optional: `prefix` (system prompt ID), `shared` (number of leading prompt tokens
 | `queueMax` | Queue capacity, requests | 64 | min 0 |
 | `prefillTps` | Prefill throughput, tokens/s | 12000 | min 1 |
 | `decodeTps` | Decode throughput per request, tokens/s | 60 | min 0.1 |
-| `batchPenalty` | Decode slowdown per additional request in batch, % | 2 | min 0 |
-| `cacheK` | Prefix cache, thousands of tokens | 400 | min 0 |
+| `batchPenalty` | Decode slowdown per additional request in batch, % | 2 | min 0 max 1000 |
+| `maxBatchedTokens` | Token budget per step (0 to disable) | 2048 | min 0 max 65536 |
+| `cacheK` | KV cache, thousands of tokens | 400 | min 0 |
 | `warmup` | Model load time, s | 30 | min 0 |
 | `costHour` | Hourly cost, $ | 5 | min 0 |
 | `billing` | Billing model | hour | `hour` — Rented (billed while awake); `own` — Owned (billed continuously) |

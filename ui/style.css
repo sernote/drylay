@@ -236,6 +236,9 @@ table.ab td.good { color: var(--ok); } table.ab td.bad { color: var(--bad); }
 .btn:disabled { opacity: .5; cursor: default; }
 details.how { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
 details.how summary { cursor: pointer; font-size: 13px; color: var(--ink-2); }
+details.adv { grid-column: 1 / -1; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+details.adv summary { cursor: pointer; font-size: 13px; color: var(--ink-2); }
+details.adv > .fields { margin-top: 4px; }
 .row { display: flex; flex-wrap: wrap; gap: 6px; }
 .row .btn { padding: 5px 9px; min-height: 32px; font-size: 13px; }
 .actions { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }

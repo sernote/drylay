@@ -733,11 +733,11 @@ test('the retry classification is read-only: limits exports two functions and ke
   assert.deepEqual(Object.keys(limits).sort(), ['noRetry', 'takeToken']);
   assert.ok(Object.isFrozen(limits));
   assert.ok(Object.values(limits).every((v) => typeof v === 'function'));
-  const errors = ['429', 'blocked', 'timeout', 'api_429', 'down', 'queue_full', 'no_upstream', 'prompt_limit', undefined];
-  assert.deepEqual(errors.map(limits.noRetry), [true, true, true, false, false, false, false, false, false]);
+  const errors = ['429', 'blocked', 'timeout', 'kv_oom', 'api_429', 'down', 'queue_full', 'no_upstream', 'prompt_limit', undefined];
+  assert.deepEqual(errors.map(limits.noRetry), [true, true, true, true, false, false, false, false, false, false]);
   assert.throws(() => { limits.noRetry = () => true; }, TypeError);
   assert.throws(() => { limits.NORETRY = new Set(); }, TypeError);
-  assert.deepEqual(errors.map(require('../core/limits.js').noRetry), [true, true, true, false, false, false, false, false, false]);
+  assert.deepEqual(errors.map(require('../core/limits.js').noRetry), [true, true, true, true, false, false, false, false, false, false]);
 });
 
 /* ---------- the router and the agent ---------- */
@@ -1018,29 +1018,29 @@ function llmPool(registry) {
     llm: { o: state('o'), h: state('h') }, next: [sim.rand(), sim.statRand(), sim.tpotRand()], nextId: sim.nextId,
   };
 }
-// Recorded on 1292c47.
+// Recorded with vLLM chunked prefill (maxBatchedTokens=2048) and unified FCFS KV cache pool.
 const LLM_POOL = {
   summary: {
-    T: 54.999999999996696, arr: 494, ok: 498, fail: 0, okShare: 1, cost: 0.5761403503914871, perHour: 37.711004752899605, perYear: 330348.40163540054, perReq: 0.001156908334119452, perMTok: 20.873855550891996,
-    ttft50: 0.24246904838673622, ttft95: 0.5511666666665604, e2e50: 1.2796013698318802, e2e95: 3.5400823716153056, tpot50: 20, tpot95: 26.48947544829898, tokPerSec: 501.8372898331201, errs: {},
-    util: 0.7266866052167613, bind: 'slot', peak: 0.8521811868686406, peakBy: 'slot', nLlm: 2, need: 3, needAtLeast: false, shed: 0, hit: 0.5591088129909675, tokOut: 27601.050940819947,
-    nOwn: 1, ownIdleDay: 6.778909090907725, even: { u: 4.35402726302623, apiCall: 0.00009507586886830793, ownCall: 0.0005696581196581157, apiName: 'x', nApi: 2 },
-    bArr: 105, bOk: 106, bFail: 0, bWait: 1.1542543308501625,
+    T: 54.999999999996696, arr: 494, ok: 495, fail: 1, okShare: 0.9979838709677419, cost: 0.588861161811207, perHour: 38.54363968219041, perYear: 337642.283615988, perReq: 0.001189618508709509, perMTok: 21.436562573351356,
+    ttft50: 0.2483694060167423, ttft95: 0.489144255682298, e2e50: 1.3382951018207265, e2e95: 3.4499999999993136, tpot50: 20, tpot95: 32.94000967585873, tokPerSec: 499.45351740749624, errs: { timeout: 1 },
+    util: 0.737201365187766, bind: 'slot', peak: 0.8538317700817188, peakBy: 'slot', nLlm: 2, need: 3, needAtLeast: false, shed: 0, hit: 0.559917333837589, tokOut: 27469.94345741064,
+    nOwn: 1, ownIdleDay: 6.533454545453275, even: { u: 4.657235593953514, apiCall: 0.00009730151069584428, ownCall: 0.0006146978021977959, apiName: 'x', nApi: 2 },
+    bArr: 105, bOk: 102, bFail: 0, bWait: 1.2471678838960947,
   },
   report: [
-    ['x', 0, 0, 0, null, null, null, null, null, null], ['s', 6.4181818181822035, 0, 0, null, null, null, null, null, null], ['t', 0.6545454545454938, 0, 0, null, null, null, null, null, null],
-    ['b', 1.9090909090910237, 0, 0, null, null, null, null, null, null], ['r', 8.98181818181872, 0, 0, null, null, null, null, null, null],
-    ['o', 1.5090909090909999, 0.04819277108433735, 0.04583333333333073, 0.7175454545455114, 0.7175454545455114, 0.22044545454546033, 'slot', 0.4033817479933972, null],
-    ['h', 2.0363636363637587, 0, 0.06525000000000182, 0.7373882503193313, 0.7373882503193313, 0.12627713920817416, 'slot', 0.527289676066185, 0.8541818181818553],
-    ['a', 5.50909090909124, 0, 0.46505701705815455, null, null, null, null, 0.6142690891702185, null],
+    ['x', 0, 0, 0, null, null, null, null, null, null], ['s', 6.4181818181822035, 0.0028328611898017, 0, null, null, null, null, null, null], ['t', 0.6545454545454938, 0, 0, null, null, null, null, null, null],
+    ['b', 1.9090909090910237, 0, 0, null, null, null, null, null, null], ['r', 8.98181818181872, 0.0020242914979757085, 0, null, null, null, null, null, null],
+    ['o', 1.4181818181819035, 0.05128205128205128, 0.04583333333333073, 0.7277727272727802, 0.7277727272727802, 0.2194175713578695, 'slot', 0.38926373745007015, null],
+    ['h', 1.9272727272728432, 0, 0.06604166666666814, 0.748107255520557, 0.748107255520557, 0.11925516999649742, 'slot', 0.5174348100502798, 0.8645454545454903],
+    ['a', 5.690909090909432, 0, 0.47698616181120806, null, null, null, null, 0.6194230539992848, null],
   ],
-  snapshot: { n: 141, ok: 141, okShare: 1, errs: {}, ttft50: 0.23376507048890716, ttft95: 0.49291711995370235, e2e50: 1.298672033463916, e2e95: 3.759999999999252, rps: 12.6, tok: 748.1019090194939, hit: 0.6034351648521008 },
-  peak: { v: 0.8521811868686406, by: 'slot', t: 24.000000000000952 }, ring: 55, hist: [59, { t: 59.00999999999683, rps: 11, ttft95: 0.49291711995370235, failShare: 0 }],
+  snapshot: { n: 139, ok: 138, okShare: 0.9928057553956835, errs: { timeout: 1 }, ttft50: 0.24470773325850104, ttft95: 0.5022814305479102, e2e50: 1.389988331635628, e2e95: 3.5199999999992997, rps: 12.6, tok: 753.1508565900815, hit: 0.5999578300585675 },
+  peak: { v: 0.8538317700817188, by: 'slot', t: 25.00000000000111 }, ring: 55, hist: [59, { t: 59.00999999999683, rps: 11, ttft95: 0.5022814305479102, failShare: 0.08333333333333333 }],
   llm: {
-    o: { slotT: 39.465000000001424, preT: 12.124499999999795, paidT: 54.99999999999763, cost: 0.04583333333333073, pausedT: 2.010000000000001, cacheUsed: 5347, cached: 8, nShed: 0, nCalls: 83, tIn: 68311, tCached: 46186, tOut: 4977.560474116721, eSlot: 0.9041413716932283, ePre: 0.21119620962622918 },
-    h: { slotT: 34.64250000000161, preT: 5.932499999999924, paidT: 46.97999999999922, cost: 0.06525000000000182, pausedT: 6.009999999999916, cacheUsed: 42208, cached: 69, nShed: 0, nCalls: 112, tIn: 70994, tCached: 79191, tOut: 6207.520956950094, eSlot: 0.8969772869904578, ePre: 0.15734370033092826 },
+    o: { slotT: 40.02750000000118, preT: 12.067966424682302, paidT: 54.99999999999763, cost: 0.04583333333333073, pausedT: 2.010000000000001, cacheUsed: 2985, cached: 5, nShed: 0, nCalls: 78, tIn: 67887, tCached: 43269, tOut: 4166.923608100216, eSlot: 0.916877701142722, ePre: 0.21566359027991644 },
+    h: { slotT: 35.57250000000182, preT: 5.670583333333346, paidT: 47.54999999999911, cost: 0.06604166666666814, pausedT: 6.009999999999916, cacheUsed: 38785, cached: 61, nShed: 0, nCalls: 104, tIn: 68047, tCached: 72964, tOut: 5676.892880711979, eSlot: 0.9130321727968527, ePre: 0.11595960064227445 },
   },
-  next: [0.34210358769632876, 0.46593918185681105, 0.07622907590121031], nextId: 551,
+  next: [0.8336954731494188, 0.46593918185681105, 0.07622907590121031], nextId: 551,
 };
 test('an LLM pool keeps the recorded summary, node report, live metrics, peak and node counters', () => {
   assert.deepEqual(llmPool(stock.registry), LLM_POOL);
@@ -1070,7 +1070,7 @@ test('every stock type is defined once in its own module, and the transitional d
   assert.deepEqual(stock.definitions.map((d) => d.id), PALETTE);
   for (const def of stock.definitions) assert.equal(require(`../nodes/${def.id}.js`), def, `${def.id} comes from nodes/${def.id}.js`);
   assert.equal(stock.registry.get('llm').family, 'llm');
-  assert.deepEqual(T.defaults('llm'), { maxSeqs: 32, queueMax: 64, prefillTps: 12000, decodeTps: 60, batchPenalty: 2, cacheK: 400, warmup: 30, costHour: 5, billing: 'hour', sleepAfter: 0, batchCap: 50 });
+  assert.deepEqual(T.defaults('llm'), { maxSeqs: 32, queueMax: 64, prefillTps: 12000, decodeTps: 60, batchPenalty: 2, maxBatchedTokens: 2048, cacheK: 400, warmup: 30, costHour: 5, billing: 'hour', sleepAfter: 0, batchCap: 50 });
   assert.equal(fs.existsSync(path.join(repo, 'core/legacy.js')), false);
   const core = fs.readFileSync(path.join(repo, 'core/sim.js'), 'utf8');
   for (const word of ["'llm'", "'api'", 'h_', 'LEGACY']) assert.ok(!core.includes(word), `core/sim.js mentions ${word}`);
