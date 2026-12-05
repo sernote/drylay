@@ -270,8 +270,11 @@ const claimNeed = (q) => [q.min != null ? '≥ ' + claimNum(q, q.min) : null, q.
 const needNote = (r, file, set) => (r.needAtLeast ? msg("Nodes needed is a lower bound. The pool reached {0} % peak load and rejected work or timed out queued requests. Utilization omits unmet demand. To size for an SLO, run node cli.js capacity {1} --find nodes --pool \"@llm\" --slo \"okShare>=99\"{2}", fmt('peak', r.mean.peak), file, (set || []).map((x) => (/^traffic=/.test(x) ? ` --traffic ${x.slice(8)}` : ` --set "${x}"`)).join('')) + '.' : null);
 // The bottleneck most seeds report, a tie going to the one an earlier seed reported; null when no seed reports one
 function modeBind(binds) {
-  const seen = binds.filter((b) => b != null), count = (b) => seen.filter((x) => x === b).length;
-  return seen.length ? seen.reduce((best, b) => (count(b) > count(best) ? b : best)) : null;
+  const count = new Map();
+  for (const b of binds) if (b != null) count.set(b, (count.get(b) || 0) + 1);
+  let best = null;   // Map keeps first-seen order, so a later bottleneck must have strictly more seeds to win
+  for (const [b, n] of count) if (best === null || n > count.get(best)) best = b;
+  return best;
 }
 function nodeMeans(runs) {
   return runs[0].nodes.map((n, i) => {
