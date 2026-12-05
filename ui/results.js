@@ -90,7 +90,7 @@ function createResults(ctx) {
         ? '<div class="idle">' + tr('This diagram has no LLM nodes.', 'На схеме нет LLM-нод.') + '</div>'
         : kv([
           [tr('Utilization during billed hours', 'Загрузка оплаченных часов'), metricPct('util', s.util)],
-          [tr('Limiting resource', 'Что держит'), s.bind === 'pre' ? 'prefill' : tr('decode slots', 'слоты decode')],
+          [tr('Limiting resource', 'Что держит'), s.bind === 'kv' ? tr('KV cache', 'KV-память') : s.bind === 'pre' ? 'prefill' : tr('decode slots', 'слоты decode')],
           [tr('Peak one-minute pool utilization', 'Пик всего пула за минуту'), metricPct('peak', s.peak)],
         ]);
     }

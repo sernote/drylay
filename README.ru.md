@@ -47,7 +47,7 @@ npx @ser_no/drylay --lang ru case run timestamp-in-prompt
 | Кейс | Результат | Демо |
 | --- | --- | --- |
 | [Метка времени в начале промпта](cases/timestamp-in-prompt) | Доля промпта из кэша падает с 69,8 до 0,0 %, TTFT p95 растёт с 0,28 до 2,57 с, счёт тот же | [Открыть](https://drylay.tech/?lang=ru&case=timestamp-in-prompt) |
-| [Агент: маршрутизация по сессии](cases/agent-session-affinity) | Пик загрузки пула падает со 100,0 до 68,9 %, TTFT p95 ниже на 79,8 %, успешных — 100 % | [Открыть](https://drylay.tech/?lang=ru&case=agent-session-affinity) |
+| [Агент: маршрутизация по сессии](cases/agent-session-affinity) | Пик загрузки пула падает со 100,0 до 68,9 %, TTFT p95 ниже на 79,7 %, успешных — 100 % | [Открыть](https://drylay.tech/?lang=ru&case=agent-session-affinity) |
 | [Агенту мало кэша префиксов](cases/agent-tight-cache) | С KV-пулом на 20 000 токенов доля промпта из кэша падает с 86,4 до 31,1 %, успешных остаётся 1,20 % | [Открыть](https://drylay.tech/?lang=ru&case=agent-tight-cache) |
 | [Классификатор снимает 30 % запросов](cases/classifier-frees-capacity) | Счёт растёт на 9,6 %; пик загрузки пула падает с 95,7 до 56,6 %, и четвёртая нода не нужна | [Открыть](https://drylay.tech/?lang=ru&case=classifier-frees-capacity) |
 | [Скорость стрима упирается раньше TTFT](cases/stream-speed-limit) | TPOT p95 переходит 32 мс, а TTFT p95 остаётся ниже 1,5 с (1,01 с) и успешных 99,96 % | [Открыть](https://drylay.tech/?lang=ru&case=stream-speed-limit) |

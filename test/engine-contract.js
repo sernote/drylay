@@ -728,9 +728,9 @@ test('a router fails over and a cascade escalates on api_429, but neither goes p
 
 // The errors that no retry fixes are fixed data of the engine. A consumer reads them through a predicate and cannot
 // change them for the other simulators in the process.
-test('the retry classification is read-only: limits exports two functions and keeps its error list private', () => {
+test('the retry classification is read-only: limits exports three functions and keeps its error list private', () => {
   const limits = require('../core/limits.js');
-  assert.deepEqual(Object.keys(limits).sort(), ['noRetry', 'takeToken']);
+  assert.deepEqual(Object.keys(limits).sort(), ['noRetry', 'takeToken', 'tokensLeft']);
   assert.ok(Object.isFrozen(limits));
   assert.ok(Object.values(limits).every((v) => typeof v === 'function'));
   const errors = ['429', 'blocked', 'timeout', 'kv_oom', 'api_429', 'down', 'queue_full', 'no_upstream', 'prompt_limit', undefined];
@@ -779,8 +779,12 @@ test('routeInfo tells the family, availability, capacity, load and the two kinds
   sim.R('s').inflight = 2; sim.R('s').queue = fill(3); sim.R('s').hop = 1;
   assert.deepEqual(sim.ctx.routeInfo('l'), { family: 'llm', available: true, capacity: 16, load: 6 / 16, busy: 6, saturated: false, demand: 3 + 2 + 1 + 16, sleeps: true, asleep: false, waking: false });
   assert.deepEqual(sim.ctx.routeInfo('s'), { family: 'service', available: true, capacity: 4, load: 0.5, busy: null, saturated: false, demand: 3 + 1, sleeps: false, asleep: false, waking: false });
-  assert.deepEqual(sim.ctx.routeInfo('a'), { family: 'api', available: true, capacity: 1000, load: 0, busy: null, saturated: false, demand: 0, sleeps: false, asleep: false, waking: false });
+  assert.deepEqual(sim.ctx.routeInfo('a'), { family: 'api', available: true, capacity: 1000, load: 0, busy: 0, saturated: false, demand: 0, sleeps: false, asleep: false, waking: false });
   assert.equal(sim.ctx.routeInfo('missing'), null);
+  // A service counts the work it is running in state.busy, not in the list of jobs an LLM keeps.
+  sim.R('s').busy = 2;
+  assert.deepEqual([sim.ctx.routeInfo('s').demand, sim.R('s').active.length], [2 + 3 + 1, 0], 'the demand of a service counts its busy slots');
+  sim.R('s').busy = 0;
   // Saturated from the last slot on: for an LLM active and in transit, for a service busy and in transit.
   r.active = fill(15); sim.R('s').busy = 3;
   assert.deepEqual([sim.ctx.routeInfo('l').saturated, sim.ctx.routeInfo('l').load, sim.ctx.routeInfo('s').saturated], [true, 18 / 16, true]);
@@ -1109,6 +1113,103 @@ test('TTFT and E2E share one sampling generator, TPOT has its own, and neither m
   for (let i = 0; i < 3; i++) tpot();
   assert.deepEqual([sim.statRand(), sim.tpotRand(), sim.rand()], [stats(), tpot(), model()]);
   assert.deepEqual([sim.resT.n, sim.resE.n, sim.resP.n], [40005, 40005, 40003]);
+});
+
+/* ---------- the resource an LLM node is held by ---------- */
+
+// One rule answers the Bottleneck column of the CLI, the bind of the summary and the mark on the editor's card, so
+// the browser and the terminal never name different resources for the same node.
+test('the bind rule puts active KV first, then prefill, and keeps the chunked-prefill tie on prefill', () => {
+  const { bindOf } = require('../core/bind.js');
+  // KV wins only when it is strictly above both other shares; a tie stays with the resource it ties.
+  assert.equal(bindOf(0.2, 0.1, 0.9, false), 'kv');
+  assert.equal(bindOf(0.9, 0.1, 0.9, false), 'slot', 'a tie with the slots is not a KV bind');
+  assert.equal(bindOf(0.1, 0.9, 0.9, true), 'pre', 'a tie with a saturated prefill stays prefill');
+  // Without a KV pool there is no KV share at all.
+  assert.equal(bindOf(0.1, 0.05, null, false), 'slot');
+  assert.equal(bindOf(0.0, 0.0, null, true), 'slot');
+  // Prefill is named ahead of the slots when it is larger, and from 70 % up under chunked prefill.
+  assert.equal(bindOf(0.5, 0.6, 0.1, false), 'pre');
+  assert.equal(bindOf(0.95, 0.7, 0.1, true), 'pre', 'chunked prefill at 70 % already takes GPU time from decode');
+  assert.equal(bindOf(0.95, 0.7, 0.1, false), 'slot', 'without a token budget prefill has to be the larger share');
+  assert.equal(bindOf(0.95, 0.69, 0.1, true), 'slot');
+  // The stock LLM and the run summary both read the same bindOf rule.
+  const read = (p) => {
+    const sim = new Sim(graph([N('l', 'llm', p)], []), 1), r = sim.R('l');
+    r.paidT = 10; r.slotT = 9.5; r.preT = 7.5; r.kvT = 1;
+    return {
+      node: sim.registry.get('llm').report(sim.ctx, sim.node('l'), r).load.by,
+      summary: sim.summary(75, false).bind,
+      kv: sim.registry.get('llm').report(sim.ctx, sim.node('l'), r).load.kv,
+    };
+  };
+  assert.deepEqual([read({ maxBatchedTokens: 2048 }).node, read({ maxBatchedTokens: 2048 }).summary], ['pre', 'pre']);
+  assert.deepEqual([read({ maxBatchedTokens: 0 }).node, read({ maxBatchedTokens: 0 }).summary], ['slot', 'slot']);
+  assert.equal(read({ maxBatchedTokens: 0, cacheK: 0 }).kv, null);
+});
+
+/* ---------- what a service and an external API report ---------- */
+
+// A saturated service used to print "—" for its utilization, so a bottleneck below the model stayed invisible. It now
+// reports the share of its slots that were busy over the run, and nothing else: no pool, so the LLM totals of the
+// summary are the same whether the service is there or not.
+test('a saturated service reports its utilization without joining the LLM pool of the summary', () => {
+  const g = graph([N('c', 'source', { rps: 4, prompt: 100, out: 20, timeout: 600 }), N('v', 'service', { conc: 1, ms: 400 }, 10), N('l', 'llm', { maxSeqs: 16, decodeTps: 200 }, 20)],
+    [['c', 'v'], ['v', 'l']]);
+  const sim = new Sim(g, 1);
+  steps(sim, 500); sim.resetStats(); steps(sim, 6000);
+  const report = sim.nodeReport(), row = report.find((r) => r.id === 'v');
+  assert.ok(row.load > 0.9, `one slot at 400 ms under 4 rps is saturated, got ${row.load}`);
+  assert.deepEqual([row.slot, row.prefill, row.bind], [row.load, null, 'slot']);
+  assert.equal(report.find((r) => r.id === 'c').load, null, 'a source still reports no load');
+  // paidT is the whole run, as it is for an LLM node, so the share is of the run and not of the busy time alone.
+  const T = sim.t - sim.t0, r = sim.R('v');
+  assert.ok(Math.abs(r.paidT - T) < 1e-6, `${r.paidT} against ${T}`);
+  assert.ok(Math.abs(row.load - r.slotT / r.paidT) < 1e-12);
+  // The service brings no pool, so every LLM field of the summary counts the one LLM node alone.
+  const sm = sim.summary(75, true), llm = sim.registry.get('llm').report(sim.ctx, sim.node('l'), sim.R('l'));
+  assert.equal(sm.nLlm, 1);
+  assert.ok(Math.abs(sm.util - llm.load.v) < 1e-12, 'the pool utilization is the LLM node alone');
+  assert.equal(sim.registry.get('service').report(sim.ctx, sim.node('v'), sim.R('v')).pool, undefined, 'a service reports no pool');
+  assert.equal(sim.summary(75, true).even, null);
+});
+
+// Before the type answered routeInfo at all, an external API looked like room for 1000 requests that is never full,
+// so a router without burst never counted its limit. It now answers the limit as its capacity and goes quiet once the
+// token bucket is empty, and a router that weighs load spreads requests over the exits that have room.
+test('an external API answers its rate limit as capacity and reports itself saturated once the bucket is empty', () => {
+  const g = graph([N('r', 'router', { strategy: 'least', burst: false }), N('a', 'api', { ...PAID, limit: 2 }, 10), N('b', 'api', PAID, 20)], [['r', 'a'], ['r', 'b']]);
+  const sim = new Sim(g, 1);
+  assert.deepEqual([sim.ctx.routeInfo('a').capacity, sim.ctx.routeInfo('b').capacity], [2, 1000], 'no limit means room for 1000');
+  assert.deepEqual([sim.ctx.routeInfo('a').saturated, sim.ctx.routeInfo('b').saturated], [false, false]);
+  // Two calls empty the bucket of the limited API; the third would be refused, so the router may step around it.
+  for (let i = 0; i < 2; i++) sim.registry.get('api').onRequest(sim.ctx, sim.node('a'), sim.R('a'), ingressReq(i), () => {});
+  assert.deepEqual([sim.ctx.routeInfo('a').saturated, sim.ctx.routeInfo('a').busy, sim.ctx.routeInfo('a').demand], [true, 2, 2]);
+  // The bucket refills at the limit, so the exit is available again a second later and is not written off for good.
+  steps(sim, 100);
+  assert.equal(sim.ctx.routeInfo('a').saturated, false, 'the limit refills while nothing calls the node');
+  // least over two unlimited APIs weighs the calls in flight and in transit, so both exits receive work.
+  const slow = { ttftMs: 2000, tps: 1 };
+  const balance = (lp) => {
+    const sim2 = new Sim(graph([N('r', 'router', { strategy: 'least', burst: false }), N('x', 'api', { ...slow, ...lp }, 10), N('y', 'api', slow, 20)], [['r', 'x'], ['r', 'y']]), 1);
+    for (let i = 0; i < 6; i++) sim2.registry.get('router').onRequest(sim2.ctx, sim2.node('r'), sim2.R('r'), ingressReq(i), () => {});
+    steps(sim2, 20);
+    return [sim2.R('x').nIn, sim2.R('y').nIn];
+  };
+  assert.deepEqual(balance({}), [3, 3], 'least spreads the load over two equal APIs');
+  // When limited to 6 rps, offered rate vs limit (1/6 after one call) beats the unlimited exit's busy/1000.
+  assert.deepEqual(balance({ limit: 6 }), [1, 5], 'least weighs offered rate against the rate limit');
+  // Cross-family least with burst:false: an API with a non-binding 20 rps limit under 8 rps total load must not be
+  // starved by latency-inflated concurrency/limit skew against a 32-slot LLM.
+  const mix = new Sim(graph([
+    N('s', 'source', { rps: 8, prompt: 1000, out: 100 }),
+    N('r', 'router', { strategy: 'least', burst: false }, 10),
+    N('l', 'llm', { maxSeqs: 32 }, 20),
+    N('a', 'api', { ttftMs: 600, tps: 80, limit: 20 }, 30),
+  ], [['s', 'r'], ['r', 'l'], ['r', 'a']]), 1);
+  steps(mix, 6000);
+  assert.ok(mix.R('a').nIn > mix.R('l').nIn * 0.5, `non-binding API limit must not starve API: api=${mix.R('a').nIn} vs llm=${mix.R('l').nIn}`);
+  assert.ok(mix.ctx.routeInfo('a').load < 0.5, `8 rps offered to a 20 rps API should report <50% load, got ${mix.ctx.routeInfo('a').load}`);
 });
 
 /* ---------- graph and editor rules read from the catalog ---------- */

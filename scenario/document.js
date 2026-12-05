@@ -107,6 +107,10 @@ function eventProblemOf(actionsOf, g, e) {
     `Событие на ${e.t} с: узел «${e.node}» не найден`);
   if (EVENT_ACTION[e.do] && !actionsOf(n.type).includes(EVENT_ACTION[e.do])) return typeText(`Event ${e.do} at ${e.t} s has no effect on "${n.name}" (${n.type})`,
     `Событие ${e.do} на ${e.t} с ничего не меняет у «${n.name}» (${n.type})`);
+  // A client replaying a recorded trace starts the rows the recording holds and reads no rate, so tripling its rate
+  // changes nothing. The event is still accepted: it stays in the scenario if the trace is later removed.
+  if (e.do === 'spike' && (typeof n.trace === 'string' || Array.isArray(n.trace))) return typeText(`Event spike at ${e.t} s has no effect on "${n.name}" because it replays a traffic trace`,
+    `Событие spike на ${e.t} с ничего не меняет у «${n.name}»: источник воспроизводит запись трафика`);
   return null;
 }
 

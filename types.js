@@ -23,7 +23,7 @@ function template(name, dir) {
     link(s, g); link(g, r);
     [0, 1, 2].forEach((i) => link(r, add('llm', 'LLM-' + (i + 1), 3, i)));
   } else if (name === 'rag') {
-    const s = add('source', typeText('Knowledge base search', 'Поиск по базе знаний'), 0, 1.5, { rps: 4, prompt: 6000, sharedPct: 25, prefixes: 4 });
+    const s = add('source', typeText('Knowledge base search', 'Поиск по базе знаний'), 0, 1.5, { rps: 2, prompt: 6000, sharedPct: 25, prefixes: 4 });
     const g = add('gateway', typeText('LLM gateway', 'LLM-шлюз'), 1, 1.5), o = add('service', typeText('RAG service', 'RAG-сервис'), 2, 1.5);
     link(s, g); link(g, o);
     link(o, add('embedder', typeText('Embedder', 'Эмбеддер'), 3, 0)); link(o, add('vectordb', typeText('Vector database', 'Векторная БД'), 3, 1)); link(o, add('reranker', typeText('Reranker', 'Реранкер'), 3, 2));

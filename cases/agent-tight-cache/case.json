@@ -1,7 +1,7 @@
 {
  "title": "An agent with too little prefix cache",
  "question": "An agent uses three nodes with session affinity. What happens if each node's prefix cache shrinks from 400,000 to 20,000 tokens?",
- "answer": "The pool can no longer keep up. Active agent contexts fill the 20,000-token KV cache pool, concurrency stalls, cached prompt share drops steeply, output throughput collapses by more than half, and most requests time out.",
+ "answer": "The pool can no longer keep up. Active agent contexts fill the 20,000-token KV cache pool, so utilization rises by half again while the pool admits fewer requests: cached prompt share drops steeply, output throughput collapses by more than half, and most requests time out.",
  "scenario": "scenario.json",
  "run": {
   "duration": "600",
@@ -41,6 +41,12 @@
    "text": "The cached share of the prompt falls by at least 25 percentage points"
   },
   {
+   "metric": "util",
+   "on": "ratio",
+   "min": 1.5,
+   "text": "Pool utilization rises by at least half"
+  },
+  {
    "metric": "tokPerSec",
    "on": "ratio",
    "max": 0.5,
@@ -52,8 +58,8 @@
   "recorded": "2026-12-05",
   "a": {
    "okShare": 1,
-   "ttft50": 14.6525,
-   "ttft95": 18.6158,
+   "ttft50": 14.6765,
+   "ttft95": 18.6578,
    "e2e95": 42.56,
    "perHour": 15,
    "perReq": 0.00206552,
@@ -64,13 +70,13 @@
   },
   "b": {
    "okShare": 0.0119538,
-   "ttft50": 76.632,
+   "ttft50": 76.6591,
    "ttft95": 104.404,
    "e2e95": 111.972,
    "perHour": 15,
    "perReq": 0.200245,
-   "util": 0.456953,
-   "peak": 0.478677,
+   "util": 0.914488,
+   "peak": 0.928668,
    "hit": 0.311289,
    "tokPerSec": 413.238
   }
@@ -79,12 +85,13 @@
   "ru": {
    "An agent with too little prefix cache": "Агенту мало кэша префиксов",
    "An agent uses three nodes with session affinity. What happens if each node's prefix cache shrinks from 400,000 to 20,000 tokens?": "Агент на трёх нодах с маршрутизацией по сессии. Что будет, если урезать кэш префиксов каждой ноды с 400 до 20 тыс. токенов?",
-   "The pool can no longer keep up. Active agent contexts fill the 20,000-token KV cache pool, concurrency stalls, cached prompt share drops steeply, output throughput collapses by more than half, and most requests time out.": "Пул перестаёт справляться: активные контексты агента забивают KV-пул на 20 тыс. токенов, параллельность упирается в память, доля кэша и скорость генерации падают больше чем вдвое, а большинство запросов истекает по таймауту.",
+   "The pool can no longer keep up. Active agent contexts fill the 20,000-token KV cache pool, so utilization rises by half again while the pool admits fewer requests: cached prompt share drops steeply, output throughput collapses by more than half, and most requests time out.": "Пул перестаёт справляться: активные контексты агента забивают KV-пул на 20 тыс. токенов, загрузка вырастает в полтора раза, а запросов пул принимает меньше: доля кэша и скорость генерации падают больше чем вдвое, а большинство запросов истекает по таймауту.",
    "400k-token cache": "кэш 400 тыс.",
    "20k-token cache": "кэш 20 тыс.",
    "All requests succeed with the larger cache": "С большим кэшем все запросы успешны",
    "More than 5% of requests fail or time out with the smaller cache": "С малым кэшем отказов и таймаутов больше 5 %",
    "The cached share of the prompt falls by at least 25 percentage points": "Из кэша берётся минимум на 25 п. п. меньше промпта",
+   "Pool utilization rises by at least half": "Загрузка пула растёт минимум в полтора раза",
    "Output throughput falls by at least half": "Скорость генерации падает минимум вдвое"
   }
  }

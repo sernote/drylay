@@ -48,6 +48,8 @@
     "easyPct": 70,
     "escalatePct": 10,
     "spill": true,
+    "spillGap": 0,
+    "spillRatio": 0,
     "burst": true,
     "failover": true
    }
@@ -64,6 +66,7 @@
     "prefillTps": 12000,
     "decodeTps": 60,
     "batchPenalty": 2,
+    "maxBatchedTokens": 2048,
     "cacheK": 400,
     "warmup": 30,
     "costHour": 5,
@@ -84,6 +87,7 @@
     "prefillTps": 12000,
     "decodeTps": 60,
     "batchPenalty": 2,
+    "maxBatchedTokens": 2048,
     "cacheK": 400,
     "warmup": 30,
     "costHour": 5,
@@ -104,6 +108,7 @@
     "prefillTps": 12000,
     "decodeTps": 60,
     "batchPenalty": 2,
+    "maxBatchedTokens": 2048,
     "cacheK": 400,
     "warmup": 30,
     "costHour": 5,

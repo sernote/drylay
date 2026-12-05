@@ -29,7 +29,7 @@ const FAMILY = {
     for (const j of r.active) { if (j.pre > 0) pre++; else if (j.b) bat++; }
     const cap = n && n.p ? n.p.cacheK * 1000 : 0;
     return { active: r.active.length, pre, bat, queued: r.queue.length, batchQueued: r.bq.length,
-      eSlot: r.eSlot, ePre: r.ePre, cacheUsed: r.cacheUsed, kvUsed: kvUsed(r, cap), ...prompts(r) };
+      eSlot: r.eSlot, ePre: r.ePre, eKv: r.eKv, cacheUsed: r.cacheUsed, kvUsed: kvUsed(r, cap), ...prompts(r) };
   },
 };
 
