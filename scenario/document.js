@@ -13,11 +13,13 @@ const EVENTS = {
   flush: (e) => ['flush'], spike: (e) => ['spike', e.sec > 0 ? e.sec : 30],
   bust: (e) => ['flag', ['bust', true]], unbust: (e) => ['flag', ['bust', false]], bloat: (e) => ['flag', ['bloat', true]], unbloat: (e) => ['flag', ['bloat', false]],
 };
+// The node an event targets: the node with that ID, else the first node with that name, else undefined.
+const eventTarget = (g, e) => g.nodes.find((x) => x.id === e.node) || g.nodes.find((x) => x.name === e.node);
 function planOf(g, extra) {                 // события сценария → план для движка
   const out = [];
   for (const e of (g.events || []).concat(extra || [])) {
     if (!e || typeof e.do !== 'string' || !EVENTS[e.do] || !isFinite(+e.t)) continue;
-    const n = g.nodes.find((x) => x.id === e.node) || g.nodes.find((x) => x.name === e.node);
+    const n = eventTarget(g, e);
     if (!n) continue;
     const [m, a] = EVENTS[e.do](e); out.push({ t: +e.t, m, id: n.id, a });
   }
@@ -97,22 +99,27 @@ function exportScenario(g) {
 }
 // Which action of the catalog an event needs on its node; kill and restore work on any node.
 const EVENT_ACTION = { __proto__: null, slow: 'slow', unslow: 'slow', flush: 'flush', spike: 'spike', bust: 'bust', unbust: 'bust', bloat: 'bloat', unbloat: 'bloat' };
-function eventProblemOf(actionsOf, g, e) {
-  if (!e || !isFinite(+e.t) || +e.t < 0) return typeText(`Event "${e && e.do}" requires a nonnegative time in seconds, got ${e && e.t}`,
+// What is wrong with an event on g: {code, message} or null. code is invalid_time, unknown_event, missing_node (no node
+// has the target as its ID or, failing that, its name, the rule planOf follows) or noop (the node exists, but the event
+// changes nothing on it); message is the localized text. Callers decide by code and never parse the text.
+function eventIssueOf(actionsOf, g, e) {
+  const issue = (code, en, ru) => ({ code, message: typeText(en, ru) });
+  if (!e || !isFinite(+e.t) || +e.t < 0) return issue('invalid_time', `Event "${e && e.do}" requires a nonnegative time in seconds, got ${e && e.t}`,
     `Событие «${e && e.do}»: время ${e && e.t} — не число секунд`);
-  if (typeof e.do !== 'string' || !EVENTS[e.do]) return typeText(`Unknown event "${e.do}". Available events: ${Object.keys(EVENTS).join(', ')}`,
+  if (typeof e.do !== 'string' || !EVENTS[e.do]) return issue('unknown_event', `Unknown event "${e.do}". Available events: ${Object.keys(EVENTS).join(', ')}`,
     `Неизвестное действие «${e.do}». Есть: ${Object.keys(EVENTS).join(', ')}`);
-  const n = g.nodes.find((x) => x.id === e.node) || g.nodes.find((x) => x.name === e.node);
-  if (!n) return typeText(`Event at ${e.t} s: could not find node "${e.node}"`,
+  const n = eventTarget(g, e);
+  if (!n) return issue('missing_node', `Event at ${e.t} s: could not find node "${e.node}"`,
     `Событие на ${e.t} с: узел «${e.node}» не найден`);
-  if (EVENT_ACTION[e.do] && !actionsOf(n.type).includes(EVENT_ACTION[e.do])) return typeText(`Event ${e.do} at ${e.t} s has no effect on "${n.name}" (${n.type})`,
+  if (EVENT_ACTION[e.do] && !actionsOf(n.type).includes(EVENT_ACTION[e.do])) return issue('noop', `Event ${e.do} at ${e.t} s has no effect on "${n.name}" (${n.type})`,
     `Событие ${e.do} на ${e.t} с ничего не меняет у «${n.name}» (${n.type})`);
   // A client replaying a recorded trace starts the rows the recording holds and reads no rate, so tripling its rate
   // changes nothing. The event is still accepted: it stays in the scenario if the trace is later removed.
-  if (e.do === 'spike' && (typeof n.trace === 'string' || Array.isArray(n.trace))) return typeText(`Event spike at ${e.t} s has no effect on "${n.name}" because it replays a traffic trace`,
+  if (e.do === 'spike' && (typeof n.trace === 'string' || Array.isArray(n.trace))) return issue('noop', `Event spike at ${e.t} s has no effect on "${n.name}" because it replays a traffic trace`,
     `Событие spike на ${e.t} с ничего не меняет у «${n.name}»: источник воспроизводит запись трафика`);
   return null;
 }
+const eventProblemOf = (actionsOf, g, e) => { const x = eventIssueOf(actionsOf, g, e); return x ? x.message : null; };
 
 function reaches(g, from, to) {
   const seen = new Set([from]), st = [from];
@@ -157,6 +164,7 @@ function createScenarioTools(registry) {
   const actionsOf = (t) => { const type = registry.get(t); return type ? type.actions : DEFAULT_ACTIONS; };
   const edgeProblem = (g, from, to) => edgeProblemOf(TERMINAL, SOURCE, g, from, to);
   const eventProblem = (g, e) => eventProblemOf(actionsOf, g, e);
+  const eventIssue = (g, e) => eventIssueOf(actionsOf, g, e);
   // The fields whose manual edit takes the scenario out of calibration, in catalog order.
   const MODEL_KEYS = [...new Set(registry.ids.flatMap((id) => registry.get(id).fields.filter((f) => f.calibration).map((f) => f.k)))];
 
@@ -263,7 +271,7 @@ function createScenarioTools(registry) {
     return out.map((d) => d.message);
   }
 
-  return { TYPES, SVC, SOURCE, TERMINAL, MODEL_KEYS, defaults, edgeProblem, eventProblem, sanitize, lint, inspect, refreshLocale };
+  return { TYPES, SVC, SOURCE, TERMINAL, MODEL_KEYS, defaults, edgeProblem, eventProblem, eventIssue, sanitize, lint, inspect, refreshLocale };
 }
 // The saved document read with a given catalog: {graph, diagnostics}. Builds its type tables for this call only, in
 // the current language, and subscribes to nothing.

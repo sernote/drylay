@@ -4,7 +4,7 @@ const { registry } = require('./nodes/index.js');
 const doc = require('./scenario/document.js');
 const i18n = require('./i18n.js');
 const typeText = i18n.t;
-const { TYPES, SVC, TERMINAL, MODEL_KEYS, defaults, edgeProblem, eventProblem, sanitize, lint, refreshLocale } = doc.createScenarioTools(registry);
+const { TYPES, SVC, TERMINAL, MODEL_KEYS, defaults, edgeProblem, eventProblem, eventIssue, sanitize, lint, refreshLocale } = doc.createScenarioTools(registry);
 i18n.onChange(refreshLocale);   // одна живая привязка к языку: подписи штатных типов меняются на месте
 const { normalizeTraceRow, TRACE_CLOCK, exportScenario, EVENTS, BASIS, BASIS_HINT, clamp, reaches, planOf, newId } = doc;
 
@@ -46,4 +46,4 @@ function template(name, dir) {
   return { dir: v ? 'v' : 'h', basis: 'assumed', cfg: { thr: 75 }, nodes: N, edges: E };
 }
 
-module.exports = { normalizeTraceRow, TRACE_CLOCK, exportScenario, TYPES, SVC, TERMINAL, EVENTS, BASIS, BASIS_HINT, MODEL_KEYS, defaults, clamp, sanitize, lint, eventProblem, edgeProblem, reaches, template, planOf, newId };
+module.exports = { normalizeTraceRow, TRACE_CLOCK, exportScenario, TYPES, SVC, TERMINAL, EVENTS, BASIS, BASIS_HINT, MODEL_KEYS, defaults, clamp, sanitize, lint, eventProblem, eventIssue, edgeProblem, reaches, template, planOf, newId };

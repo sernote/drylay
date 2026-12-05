@@ -1245,3 +1245,107 @@ test('a recipe emitted with a report replays from the restored inputs alone, wit
   assert.deepEqual(replayWithReport(['compare', scenario, taken, ...compare.slice(3), '--report-file', path.join(reports, 'gateway.json')], original, bytes).named,
     ['gateway.report-2.json']);
 });
+
+// --event targets: a node that no evaluated scenario has stops the command with invalid_event; a target only one side,
+// combination or pool size has, and an event that changes nothing on its node, are warnings.
+const NOPE = ['--event', '10:kill:NoSuchNode'];
+const NOOP = ['--event', '10:slow:n3'];   // the router has no slow action
+const CAP_FAIL = ['--slo', 'perHour<=0', '--duration', '5', '--warmup', '0', '--seed', '1', '--seeds', '1'];
+const OBS_WINDOW = path.join(repo, 'examples', 'observed-window.json');
+const eventRefused = (r, label) => {
+  assert.equal(r.status, 2, `${label}: ${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /NoSuchNode|n4~9/, label);
+};
+
+test('an --event node that no evaluated scenario has stops run, compare, sweep, capacity and backtest with invalid_event', () => {
+  for (const args of [['run', GATEWAY, ...SHORT], ['compare', GATEWAY, '--set-b', '@router.strategy=rr', ...SHORT],
+    ['capacity', GATEWAY, '--slo', 'okShare>=99', ...SHORT], ['capacity', GATEWAY, '--find', 'nodes', '--slo', 'okShare>=99', ...SHORT]]) {
+    const r = cli([...args, ...NOPE, ...AGENT]), out = answer(r);
+    assert.equal(r.status, 2, args.join(' '));
+    assert.deepEqual([out.status, out.error.code, out.error.field], ['error', 'invalid_event', '--event'], args.join(' '));
+    assert.match(out.error.message, /NoSuchNode/);
+    const text = cli([...args, ...NOPE]);
+    eventRefused(text, args.join(' '));
+    assert.equal(text.stdout, '', 'nothing is measured');
+  }
+  for (const args of [['sweep', GATEWAY, '--vary', 'traffic=1,2', ...SHORT], ['sweep', GATEWAY, '--vary', 'traffic=1', '--csv', ...SHORT],
+    ['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:2', '--slo', 'okShare>=99', ...SHORT],
+    ['backtest', GATEWAY, '--obs', OBS_WINDOW, '--seeds', '1']]) {
+    const r = cli([...args, ...NOPE]);
+    eventRefused(r, args.join(' '));
+    assert.equal(r.stdout, '', args.join(' '));
+  }
+});
+
+test('compare warns about an --event node that only one variant has and stops when neither has it', () => {
+  const b = cli(['compare', GATEWAY, '--set-b', 'pool:@llm=4', '--event', '0:kill:n4~4', ...SHORT, ...AGENT]), outB = answer(b);
+  assert.equal(b.status, 0, b.stderr);
+  assert.equal(outB.status, 'ok');
+  assert.deepEqual(outB.warnings.filter((w) => w.includes('n4~4')).length, 1, outB.warnings.join('\n'));
+  assert.match(outB.warnings.find((w) => w.includes('n4~4')), /\bA\b/, 'names the side without the node');
+  const a = cli(['compare', GATEWAY, '--set', 'pool:@llm=4', '--set-b', 'pool:@llm=3', '--event', '0:kill:n4~4', ...SHORT, ...AGENT]), outA = answer(a);
+  assert.equal(a.status, 0, a.stderr);
+  assert.match(outA.warnings.find((w) => w.includes('n4~4')), /\bB\b/);
+  const text = cli(['compare', GATEWAY, '--set-b', 'pool:@llm=4', '--event', '0:kill:n4~4', ...SHORT]);
+  assert.equal(text.status, 0, text.stderr);
+  assert.ok(text.stdout.split('\n').some((l) => l.startsWith('> ') && l.includes('n4~4')), text.stdout);
+  const legacy = JSON.parse(cli(['compare', GATEWAY, '--set-b', 'pool:@llm=4', '--event', '0:kill:n4~4', ...SHORT, '--json']).stdout);
+  assert.equal(legacy.warnings.filter((w) => w.includes('n4~4')).length, 1);
+  const neither = cli(['compare', GATEWAY, '--set-b', 'pool:@llm=4', '--event', '0:kill:n4~9', ...SHORT, ...AGENT]);
+  assert.equal(neither.status, 2);
+  assert.equal(answer(neither).error.code, 'invalid_event');
+});
+
+test('compare and sweep report an --event that changes nothing on its node once; without warnings the legacy JSON keeps its keys', () => {
+  const c = answer(cli(['compare', GATEWAY, '--set-b', '@router.strategy=rr', ...NOOP, ...SHORT, ...AGENT]));
+  assert.equal(c.warnings.filter((w) => /no effect/.test(w)).length, 1, c.warnings.join('\n'));
+  const cj = JSON.parse(cli(['compare', GATEWAY, '--set-b', '@router.strategy=rr', ...NOOP, ...SHORT, '--json']).stdout);
+  assert.equal(cj.warnings.filter((w) => /no effect/.test(w)).length, 1);
+  const ct = cli(['compare', GATEWAY, '--set-b', '@router.strategy=rr', ...NOOP, ...SHORT]).stdout;
+  assert.ok(ct.split('\n').some((l) => l.startsWith('> ') && /no effect/.test(l)), ct);
+  assert.equal('warnings' in JSON.parse(cli(['compare', GATEWAY, '--set-b', '@router.strategy=rr', ...SHORT, '--json']).stdout), false);
+
+  const sj = JSON.parse(cli(['sweep', GATEWAY, '--vary', 'traffic=1,2', ...NOOP, ...SHORT, '--json']).stdout);
+  assert.equal(sj.warnings.filter((w) => /no effect/.test(w)).length, 1, 'one warning for every combination');
+  assert.equal('warnings' in JSON.parse(cli(['sweep', GATEWAY, '--vary', 'traffic=1,2', ...SHORT, '--json']).stdout), false);
+  const st = cli(['sweep', GATEWAY, '--vary', 'traffic=1', ...NOOP, ...SHORT]).stdout;
+  assert.ok(st.split('\n').some((l) => l.startsWith('> ') && /no effect/.test(l)), st);
+  const csv = cli(['sweep', GATEWAY, '--vary', 'traffic=1', ...NOOP, ...SHORT, '--csv']);
+  assert.equal(csv.status, 0, csv.stderr);
+  assert.match(csv.stderr, /no effect/, 'the warning goes to stderr');
+  assert.doesNotMatch(csv.stdout, /no effect/, 'stdout stays CSV');
+  assert.match(csv.stdout.split('\n')[0], /^traffic,/);
+});
+
+test('sweep runs an --event node that some combinations lack with a warning and stops when every combination lacks it', () => {
+  const some = cli(['sweep', GATEWAY, '--vary', 'pool:@llm=3,4', '--event', '0:kill:n4~4', ...SHORT, '--json']);
+  assert.equal(some.status, 0, some.stderr);
+  assert.equal(JSON.parse(some.stdout).warnings.filter((w) => w.includes('n4~4')).length, 1);
+  eventRefused(cli(['sweep', GATEWAY, '--vary', 'pool:@llm=3,4', '--event', '0:kill:n4~9', ...SHORT]), 'sweep n4~9');
+});
+
+test('capacity shows --event warnings in every text branch, its legacy JSON and agent-v1, and accepts a node only larger pools have', () => {
+  const has = (text) => text.split('\n').some((l) => l.startsWith('> ') && /no effect/.test(l));
+  const traffic = cli(['capacity', GATEWAY, ...CAP_FAIL, ...NOOP]);
+  assert.match(traffic.stdout, /1\/64/, 'the early return of the traffic search');
+  assert.ok(has(traffic.stdout), traffic.stdout);
+  const legacyNodes = cli(['capacity', GATEWAY, '--find', 'nodes', ...CAP_FAIL, ...NOOP]);
+  assert.match(legacyNodes.stdout, /insufficient/, 'the early return of the bisection');
+  assert.ok(has(legacyNodes.stdout), legacyNodes.stdout);
+  const range = cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:1', ...CAP_FAIL, ...NOOP]);
+  assert.match(range.stdout, /Every pool size/, 'the early return of the range search');
+  assert.ok(has(range.stdout), range.stdout);
+  for (const args of [[...CAP_FAIL], ['--find', 'nodes', ...CAP_FAIL], ['--find', 'nodes', '--node-range', '1:1', ...CAP_FAIL]]) {
+    const doc = JSON.parse(cli(['capacity', GATEWAY, ...args, ...NOOP, '--json']).stdout);
+    assert.equal(doc.warnings.filter((w) => /no effect/.test(w)).length, 1, args.join(' '));
+    assert.equal('warnings' in JSON.parse(cli(['capacity', GATEWAY, ...args, '--json']).stdout), false, args.join(' '));
+  }
+  const agent = answer(cli(['capacity', GATEWAY, ...CAP_FAIL, ...NOOP, ...AGENT]));
+  assert.equal(agent.warnings.filter((w) => /no effect/.test(w)).length, 1);
+  const grown = cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:4', ...CAP_FAIL, '--event', '0:kill:n4~4', ...AGENT]), g = answer(grown);
+  assert.equal(grown.status, 0, grown.stderr);
+  assert.ok(g.warnings.some((w) => w.includes('n4~4')), 'smaller sizes run without the event');
+  const absent = cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:4', ...CAP_FAIL, '--event', '0:kill:n4~9', ...AGENT]);
+  assert.equal(absent.status, 2);
+  assert.equal(answer(absent).error.code, 'invalid_event');
+});
