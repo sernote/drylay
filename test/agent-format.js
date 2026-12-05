@@ -1490,3 +1490,22 @@ test('run --format agent-v1 tells nodes with one name apart by id and reports se
   assert.ok(service.load > 0, `service load ${service.load}`);
   assert.equal(service.bind, 'slot');
 });
+
+// schema documents what each of the ten event actions does and which node types it changes, from the node catalog.
+test('schema documents every events[] action with its effect and the node types it applies to', () => {
+  const r = cli(['schema']), lines = r.stdout.split('\n');
+  assert.equal(r.status, 0, r.stderr);
+  const item = (action) => { const l = lines.find((x) => x.startsWith('  - `' + action + '`')); assert.ok(l, `no line for ${action}`); return l; };
+  for (const a of ['kill', 'restore', 'slow', 'unslow', 'flush', 'spike', 'bust', 'unbust', 'bloat', 'unbloat']) item(a);
+  assert.match(item('kill'), /any node/);
+  assert.match(item('flush'), /`llm`, `api`\)/);
+  assert.doesNotMatch(item('flush'), /`cache`/, 'a response cache has no flush action');
+  assert.match(item('slow'), /`cache`/);
+  assert.doesNotMatch(item('slow'), /`router`/, 'a router has no slow action');
+  assert.match(item('spike'), /`source`/);
+  assert.match(item('spike'), /30/);
+  assert.match(item('spike'), /trace/);
+  for (const a of ['bust', 'unbust', 'bloat', 'unbloat']) assert.match(item(a), /\(`source`\)/, a);
+  const ru = cli(['schema'], { lang: 'ru' }).stdout;
+  assert.ok(ru.split('\n').some((l) => l.startsWith('  - `kill`') && /любой узел/.test(l)), 'the Russian schema lists the actions too');
+});

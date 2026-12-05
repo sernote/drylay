@@ -283,4 +283,4 @@ const inspectDocument = (raw, registry) => createScenarioTools(registry).inspect
 const USER_ERRORS = new Set(['unknown-type']);
 const userInputErrors = (diagnostics) => diagnostics.filter((d) => USER_ERRORS.has(d.code)).map((d) => ({ ...d, severity: 'error' }));
 
-module.exports = { createScenarioTools, inspectDocument, userInputErrors, normalizeTraceRow, TRACE_CLOCK, exportScenario, EVENTS, BASIS, BASIS_HINT, clamp, reaches, planOf, newId };
+module.exports = { createScenarioTools, inspectDocument, userInputErrors, normalizeTraceRow, TRACE_CLOCK, exportScenario, EVENTS, EVENT_ACTION, BASIS, BASIS_HINT, clamp, reaches, planOf, newId };

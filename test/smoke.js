@@ -257,6 +257,21 @@ ok('sweep --csv: поля с запятыми и кавычками в кавы�
   assert.strictEqual(parse(row).length, 4); assert(/^1,100\.00,[\d.]+,[\d.]+$/.test(row), 'значения без кавычек, как раньше: ' + row);
   assert.strictEqual(csvLine(['a"b', 'x\ny', 'plain', '≥ 4']), '"a""b","x\ny",plain,≥ 4');
 });
+ok('sweep --csv: need — сырое число без «≥», а need_lower_bound — последней колонкой, после SLO', () => {
+  const csvParse = (line) => { const out = []; let cur = '', q = false; for (let i = 0; i < line.length; i++) { const c = line[i]; if (q) { if (c === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (c === '"') q = false; else cur += c; } else if (c === '"') q = true; else if (c === ',') { out.push(cur); cur = ''; } else cur += c; } out.push(cur); return out; };
+  const args = [S('gateway.json'), '--vary', 'traffic=1,4', '--seeds', '1', '--duration', '60'];
+  const [hd, ...rows] = main(['sweep', ...args, '--metrics', 'okShare,need', '--slo', 'okShare>=99', '--csv']).split('\n').map(csvParse);
+  assert.deepStrictEqual(hd, ['traffic', 'Успешных, %', 'Нужно нод при пороге', 'SLO', 'need_lower_bound']);
+  const doc = J('sweep', ...args, '--metrics', 'okShare,need', '--slo', 'okShare>=99');
+  assert.deepStrictEqual(rows.map((r) => [r[2], r[4]]), doc.rows.map((r) => [r.mean.need == null ? '' : String(r.mean.need), String(r.needAtLeast)]));
+  assert(rows.some((r) => r[4] === 'true') && rows.some((r) => r[4] === 'false'), 'при четырёхкратном трафике пул упирается: ' + JSON.stringify(rows));
+  assert(rows.every((r) => !r[2].includes('≥')), JSON.stringify(rows));
+  const plain = main(['sweep', ...args, '--csv']).split('\n').map(csvParse);
+  assert.strictEqual(plain[0][plain[0].length - 1], 'need_lower_bound', 'need входит в метрики по умолчанию');
+  assert(plain.slice(1).every((r) => r.length === plain[0].length));
+  const none = main(['sweep', ...args, '--metrics', 'okShare', '--csv']).split('\n')[0];
+  assert.strictEqual(none, 'traffic,"Успешных, %"', 'без need колонки прежние');
+});
 ok('кейсы держатся', () => { resetExit(); const r = J('case', 'check', C()); assert(r.ok && r.cases.length >= 3); assert.strictEqual(lastExit(), 0); });
 ok('правка модели ломает эталон, и это видно', () => {
   const d = copyCase('timestamp-in-prompt'), f = path.join(d, 'scenario.json'), g = JSON.parse(fs.readFileSync(f, 'utf8'));

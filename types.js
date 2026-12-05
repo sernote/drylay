@@ -46,4 +46,4 @@ function template(name, dir) {
   return { dir: v ? 'v' : 'h', basis: 'assumed', cfg: { thr: 75 }, nodes: N, edges: E };
 }
 
-module.exports = { normalizeTraceRow, TRACE_CLOCK, exportScenario, TYPES, SVC, TERMINAL, EVENTS, BASIS, BASIS_HINT, MODEL_KEYS, defaults, clamp, sanitize, lint, eventProblem, eventIssue, edgeProblem, reaches, template, planOf, newId };
+module.exports = { normalizeTraceRow, TRACE_CLOCK, exportScenario, TYPES, SVC, TERMINAL, EVENTS, EVENT_ACTION: doc.EVENT_ACTION, BASIS, BASIS_HINT, MODEL_KEYS, defaults, clamp, sanitize, lint, eventProblem, eventIssue, edgeProblem, reaches, template, planOf, newId };

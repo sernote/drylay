@@ -401,7 +401,13 @@ function cmdSweep(pos, opt) {
   if (opt.json) return JSON.stringify({ command: 'sweep', scenario: pos[0], basis: basisOf(base), vary, seeds: o.seeds, rows, best: best ? best.values : null, bestBy: bestKey, ...(warn.length ? { warnings: warn } : {}) }, null, 1);
   const hd = vary.map((v) => v.lhs).concat(keys.map((k) => M[k][0]), slo.length ? ['SLO'] : []);
   const body = rows.map((r) => r.values.concat(keys.map((k) => fmtR(r, k, r.mean[k])), slo.length ? [r.slo ? msg("yes") : msg("no")] : []));
-  if (opt.csv) { for (const w of warn) console.error(w); return [hd, ...body].map(csvLine).join('\n'); }
+  if (opt.csv) {
+    // For a spreadsheet: need as the raw mean, and whether it is only a lower bound in a last column of its own
+    const need = keys.includes('need'), cells = (r) => r.values.concat(keys.map((k) => (k === 'need' ? (r.mean.need == null ? '' : String(r.mean.need)) : fmtR(r, k, r.mean[k]))),
+      slo.length ? [r.slo ? msg("yes") : msg("no")] : [], need ? [r.needAtLeast ? 'true' : 'false'] : []);
+    for (const w of warn) console.error(w);
+    return [hd.concat(need ? ['need_lower_bound'] : []), ...rows.map(cells)].map(csvLine).join('\n');
+  }
   return [msg("# Parameter sweep: {0}", pos[0]), '', basisLine(base), msg("{0} combinations, {1} seeds each. The table shows means.", rows.length, o.seeds), ...quoted(warn), '', table(hd, body), '',
     ...(keys.includes('need') && rows.some((r) => r.needAtLeast) ? [msg("A ≥ in the node count column marks a saturated pool. It gives a lower bound. Use capacity --find nodes for SLO-based sizing."), ''] : []),
     best ? msg("Best by {0}{1}: {2}.", M[bestKey][0], slo.length ? msg(" among variants meeting the SLO") : '', vary.map((v, i) => v.lhs + '=' + best.values[i]).join(', ')) : msg("No variant meets the SLO.")].join('\n');
@@ -789,6 +795,20 @@ function cmdShare(pos, opt) {
   return made.href;
 }
 
+// What each event action does, for the scenario format; the node types it changes come from the catalog (eventTypes)
+const EVENT_DOES = {
+  kill: msg("takes the node down. Its requests in flight fail, and a client stops sending traffic"),
+  restore: msg("brings a killed node back. An LLM node loads its model again for its warmup time"),
+  slow: msg("runs the node at one-third speed"),
+  unslow: msg("returns a slowed node to normal speed"),
+  flush: msg("clears the node's prompt cache"),
+  spike: msg("triples the client's request rate for `sec` seconds, 30 by default. A client that replays a traffic trace is unaffected"),
+  bust: msg("puts a timestamp at the start of every prompt of the client, so its requests get no prompt-cache hits on LLM nodes or external APIs"),
+  unbust: msg("removes the timestamp that bust added"),
+  bloat: msg("adds 20,000 shared tokens to every prompt of the client, as if every scenario were pasted into it"),
+  unbloat: msg("removes the tokens that bloat added"),
+};
+const eventTypes = (k) => (T.EVENT_ACTION[k] ? Object.keys(T.TYPES).filter((t) => T.TYPES[t].actions.includes(T.EVENT_ACTION[k])).map((t) => '`' + t + '`').join(', ') : msg("any node"));
 // Каталог для schema --json: те же таблицы команд, нод и метрик, по которым CLI проверяет ввод, с подписями на языке вывода
 const catalog = () => ({
   operations: OPERATIONS, types: T.TYPES,
@@ -812,7 +832,8 @@ function cmdSchema(pos, opt) {
     msg("- `cfg.traceClock`: time origin for file-backed traffic traces. With `shared`, traces share a clock. The earliest timestamp across all files becomes zero, preserving offsets between clients. With `per-file` or no setting, each file starts at its own first request. Default duration extends to the final request on the selected timeline. The `traffic` multiplier scales that timeline."),
     msg("- `nodes[]`: `{ id, type, name, x, y, p }`. A source can specify a `trace` file path (CLI) or an embedded array of requests (CLI and browser)."),
     msg("- `edges[]`: `{ from, to }`, using node IDs. The loader drops cycles, calls to sources, and calls from LLM nodes or external APIs."),
-    msg("- `events[]`: `{ t, do, node, sec? }`. Schedule failures with `t` in seconds from the start of measurement and `node` as a name or ID. Actions: ") + Object.keys(T.EVENTS).map((k) => '`' + k + '`').join(', ') + '.', '',
+    msg("- `events[]`: `{ t, do, node, sec? }`. Schedule failures with `t` in seconds from the start of measurement and `node` as a name or ID. An action on a node type outside its list changes nothing and is reported as a warning. Actions:"),
+    ...Object.keys(T.EVENTS).map((k) => `  - \`${k}\` (${eventTypes(k)}): ${EVENT_DOES[k]}.`), '',
     msg("## Traffic traces"), '', msg("Embedded rows use `{ t, prompt, out, prefix?, shared?, session? }`. The time `t` is seconds from scenario start. Use positive input/output token counts, a nonnegative shared-token count, and string or numeric IDs. Requests are replayed in time order, preserving the order of ties. An empty array produces no requests. An invalid row prevents the scenario from loading."), '', msg("File-backed traces accept JSONL or a JSON array. The CLI reports and skips invalid data rows if other rows can be replayed. Invalid JSON or a file containing only invalid rows fails to load."), msg("One request per line. Supply `t` in seconds or `ts`/`timestamp` in ISO or epoch format, and token counts in `prompt_tokens` and `completion_tokens`."),
     msg("Optional: `prefix` (system prompt ID), `shared` (number of leading prompt tokens common to requests with this prefix, regardless of cache hits) and `session` (conversation ID for cached session context). The [replica-prefix-cache case](../cases/replica-prefix-cache/README.md) shows how changing the number of replicas affects cache hits."), '', msg("## Node types"), ''];
   for (const [t, d] of Object.entries(T.TYPES)) {

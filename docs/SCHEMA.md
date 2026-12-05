@@ -8,7 +8,17 @@ A scenario is a JSON object with `{ dir, cfg, events?, nodes, edges }`. Both the
 - `cfg.traceClock`: time origin for file-backed traffic traces. With `shared`, traces share a clock. The earliest timestamp across all files becomes zero, preserving offsets between clients. With `per-file` or no setting, each file starts at its own first request. Default duration extends to the final request on the selected timeline. The `traffic` multiplier scales that timeline.
 - `nodes[]`: `{ id, type, name, x, y, p }`. A source can specify a `trace` file path (CLI) or an embedded array of requests (CLI and browser).
 - `edges[]`: `{ from, to }`, using node IDs. The loader drops cycles, calls to sources, and calls from LLM nodes or external APIs.
-- `events[]`: `{ t, do, node, sec? }`. Schedule failures with `t` in seconds from the start of measurement and `node` as a name or ID. Actions: `kill`, `restore`, `slow`, `unslow`, `flush`, `spike`, `bust`, `unbust`, `bloat`, `unbloat`.
+- `events[]`: `{ t, do, node, sec? }`. Schedule failures with `t` in seconds from the start of measurement and `node` as a name or ID. An action on a node type outside its list changes nothing and is reported as a warning. Actions:
+  - `kill` (any node): takes the node down. Its requests in flight fail, and a client stops sending traffic.
+  - `restore` (any node): brings a killed node back. An LLM node loads its model again for its warmup time.
+  - `slow` (`gateway`, `classifier`, `agent`, `service`, `llm`, `api`, `embedder`, `reranker`, `vectordb`, `cache`, `guardrails`, `tools`): runs the node at one-third speed.
+  - `unslow` (`gateway`, `classifier`, `agent`, `service`, `llm`, `api`, `embedder`, `reranker`, `vectordb`, `cache`, `guardrails`, `tools`): returns a slowed node to normal speed.
+  - `flush` (`llm`, `api`): clears the node's prompt cache.
+  - `spike` (`source`): triples the client's request rate for `sec` seconds, 30 by default. A client that replays a traffic trace is unaffected.
+  - `bust` (`source`): puts a timestamp at the start of every prompt of the client, so its requests get no prompt-cache hits on LLM nodes or external APIs.
+  - `unbust` (`source`): removes the timestamp that bust added.
+  - `bloat` (`source`): adds 20,000 shared tokens to every prompt of the client, as if every scenario were pasted into it.
+  - `unbloat` (`source`): removes the tokens that bloat added.
 
 ## Traffic traces
 
