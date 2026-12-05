@@ -509,6 +509,8 @@ window.addEventListener('hashchange', () => { clearTimeout(saveT); saveT = 0; lo
 /* ---------- запуск ---------- */
 renderCaseMenu(); renderHistoryButtons(); renderRunHint();
 diagram.renderNodes(); diagram.renderEdges(); inspector.render(); diagram.fit(); renderLive(true);
+// On a narrow screen the run summary is a drawer shown for a selection: a case link opens it with the case card.
+if (openCase && narrow()) select({ kind: 'stand' });
 if (rejected) toast(() => (startMessage ? startMessage + ' ' : '') + rejectedText(), showRejectedLabel, showRejected);
 else if (startMessage) toast(startMessage);
 else noticeTraceFiles();

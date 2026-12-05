@@ -313,6 +313,46 @@ export const checks = [
     },
   },
   {
+    // On a narrow screen the run summary is a drawer over the canvas, shown only for a selection. A case link opens it,
+    // so the question and the variants are seen before anything else; the close button gives the canvas back.
+    name: 'at 390×844 a case link opens the run summary with the question and visibly separate variants, and its close button shows the canvas',
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 390, height: 844 }, hash: '?lang=ru&case=timestamp-in-prompt' });
+      const ru = inLang('ru', () => catalog.copy('timestamp-in-prompt'));
+      const card = page.locator('#insp .case-card');
+      assert.equal(await card.locator('.q').isVisible(), true, 'the question is visible on load');
+      assert.equal(await card.locator('.q').textContent(), ru.question);
+      assert.equal(await card.locator('.variants').isVisible(), true, 'the variants are visible on load');
+      assert.equal(await page.locator('#insp .x').isVisible(), true, 'the drawer can be closed');
+      const items = await card.locator('.variants > *').evaluateAll((els) => els.map((el) => {
+        const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+        return { text: el.textContent, current: el.getAttribute('aria-current'), left: r.left, right: r.right, top: r.top, bottom: r.bottom, weight: Number(s.fontWeight) };
+      }));
+      assert.deepEqual(items.map((i) => i.text), [`A: ${ru.variants.a}`, `B: ${ru.variants.b}`]);
+      const [a, b] = items;
+      const gap = Math.max(b.left - a.right, b.top - a.bottom);
+      assert.ok(gap >= 4, `A and B are visibly apart, side by side or one under the other: ${JSON.stringify(items)}`);
+      assert.equal(a.current, 'true');
+      assert.ok(a.weight > b.weight, `the current variant stands out from the link: ${a.weight} vs ${b.weight}`);
+      await page.locator('#insp .x').click();
+      assert.equal(await page.locator('#insp').isVisible(), false, 'the close button hides the drawer');
+      assert.equal(await page.locator('#cv').isVisible(), true, 'the canvas stays');
+      assert.equal(await page.locator('#nodes .node').first().isVisible(), true, 'the diagram is visible');
+      assert.equal(await page.locator('.chartbox').isVisible(), true, 'the chart strip comes back');
+    },
+  },
+  {
+    name: 'at 390×844 an unknown case or a share link with a case does not open the run summary on load',
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 390, height: 844 }, hash: '?lang=ru&case=nope' });
+      assert.equal(await page.locator('#insp').isVisible(), false, 'an unknown case opens the draft without the drawer');
+      const linked = { dir: 'v', cfg: { thr: 75 }, nodes: [{ id: 'c', type: 'source', name: 'Linked Ω', x: 40, y: 40 }], edges: [] };
+      const { page: shared } = await open({ viewport: { width: 390, height: 844 }, hash: '?lang=ru&case=timestamp-in-prompt' + shareHash(linked) });
+      assert.equal((await exported(shared)).nodes[0].name, 'Linked Ω');
+      assert.equal(await shared.locator('#insp').isVisible(), false, 'the share link wins and opens without the drawer');
+    },
+  },
+  {
     name: 'a case with a trace file replays its requests in the browser',
     async run({ open }) {
       const { page } = await open({ hash: '?case=replica-prefix-cache' });
