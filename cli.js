@@ -378,11 +378,13 @@ function cmdCompare(pos, opt, agent) {
   const { mean: effMean, min: effMin, max: effMax } = res.annualEffect, volume = res.volumeDiffers;
   const sloA = res.slo ? violationTexts(res.slo.a) : [], sloB = res.slo ? violationTexts(res.slo.b) : [];
   const basis = basisOf(gB) === basisOf(gA) ? basisOf(gA) : 'assumed';
-  const doc = () => ({ command: 'compare', a: pos[0], b: pos[1] || pos[0], set: opt.set || [], setB: opt['set-b'] || [], basis, duration: a.duration, warmup: a.warmup, seeds: o.seeds, metrics: out,
+  const ownWindows = a.duration !== b.duration || a.warmup !== b.warmup;   // no --duration and B planned to another window
+  const doc = () => ({ command: 'compare', a: pos[0], b: pos[1] || pos[0], set: opt.set || [], setB: opt['set-b'] || [], basis, duration: a.duration, warmup: a.warmup, ...(ownWindows ? { windows: { a: planned(a), b: planned(b) } } : {}), seeds: o.seeds, metrics: out,
     annualEffect: { mean: effMean, min: effMin, max: effMax }, volumeDiffers: volume, slo: slo.length ? { a: sloA, b: sloB } : null, errors: { a: a.errs, b: b.errs }, ...(evWarn.length ? { warnings: evWarn } : {}) });
   if (agent) return compareOutcome(pos, opt, o, slo, res, { basis, setsB, sloA, sloB, detail: doc(), warnings: evWarn });
   if (opt.json) return JSON.stringify(doc(), null, 1);
-  const lines = [msg("# Before and after"), '', msg("A (baseline): {0}", pos[0]) + (opt.set ? ' + ' + opt.set.join('; ') : ''), `B: ${pos[1] || pos[0]}` + (opt['set-b'] ? ' + ' + opt['set-b'].join('; ') : ''), basisLine(basisOf(gB) === 'assumed' ? gB : gA), head(pos[0], a, o), ...quoted(evWarn), '',
+  const lines = [msg("# Before and after"), '', msg("A (baseline): {0}", pos[0]) + (opt.set ? ' + ' + opt.set.join('; ') : ''), `B: ${pos[1] || pos[0]}` + (opt['set-b'] ? ' + ' + opt['set-b'].join('; ') : ''), basisLine(basisOf(gB) === 'assumed' ? gB : gA), head(pos[0], a, o),
+    ...(ownWindows ? [msg("Each variant ran in its own window: A {0} s, B {1} s.", a.duration, b.duration)] : []), ...quoted(evWarn), '',
     table([msg("Metric"), 'A', 'B', 'Δ', msg("Direction"), msg("Consistency")], rows), '', changeNote('Δ'), '',
     Math.abs(effMean) < 1 ? msg("Spending stayed the same.") : msg("Annual effect at this load: {0} of ${1} (across seeds, {2} to {3}, positive means savings).", effMean > 0 ? msg("savings") : msg("a cost increase"), Math.abs(effMean).toFixed(0), effMin.toFixed(0), effMax.toFixed(0))];
   if (volume) lines.push(msg("Arrival counts differ. Traffic volume explains part of the cost difference."));
@@ -405,7 +407,7 @@ function compareOutcome(pos, opt, o, slo, res, x) {
     ...(failed ? { error: { code: 'slo_violated', field: '--slo', message: [msg("SLO for A: {0}.", met(x.sloA)), msg("SLO for B: {0}.", met(x.sloB))].join(' ') } } : {}),
     result: { window: windowOf(res), seeds: seedsOf(o), metrics, annualEffect: { unit: 'USD/year', ...res.annualEffect }, volumeDiffers: res.volumeDiffers,
       slo: conditions ? { conditions, a: side(res.slo.a), b: side(res.slo.b) } : null },
-    recipe: { seed: o.seed, seeds: o.seeds, windows: { a: planned(res), b: planned(res) }, scenarios: { a: path.resolve(pos[0]), b: path.resolve(pos[1] || pos[0]) },
+    recipe: { seed: o.seed, seeds: o.seeds, windows: { a: planned(a), b: planned(b) }, scenarios: { a: path.resolve(pos[0]), b: path.resolve(pos[1] || pos[0]) },
       overrides: { a: opt.set || [], b: x.setsB }, events: { a: o.events, b: o.events }, conditions, metrics: Object.keys(metrics) } };
 }
 

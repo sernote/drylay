@@ -84,6 +84,7 @@
   "Errors across seeds: ": "Ошибки по всем seed: ",
   "No errors.": "Ошибок нет.",
   "Measurement duration {0} s": "Длительность {0} с",
+  "Each variant ran in its own window: A {0} s, B {1} s.": "Каждый вариант прогнан в своём окне: A {0} с, B {1} с.",
   " after {0} s of warmup": ", перед ней {0} с разогрева",
   ". Seeds {0}–{1} ({2} runs).": "; seed {0}–{1} ({2} шт.).",
   ". Seed {0}.": "; один seed: {0}.",

@@ -515,6 +515,31 @@ test('compare of two files fingerprints each side, and an override of B is named
   refused(cli(['compare', a, '--set', '@llm.noSuchField=1', '--set-b', 'traffic=2', ...AGENT], { cwd: dir }), 'unknown_parameter', '--set');
 });
 
+test('compare of a replay at twice the rate runs B in its own window and says so; one window keeps the legacy JSON', () => {
+  const replay = path.join(repo, 'scenarios', 'replay.json'), args = [replay, '--set-b', 'traffic=2', '--seed', '1', '--seeds', '1'];
+  const out = answer(cli(['compare', ...args, ...AGENT]));
+  assert.deepEqual(out.recipe.variants.map((x) => [x.id, x.duration, x.warmup]), [['a', 731, 0], ['b', 381, 0]]);
+  assert.deepEqual(out.result.window, { duration: 731, warmup: 0, unit: 's' }, 'the window of A; the recipe has both');
+  const json = JSON.parse(cli(['compare', ...args, '--json']).stdout);
+  assert.deepEqual([json.duration, json.warmup, json.windows], [731, 0, { a: { duration: 731, warmup: 0 }, b: { duration: 381, warmup: 0 } }]);
+  const text = cli(['compare', ...args]).stdout;
+  assert.match(text, /Each variant ran in its own window: A 731 s, B 381 s\./, text);
+  const ru = cli(['compare', ...args], { lang: 'ru' }).stdout;
+  assert.match(ru, /Каждый вариант прогнан в своём окне: A 731 с, B 381 с\./, ru);
+
+  const one = cli(['compare', GATEWAY, '--set-b', 'traffic=2', ...SHORT, '--json']), j = JSON.parse(one.stdout);
+  assert.equal('windows' in j, false, 'the same window keeps the legacy keys');
+  assert.doesNotMatch(cli(['compare', GATEWAY, '--set-b', 'traffic=2', ...SHORT]).stdout, /own window/);
+});
+
+test('compare from a zero cache hit prints the change with a direction, not unchanged', () => {
+  const args = ['compare', GATEWAY, '--set', '@source.sharedPct=0', '--set-b', '@source.sharedPct=70', '--duration', '120', '--warmup', '0', '--seed', '1', '--seeds', '2'];
+  const row = cli(args).stdout.split('\n').find((l) => /^\| Prompt served from cache/.test(l));
+  assert.match(row, /^\| Prompt served from cache, % \| 0\.0 \| [1-9]\d\.\d \| — \| better \| consistent, 2\/2 \|$/, row);
+  const hit = answer(cli([...args, ...AGENT])).result.metrics.hit;
+  assert.deepEqual([hit.delta, hit.direction, hit.consistency.status], [null, 'better', 'consistent']);
+});
+
 // ---------- inputs, traces and privacy ----------
 
 // The bundled replay scenario beside a synthetic three-row trace whose rows carry a private session value.
