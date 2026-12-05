@@ -118,7 +118,7 @@ ok('each family reads what its views show', () => {
   const common = ['asleep', 'bloat', 'bust', 'cost', 'down', 'loadingUntil', 'rateErr', 'rateIn', 'received', 'slow', 'spikeUntil', 'waking'];
   assert.deepEqual(keys('c'), common);
   assert.deepEqual(keys('g'), [...common, 'busy', 'queued'].sort());
-  assert.deepEqual(keys('l'), [...common, 'active', 'bat', 'batchQueued', 'cacheUsed', 'ePre', 'eSlot', 'pre', 'queued', 'sCached', 'sPrompt', 'tokRate'].sort());
+  assert.deepEqual(keys('l'), [...common, 'active', 'bat', 'batchQueued', 'cacheUsed', 'ePre', 'eSlot', 'kvUsed', 'pre', 'queued', 'sCached', 'sPrompt', 'tokRate'].sort());
   assert.deepEqual(keys('a'), [...common, 'busy', 'sCached', 'sPrompt', 'tokRate'].sort());
   assert.deepEqual(keys('w'), [...common, 'inflight', 'rateRetry'].sort());
   assert.deepEqual(keys('r'), [...common, 'rateEsc'].sort());

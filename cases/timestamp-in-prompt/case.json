@@ -1,7 +1,7 @@
 {
  "title": "A timestamp at the start of a prompt",
  "question": "What happens to a pool when a per-request value appears at the start of the system prompt?",
- "answer": "The bill stays the same but headroom disappears. The prefix cache stops helping, so prefill processes almost every prompt token, TTFT p95 rises severalfold, and peak utilization climbs from about 68% to 77%, past the 75% sizing target.",
+ "answer": "The bill stays the same but headroom disappears. The prefix cache stops helping, so prefill processes almost every prompt token, TTFT p95 rises severalfold, and peak utilization climbs from about 54% to 97%, past the 75% sizing target.",
  "scenario": "scenario.json",
  "run": {
   "duration": "600",
@@ -55,37 +55,37 @@
  ],
  "golden": {
   "tolerance": 0.1,
-  "recorded": "2026-11-23",
+  "recorded": "2026-12-05",
   "a": {
-   "okShare": 0.999917,
-   "ttft50": 0.110917,
-   "ttft95": 0.221017,
-   "e2e95": 16.028,
+   "okShare": 0.99988,
+   "ttft50": 0.122505,
+   "ttft95": 0.279153,
+   "e2e95": 18.84,
    "perHour": 15,
-   "perReq": 0.000521422,
-   "util": 0.595585,
-   "peak": 0.676196,
-   "hit": 0.698701,
-   "tokPerSec": 2407.2
+   "perReq": 0.000758968,
+   "util": 0.466814,
+   "peak": 0.538553,
+   "hit": 0.69794,
+   "tokPerSec": 1662.13
   },
   "b": {
-   "okShare": 0.999917,
-   "ttft50": 0.649933,
-   "ttft95": 1.99304,
-   "e2e95": 17.234,
+   "okShare": 0.996081,
+   "ttft50": 0.683055,
+   "ttft95": 2.56554,
+   "e2e95": 32.06,
    "perHour": 15,
-   "perReq": 0.000522363,
-   "util": 0.669811,
-   "peak": 0.771502,
-   "hit": 2.96843e-05,
-   "tokPerSec": 2407.2
+   "perReq": 0.000770932,
+   "util": 0.829955,
+   "peak": 0.973776,
+   "hit": 0,
+   "tokPerSec": 1640.08
   }
  },
  "translations": {
   "ru": {
    "A timestamp at the start of a prompt": "Метка времени в начале промпта",
    "What happens to a pool when a per-request value appears at the start of the system prompt?": "Что будет с пулом, если в начало системного промпта попадёт значение, которое меняется от запроса к запросу?",
-   "The bill stays the same but headroom disappears. The prefix cache stops helping, so prefill processes almost every prompt token, TTFT p95 rises severalfold, and peak utilization climbs from about 68% to 77%, past the 75% sizing target.": "Счёт не меняется, а запас исчезает: кэш перестаёт помогать, почти весь промпт идёт через prefill, TTFT p95 растёт в разы, а пик загрузки поднимается примерно с 68 до 77 %, выше порога закупки в 75 %.",
+   "The bill stays the same but headroom disappears. The prefix cache stops helping, so prefill processes almost every prompt token, TTFT p95 rises severalfold, and peak utilization climbs from about 54% to 97%, past the 75% sizing target.": "Счёт не меняется, а запас исчезает: кэш перестаёт помогать, почти весь промпт идёт через prefill, TTFT p95 растёт в разы, а пик загрузки поднимается примерно с 54 до 97 %, выше порога закупки в 75 %.",
    "stable prefix": "стабильный префикс",
    "timestamp at the start": "метка времени в начале",
    "At most 0.01 % of prompt tokens come from cache": "Из кэша берётся не больше 0,01 % промпта",

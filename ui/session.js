@@ -4,6 +4,7 @@
 // inputs. A new diagram gets a new run built by makeSim(graph). The session has no page: views draw from its state
 // and change it through its commands. Frame timing and the step limit of sim.advance stay with the page.
 const { STEP } = require('../sim.js');
+const { kvUsed } = require('../nodes/llm/serve.js');
 const { snapshot, restore, createHistory } = require('./history.js');
 
 // What the views read about a node: plain values copied from the run, so no queue or list of the run leaves the
@@ -23,11 +24,12 @@ const FAMILY = {
   cache: hits,
   service: (r) => ({ busy: r.busy, queued: r.queue.length }),
   api: (r) => ({ busy: r.busy, ...prompts(r) }),
-  llm(r) {
+  llm(r, n) {
     let pre = 0, bat = 0;
     for (const j of r.active) { if (j.pre > 0) pre++; else if (j.b) bat++; }
+    const cap = n && n.p ? n.p.cacheK * 1000 : 0;
     return { active: r.active.length, pre, bat, queued: r.queue.length, batchQueued: r.bq.length,
-      eSlot: r.eSlot, ePre: r.ePre, cacheUsed: r.cacheUsed, ...prompts(r) };
+      eSlot: r.eSlot, ePre: r.ePre, cacheUsed: r.cacheUsed, kvUsed: kvUsed(r, cap), ...prompts(r) };
   },
 };
 
@@ -132,7 +134,7 @@ function createEditorSession(graph, makeSim, options = {}) {
     reading(id) {
       const n = graph.nodes.find((x) => x.id === id); if (!n) return null;
       const run = shown(), r = run.R(id), family = FAMILY[run.kind(n.type)] || FAMILY.service;
-      return { ...shared(r), ...family(r) };
+      return { ...shared(r), ...family(r, n) };
     },
     edgeReading(id) { const e = shown().E(id); return { rate: e.rate, errRate: e.errRate }; },
     // The observed run and its events become the baseline. A busy job is partial: it is refused.

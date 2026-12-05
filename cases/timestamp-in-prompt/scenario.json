@@ -12,7 +12,7 @@
    "x": 40,
    "y": 200,
    "p": {
-    "rps": 8,
+    "rps": 5.5,
     "prompt": 3000,
     "sharedPct": 70,
     "prefixes": 20,

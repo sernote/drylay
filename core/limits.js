@@ -15,7 +15,7 @@ function takeToken(state, limit, now) {
 // Whether no retry can fix an error. '429' is a gateway's own limit: it goes back to the client and is not retried.
 // An external API's limit is 'api_429': a gateway retries it and a router goes around it. The list stays private, so
 // no consumer can change it for the other simulators in the process.
-const NORETRY = new Set(['429', 'blocked', 'timeout']);
+const NORETRY = new Set(['429', 'blocked', 'timeout', 'kv_oom']);
 const noRetry = (err) => NORETRY.has(err);
 
 module.exports = Object.freeze({ takeToken, noRetry });

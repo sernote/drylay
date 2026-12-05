@@ -1,366 +1,410 @@
 {
- "v": 1,
- "capacity": {
-  "window": {
-   "duration": 600,
-   "warmup": 0,
-   "seeds": [
-    1,
-    2,
-    3
-   ],
-   "traffic": 2
-  },
-  "slo": {
-   "ttft95Max": 1.5,
-   "okShareMin": 0.995
-  },
-  "sizes": [
-   {
-    "nodes": 1,
-    "seeds": [
-     {
-      "seed": 1,
-      "arr": 9732,
-      "ttft95": 18.7637,
-      "okShare": 0.237833,
-      "passes": false,
-      "violated": [
-       "ttft95",
-       "okShare"
-      ]
-     },
-     {
-      "seed": 2,
-      "arr": 9483,
-      "ttft95": 18.7818,
-      "okShare": 0.24121,
-      "passes": false,
-      "violated": [
-       "ttft95",
-       "okShare"
-      ]
-     },
-     {
-      "seed": 3,
-      "arr": 9701,
-      "ttft95": 19.1023,
-      "okShare": 0.236568,
-      "passes": false,
-      "violated": [
-       "ttft95",
-       "okShare"
-      ]
-     }
+  "v": 1,
+  "capacity": {
+    "window": {
+      "duration": 600,
+      "warmup": 0,
+      "seeds": [
+        1,
+        2,
+        3
+      ],
+      "traffic": 2
+    },
+    "slo": {
+      "ttft95Max": 1.5,
+      "okShareMin": 0.995
+    },
+    "sizes": [
+      {
+        "nodes": 1,
+        "seeds": [
+          {
+            "seed": 1,
+            "arr": 9732,
+            "ttft95": 24.0729,
+            "okShare": 0.182337,
+            "passes": false,
+            "violated": [
+              "ttft95",
+              "okShare"
+            ]
+          },
+          {
+            "seed": 2,
+            "arr": 9483,
+            "ttft95": 23.6331,
+            "okShare": 0.19039,
+            "passes": false,
+            "violated": [
+              "ttft95",
+              "okShare"
+            ]
+          },
+          {
+            "seed": 3,
+            "arr": 9701,
+            "ttft95": 23.7114,
+            "okShare": 0.185131,
+            "passes": false,
+            "violated": [
+              "ttft95",
+              "okShare"
+            ]
+          }
+        ],
+        "passes": false,
+        "violated": [
+          "ttft95",
+          "okShare"
+        ]
+      },
+      {
+        "nodes": 2,
+        "seeds": [
+          {
+            "seed": 1,
+            "arr": 9732,
+            "ttft95": 23.484,
+            "okShare": 0.368029,
+            "passes": false,
+            "violated": [
+              "ttft95",
+              "okShare"
+            ]
+          },
+          {
+            "seed": 2,
+            "arr": 9483,
+            "ttft95": 23.8926,
+            "okShare": 0.381701,
+            "passes": false,
+            "violated": [
+              "ttft95",
+              "okShare"
+            ]
+          },
+          {
+            "seed": 3,
+            "arr": 9701,
+            "ttft95": 23.1926,
+            "okShare": 0.374737,
+            "passes": false,
+            "violated": [
+              "ttft95",
+              "okShare"
+            ]
+          }
+        ],
+        "passes": false,
+        "violated": [
+          "ttft95",
+          "okShare"
+        ]
+      },
+      {
+        "nodes": 3,
+        "seeds": [
+          {
+            "seed": 1,
+            "arr": 9732,
+            "ttft95": 23.1144,
+            "okShare": 0.564531,
+            "passes": false,
+            "violated": [
+              "ttft95",
+              "okShare"
+            ]
+          },
+          {
+            "seed": 2,
+            "arr": 9483,
+            "ttft95": 23.4908,
+            "okShare": 0.579228,
+            "passes": false,
+            "violated": [
+              "ttft95",
+              "okShare"
+            ]
+          },
+          {
+            "seed": 3,
+            "arr": 9701,
+            "ttft95": 23.0619,
+            "okShare": 0.56683,
+            "passes": false,
+            "violated": [
+              "ttft95",
+              "okShare"
+            ]
+          }
+        ],
+        "passes": false,
+        "violated": [
+          "ttft95",
+          "okShare"
+        ]
+      },
+      {
+        "nodes": 4,
+        "seeds": [
+          {
+            "seed": 1,
+            "arr": 9732,
+            "ttft95": 23.2353,
+            "okShare": 0.759465,
+            "passes": false,
+            "violated": [
+              "ttft95",
+              "okShare"
+            ]
+          },
+          {
+            "seed": 2,
+            "arr": 9483,
+            "ttft95": 23.0641,
+            "okShare": 0.788988,
+            "passes": false,
+            "violated": [
+              "ttft95",
+              "okShare"
+            ]
+          },
+          {
+            "seed": 3,
+            "arr": 9701,
+            "ttft95": 23.1346,
+            "okShare": 0.766316,
+            "passes": false,
+            "violated": [
+              "ttft95",
+              "okShare"
+            ]
+          }
+        ],
+        "passes": false,
+        "violated": [
+          "ttft95",
+          "okShare"
+        ]
+      },
+      {
+        "nodes": 5,
+        "seeds": [
+          {
+            "seed": 1,
+            "arr": 9732,
+            "ttft95": 22.4809,
+            "okShare": 0.959327,
+            "passes": false,
+            "violated": [
+              "ttft95",
+              "okShare"
+            ]
+          },
+          {
+            "seed": 2,
+            "arr": 9483,
+            "ttft95": 19.956,
+            "okShare": 0.994891,
+            "passes": false,
+            "violated": [
+              "ttft95",
+              "okShare"
+            ]
+          },
+          {
+            "seed": 3,
+            "arr": 9701,
+            "ttft95": 22.2329,
+            "okShare": 0.971373,
+            "passes": false,
+            "violated": [
+              "ttft95",
+              "okShare"
+            ]
+          }
+        ],
+        "passes": false,
+        "violated": [
+          "ttft95",
+          "okShare"
+        ]
+      },
+      {
+        "nodes": 6,
+        "seeds": [
+          {
+            "seed": 1,
+            "arr": 9732,
+            "ttft95": 1.3449,
+            "okShare": 0.999583,
+            "passes": true,
+            "violated": []
+          },
+          {
+            "seed": 2,
+            "arr": 9483,
+            "ttft95": 0.347968,
+            "okShare": 0.999463,
+            "passes": true,
+            "violated": []
+          },
+          {
+            "seed": 3,
+            "arr": 9701,
+            "ttft95": 0.354558,
+            "okShare": 0.999895,
+            "passes": true,
+            "violated": []
+          }
+        ],
+        "passes": true,
+        "violated": []
+      }
     ],
-    "passes": false,
-    "violated": [
-     "ttft95",
-     "okShare"
-    ]
-   },
-   {
-    "nodes": 2,
-    "seeds": [
-     {
-      "seed": 1,
-      "arr": 9732,
-      "ttft95": 18.9427,
-      "okShare": 0.480088,
-      "passes": false,
-      "violated": [
-       "ttft95",
-       "okShare"
-      ]
-     },
-     {
-      "seed": 2,
-      "arr": 9483,
-      "ttft95": 18.3982,
-      "okShare": 0.496235,
-      "passes": false,
-      "violated": [
-       "ttft95",
-       "okShare"
-      ]
-     },
-     {
-      "seed": 3,
-      "arr": 9701,
-      "ttft95": 18.6587,
-      "okShare": 0.489272,
-      "passes": false,
-      "violated": [
-       "ttft95",
-       "okShare"
-      ]
-     }
-    ],
-    "passes": false,
-    "violated": [
-     "ttft95",
-     "okShare"
-    ]
-   },
-   {
-    "nodes": 3,
-    "seeds": [
-     {
-      "seed": 1,
-      "arr": 9732,
-      "ttft95": 18.4819,
-      "okShare": 0.733065,
-      "passes": false,
-      "violated": [
-       "ttft95",
-       "okShare"
-      ]
-     },
-     {
-      "seed": 2,
-      "arr": 9483,
-      "ttft95": 18.5529,
-      "okShare": 0.758103,
-      "passes": false,
-      "violated": [
-       "ttft95",
-       "okShare"
-      ]
-     },
-     {
-      "seed": 3,
-      "arr": 9701,
-      "ttft95": 18.553,
-      "okShare": 0.734729,
-      "passes": false,
-      "violated": [
-       "ttft95",
-       "okShare"
-      ]
-     }
-    ],
-    "passes": false,
-    "violated": [
-     "ttft95",
-     "okShare"
-    ]
-   },
-   {
-    "nodes": 4,
-    "seeds": [
-     {
-      "seed": 1,
-      "arr": 9732,
-      "ttft95": 17.3737,
-      "okShare": 0.977212,
-      "passes": false,
-      "violated": [
-       "ttft95",
-       "okShare"
-      ]
-     },
-     {
-      "seed": 2,
-      "arr": 9483,
-      "ttft95": 8.3835,
-      "okShare": 0.999566,
-      "passes": false,
-      "violated": [
-       "ttft95"
-      ]
-     },
-     {
-      "seed": 3,
-      "arr": 9701,
-      "ttft95": 17.0155,
-      "okShare": 0.992173,
-      "passes": false,
-      "violated": [
-       "ttft95",
-       "okShare"
-      ]
-     }
-    ],
-    "passes": false,
-    "violated": [
-     "ttft95",
-     "okShare"
-    ]
-   },
-   {
-    "nodes": 5,
-    "seeds": [
-     {
-      "seed": 1,
-      "arr": 9732,
-      "ttft95": 0.274667,
-      "okShare": 1,
-      "passes": true,
-      "violated": []
-     },
-     {
-      "seed": 2,
-      "arr": 9483,
-      "ttft95": 0.247333,
-      "okShare": 0.999893,
-      "passes": true,
-      "violated": []
-     },
-     {
-      "seed": 3,
-      "arr": 9701,
-      "ttft95": 0.260583,
-      "okShare": 1,
-      "passes": true,
-      "violated": []
-     }
-    ],
-    "passes": true,
-    "violated": []
-   }
-  ],
-  "minNodes": 5,
-  "minimumProven": true,
-  "basis": "assumed"
- },
- "routing": {
-  "window": {
-   "duration": 300,
-   "warmup": 0,
-   "seeds": [
-    1,
-    2,
-    3
-   ]
-  },
-  "policies": {
-   "affinity": {
-    "seeds": [
-     {
-      "seed": 1,
-      "arr": 2968,
-      "ttft95": 0.3175,
-      "perHour": 17.8398,
-      "perReq": 0.000514411,
-      "okShare": 1
-     },
-     {
-      "seed": 2,
-      "arr": 2962,
-      "ttft95": 0.273,
-      "perHour": 16.6232,
-      "perReq": 0.000478833,
-      "okShare": 1
-     },
-     {
-      "seed": 3,
-      "arr": 3055,
-      "ttft95": 0.326,
-      "perHour": 19.9857,
-      "perReq": 0.000559072,
-      "okShare": 1
-     }
-    ],
-    "mean": {
-     "ttft95": 0.3055,
-     "perHour": 18.1496,
-     "perReq": 0.000517439
-    }
-   },
-   "rr": {
-    "seeds": [
-     {
-      "seed": 1,
-      "arr": 2968,
-      "ttft95": 0.462417,
-      "perHour": 15,
-      "perReq": 0.000432825,
-      "okShare": 1
-     },
-     {
-      "seed": 2,
-      "arr": 2962,
-      "ttft95": 0.435,
-      "perHour": 15,
-      "perReq": 0.000431928,
-      "okShare": 1
-     },
-     {
-      "seed": 3,
-      "arr": 3055,
-      "ttft95": 0.461083,
-      "perHour": 18.5385,
-      "perReq": 0.000517893,
-      "okShare": 1
-     }
-    ],
-    "mean": {
-     "ttft95": 0.452833,
-     "perHour": 16.1795,
-     "perReq": 0.000460882
-    }
-   }
-  },
-  "cheaper": "rr",
-  "faster": "affinity",
-  "basis": "assumed"
- },
- "diagnostics": {
-  "window": {
-   "duration": 120,
-   "warmup": 0,
-   "seeds": [
-    1
-   ]
-  },
-  "scenarios": {
-   "site-a.json": {
-    "computed": false,
-    "missingTrace": "traffic-week.jsonl"
-   },
-   "site-b.json": {
-    "computed": true,
-    "ttft95": 0.304333,
-    "perHour": 15,
+    "minNodes": 6,
+    "minimumProven": true,
     "basis": "assumed"
-   },
-   "site-c.json": {
-    "computed": false,
-    "unknownType": "tpu-pool",
-    "node": "n5"
-   }
-  }
- },
- "evidence": {
-  "case": "cases/ttft-claim",
-  "declaredBasis": "validated",
-  "observedUsable": false,
-  "calibrationUsable": true,
-  "window": {
-   "duration": 300,
-   "warmup": 0,
-   "seeds": [
-    1,
-    2,
-    3
-   ]
   },
-  "claims": [
-   {
-    "metric": "ttft95",
-    "on": "b",
-    "max": 1.5,
-    "value": 0.237347,
-    "holds": true
-   },
-   {
-    "metric": "okShare",
-    "on": "b",
-    "min": 0.995,
-    "value": 1,
-    "holds": true
-   }
-  ],
-  "claimsHold": true
- }
+  "routing": {
+    "window": {
+      "duration": 300,
+      "warmup": 0,
+      "seeds": [
+        1,
+        2,
+        3
+      ]
+    },
+    "policies": {
+      "affinity": {
+        "seeds": [
+          {
+            "seed": 1,
+            "arr": 2968,
+            "ttft95": 0.663655,
+            "perHour": 53.3247,
+            "perReq": 0.0015478,
+            "okShare": 0.999304
+          },
+          {
+            "seed": 2,
+            "arr": 2962,
+            "ttft95": 0.685113,
+            "perHour": 52.9849,
+            "perReq": 0.00153793,
+            "okShare": 1
+          },
+          {
+            "seed": 3,
+            "arr": 3055,
+            "ttft95": 0.700143,
+            "perHour": 59.8444,
+            "perReq": 0.0016888,
+            "okShare": 1
+          }
+        ],
+        "mean": {
+          "ttft95": 0.682971,
+          "perHour": 55.3847,
+          "perReq": 0.00159151
+        }
+      },
+      "rr": {
+        "seeds": [
+          {
+            "seed": 1,
+            "arr": 2968,
+            "ttft95": 1.55714,
+            "perHour": 50.2315,
+            "perReq": 0.00145649,
+            "okShare": 0.999305
+          },
+          {
+            "seed": 2,
+            "arr": 2962,
+            "ttft95": 3.39316,
+            "perHour": 50.5947,
+            "perReq": 0.00146958,
+            "okShare": 0.999652
+          },
+          {
+            "seed": 3,
+            "arr": 3055,
+            "ttft95": 1.77045,
+            "perHour": 57.6202,
+            "perReq": 0.00162659,
+            "okShare": 0.999323
+          }
+        ],
+        "mean": {
+          "ttft95": 2.24025,
+          "perHour": 52.8155,
+          "perReq": 0.00151755
+        }
+      }
+    },
+    "cheaper": "rr",
+    "faster": "affinity",
+    "basis": "assumed"
+  },
+  "diagnostics": {
+    "window": {
+      "duration": 120,
+      "warmup": 0,
+      "seeds": [
+        1
+      ]
+    },
+    "scenarios": {
+      "site-a.json": {
+        "computed": false,
+        "missingTrace": "traffic-week.jsonl"
+      },
+      "site-b.json": {
+        "computed": true,
+        "ttft95": 0.47621,
+        "perHour": 15,
+        "basis": "assumed"
+      },
+      "site-c.json": {
+        "computed": false,
+        "unknownType": "tpu-pool",
+        "node": "n5"
+      }
+    }
+  },
+  "evidence": {
+    "case": "cases/ttft-claim",
+    "declaredBasis": "validated",
+    "observedUsable": false,
+    "calibrationUsable": true,
+    "window": {
+      "duration": 300,
+      "warmup": 0,
+      "seeds": [
+        1,
+        2,
+        3
+      ]
+    },
+    "claims": [
+      {
+        "metric": "ttft95",
+        "on": "b",
+        "max": 1.5,
+        "value": 12.0495,
+        "holds": false
+      },
+      {
+        "metric": "okShare",
+        "on": "b",
+        "min": 0.995,
+        "value": 0.998924,
+        "holds": true
+      }
+    ],
+    "claimsHold": false
+  }
 }

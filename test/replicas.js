@@ -16,10 +16,10 @@ const ok = (name, f) => {
 
 const WARMUP = 10, INTERVAL = 300;
 // Два LLM-узла за роутером по кругу. Десять запросов приходят в первую секунду, во время разогрева,
-// и делятся 5/5. Decode — 1 ток/с без просадки, таймаут 1800 с: при out = 100000 все десять заняты
-// до конца двух окон, и модель даёт ровно 5/5. При out = 460 запросы заканчиваются около 461 с,
-// посреди второго окна (310–610 с), и во втором окне остаётся около 2,5/2,5.
-function scenario({ ids = ['a', 'b'], out = 100000, basis = 'calibrated', requests = 10, dir = tmp() } = {}) {
+// и делятся 5/5. Decode — 1 ток/с без просадки, таймаут 1800 с: при out = 2000 все десять помещаются
+// в KV-пул по умолчанию (cacheK = 128) и заняты до конца двух окон, давая ровно 5/5. При out = 460
+// запросы заканчиваются около 461 с, посреди второго окна (310–610 с), и во втором окне остаётся около 2,5/2,5.
+function scenario({ ids = ['a', 'b'], out = 2000, basis = 'calibrated', requests = 10, dir = tmp() } = {}) {
   const trace = Array.from({ length: requests }, (_, i) => ({ t: 0.1 * (i + 1), prompt: 10, out, prefix: i }));
   const llm = (id, i) => ({ id, type: 'llm', name: 'LLM-' + (i + 1), x: 400, y: 100 * i,
     p: { maxSeqs: 32, queueMax: 64, decodeTps: 1, batchPenalty: 0, warmup: 0, sleepAfter: 0, prefillTps: 12000 } });

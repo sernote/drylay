@@ -49,6 +49,7 @@ function createType(def) {
     if (f.ref !== undefined && !REF_KINDS.includes(f.ref)) fail(`field "${f.k}": unknown ref ${shown(f.ref)}. Known: ${REF_KINDS.join(', ')}`);
     if (!validDefault(f)) fail(`field "${f.k}" has an invalid default ${shown(f.def)}`);
     if (f.calibration !== undefined && typeof f.calibration !== 'boolean') fail(`field "${f.k}": calibration must be true or false`);
+    if (f.advanced !== undefined && typeof f.advanced !== 'boolean') fail(`field "${f.k}": advanced must be true or false`);
     return Object.freeze(Object.fromEntries(Object.entries(f).map(([k, v]) => [k, frozen(v)])));
   }));
   if (def.terminal !== undefined && typeof def.terminal !== 'boolean') fail('terminal must be true or false');

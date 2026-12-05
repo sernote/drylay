@@ -167,7 +167,8 @@ test('the catalog lists capacity among the commands that answer in agent-v1, wit
 
 // The price counterexample: twice the traffic of the bundled gateway in a 60 s window from seed 1, three seeds, with a
 // cost limit that only five nodes meet. Independent runs of each size 1–6 found that only five passes all three conditions.
-const PRICE = ['--find', 'nodes', '--traffic', '2', '--slo', 'ttft95<=1.5,okShare>=99.5,perHour<=25.01', '--duration', '60', '--warmup', '0', '--seed', '1', '--seeds', '3'];
+const PRICE = ['--find', 'nodes', '--traffic', '2', '--slo', 'ttft95<=1.5,okShare>=99.5,perHour<=30.01', '--duration', '60', '--warmup', '0', '--seed', '1', '--seeds', '3'];
+const PRICE_MISS = ['--find', 'nodes', '--traffic', '2', '--slo', 'ttft95<=1.5,okShare>=99.5,perHour<=25.01', '--duration', '60', '--warmup', '0', '--seed', '1', '--seeds', '3'];
 const capacity = (args, o) => cli(['capacity', GATEWAY, ...args], o);
 // A row of result.tested refers to result.conditions by index: the values of one metric in its samples, its summary, and
 // the values its violation names.
@@ -177,28 +178,28 @@ const summary = (res, row, metric) => row.conditions[at(res, metric)];
 const broken = (res, row) => row.violation.conditions.map((c) => [res.conditions[c.condition].metric, c.value]);
 
 test('capacity in a node range proves the minimum the legacy bisection misses, with the evidence of every size', () => {
-  const legacy = JSON.parse(capacity([...PRICE, '--json']).stdout);
+  const legacy = JSON.parse(capacity([...PRICE_MISS, '--json']).stdout);
   assert.equal(legacy.minNodes, null, 'the legacy search skips the passing size');
   assert.deepEqual(Object.keys(legacy), ['command', 'find', 'scenario', 'basis', 'slo', 'pool', 'traffic', 'seeds', 'current', 'minNodes', 'atMin', 'belowViolation'], 'the legacy JSON gains no field');
-  const r = capacity([...PRICE, ...AGENT, '--node-range', '1:5']), out = answer(r), res = out.result;
+  const r = capacity([...PRICE, ...AGENT, '--node-range', '1:6']), out = answer(r), res = out.result;
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual([out.operation, out.status, out.basis], ['capacity', 'ok', 'assumed']);
   assert.deepEqual([res.find, res.pool, res.traffic, res.current], ['nodes', '@llm', 2, 3]);
   assert.deepEqual(res.seeds, { first: 1, count: 3 });
-  assert.deepEqual(res.conditions, [{ metric: 'ttft95', op: '<=', threshold: 1.5, unit: 's' }, { metric: 'okShare', op: '>=', threshold: 0.995, unit: 'share' }, { metric: 'perHour', op: '<=', threshold: 25.01, unit: 'USD/h' }]);
+  assert.deepEqual(res.conditions, [{ metric: 'ttft95', op: '<=', threshold: 1.5, unit: 's' }, { metric: 'okShare', op: '>=', threshold: 0.995, unit: 'share' }, { metric: 'perHour', op: '<=', threshold: 30.01, unit: 'USD/h' }]);
   assert.deepEqual([res.search.method, res.search.range, res.search.status, res.search.minimum, res.search.smallestPassing, res.search.unknown, res.search.stopped],
-    ['ascending', { min: 1, max: 5 }, 'minimum', 5, 5, [], null]);
-  assert.deepEqual(res.tested.map((t) => [t.nodes, t.outcome]), [[1, 'fail'], [2, 'fail'], [3, 'fail'], [4, 'fail'], [5, 'pass']]);
-  const five = res.tested[4];
-  assert.deepEqual(five.window, { duration: 60, warmup: 0, unit: 's' });
-  assert.deepEqual([five.seeds, five.omitted, five.samples.map((x) => x.seed), 'violation' in five], [{ checked: 3, passed: 3, ranges: [[1, 3]] }, 0, [1, 2, 3], false]);
-  assert.deepEqual(sampled(res, five, 'ttft95').map((v) => +v.toFixed(3)), [0.512, 0.769, 0.488]);
-  assert.deepEqual(sampled(res, five, 'okShare'), [1, 1, 1]);
-  for (const v of sampled(res, five, 'perHour')) assert.ok(Math.abs(v - 25) < 1e-9, `$${v} per hour`);
-  const ttft = summary(res, five, 'ttft95');
-  assert.deepEqual([ttft.condition, ttft.met, +ttft.min.toFixed(3), +ttft.max.toFixed(3), ttft.worst.seed, +ttft.worst.value.toFixed(3)], [0, 3, 0.488, 0.769, 2, 0.769]);
-  assert.deepEqual([summary(res, five, 'okShare').worst.value, summary(res, five, 'okShare').met], [1, 3]);
-  for (const t of res.tested.slice(0, 4)) {
+    ['ascending', { min: 1, max: 6 }, 'minimum', 6, 6, [], null]);
+  assert.deepEqual(res.tested.map((t) => [t.nodes, t.outcome]), [[1, 'fail'], [2, 'fail'], [3, 'fail'], [4, 'fail'], [5, 'fail'], [6, 'pass']]);
+  const six = res.tested[5];
+  assert.deepEqual(six.window, { duration: 60, warmup: 0, unit: 's' });
+  assert.deepEqual([six.seeds, six.omitted, six.samples.map((x) => x.seed), 'violation' in six], [{ checked: 3, passed: 3, ranges: [[1, 3]] }, 0, [1, 2, 3], false]);
+  assert.deepEqual(sampled(res, six, 'ttft95').map((v) => +v.toFixed(3)), [0.814, 1.264, 0.76]);
+  assert.deepEqual(sampled(res, six, 'okShare'), [1, 1, 1]);
+  for (const v of sampled(res, six, 'perHour')) assert.ok(Math.abs(v - 30) < 1e-9, `$${v} per hour`);
+  const ttft = summary(res, six, 'ttft95');
+  assert.deepEqual([ttft.condition, ttft.met, +ttft.min.toFixed(3), +ttft.max.toFixed(3), ttft.worst.seed, +ttft.worst.value.toFixed(3)], [0, 3, 0.76, 1.264, 2, 1.264]);
+  assert.deepEqual([summary(res, six, 'okShare').worst.value, summary(res, six, 'okShare').met], [1, 3]);
+  for (const t of res.tested.slice(0, 5)) {
     assert.deepEqual([t.outcome, t.seeds, 'samples' in t], ['fail', { checked: 1, passed: 0, ranges: [[1, 1]] }, false], `size ${t.nodes}`);
     assert.equal(t.violation.seed, 1);
     assert.ok(t.violation.conditions.length > 0, `size ${t.nodes} carries a violation`);
@@ -207,24 +208,24 @@ test('capacity in a node range proves the minimum the legacy bisection misses, w
       assert.ok(typeof c.value === 'number' && (k.op === '<=' ? c.value > k.threshold : c.value < k.threshold), `size ${t.nodes}: ${k.metric} ${c.value} really breaks ${k.op} ${k.threshold} ${k.unit}`);
     }
   }
-  assert.deepEqual(broken(res, res.tested[3]).map(([m, v]) => [m, +v.toFixed(3)]), [['ttft95', 2.445]], 'four nodes are too slow on seed 1');
-  assert.deepEqual(res.budget, { pairs: { limit: 3000, used: 7 }, steps: { limit: 12000000, used: 42000 } });
+  assert.deepEqual(broken(res, res.tested[4]).map(([m, v]) => [m, +v.toFixed(3)]), [['ttft95', 4.993]], 'five nodes are too slow on seed 1');
+  assert.deepEqual(res.budget, { pairs: { limit: 3000, used: 8 }, steps: { limit: 12000000, used: 48000 } });
   assert.deepEqual(out.recipe.budget, { pairs: 3000, steps: 12000000 });
-  assert.deepEqual(out.recipe.argv.slice(2), [...PRICE, ...AGENT, '--node-range', '1:5']);
+  assert.deepEqual(out.recipe.argv.slice(2), [...PRICE, ...AGENT, '--node-range', '1:6']);
   assert.deepEqual(out.recipe.conditions, res.conditions);
 });
 
 test('capacity without a range reports the coverage of its bisection, capped at 256 nodes, and that it found no answer', () => {
-  const r = capacity([...PRICE, ...AGENT]), out = answer(r), search = out.result.search;
+  const r = capacity([...PRICE_MISS, ...AGENT]), out = answer(r), search = out.result.search;
   assert.equal(r.status, 0, 'an incomplete search keeps the exit code of capacity');
   assert.deepEqual([out.status, out.error.code, out.error.field], ['failed', 'search_incomplete', '--node-range']);
   assert.deepEqual([search.method, search.range, search.status, search.minimum, search.smallestPassing], ['bisection', { min: 1, max: 256 }, 'incomplete', null, null]);
   assert.deepEqual(out.result.tested.map((t) => t.nodes), [3, 6, 12, 24, 48, 96, 192, 256]);
   assert.deepEqual(search.unknown[0], [1, 2]);
   assert.ok(out.result.tested.every((t) => t.outcome === 'fail'));
-  // The same request with two conditions passes at 5 after a failing 4: feasible, but 1 and 2 were never checked.
+  // The same request with two conditions passes at 6 after a failing 5: feasible, but 1 and 2 were never checked.
   const two = answer(capacity(['--find', 'nodes', '--traffic', '2', '--slo', 'ttft95<=1.5,okShare>=99.5', '--duration', '60', '--warmup', '0', '--seed', '1', '--seeds', '3', ...AGENT]));
-  assert.deepEqual([two.status, two.result.search.status, two.result.search.minimum, two.result.search.smallestPassing, two.result.search.unknown], ['ok', 'feasible', null, 5, [[1, 2]]]);
+  assert.deepEqual([two.status, two.result.search.status, two.result.search.minimum, two.result.search.smallestPassing, two.result.search.unknown], ['ok', 'feasible', null, 6, [[1, 2]]]);
 });
 
 test('every size of a range failing is infeasible, a failed result that keeps its coverage; 256 is a valid size', () => {
@@ -245,7 +246,7 @@ test('capacity of traffic names the tested passing and failing multipliers, or t
   const top = all.result.tested.find((t) => t.factor === 64);
   assert.deepEqual(sampled(all.result, top, 'perHour').map((v) => +v.toFixed(6)), [15, 15, 15]);
   assert.equal(JSON.parse(capacity(['--slo', 'perHour>=0', ...TRAFFIC, '--json']).stdout).failsAt, null);
-  for (const [seed, ttft] of [[1, 20.247499999995973], [2, 20.58758333333382], [3, 20.839250000000526]]) {
+  for (const [seed, ttft] of [[1, 27.02220500743829], [2, 27.123075483392682], [3, 27.474489299290934]]) {
     const run = JSON.parse(capacity(['--slo', 'perHour>=0', '--duration', '120', '--warmup', '0', '--seed', String(seed), '--seeds', '1', '--json']).stdout);
     assert.ok(Math.abs(run.atLimit.ttft95 - ttft) < 1e-9, `seed ${seed} at 64×`);
   }
@@ -260,11 +261,11 @@ test('capacity of traffic names the tested passing and failing multipliers, or t
   assert.equal(JSON.parse(capacity(['--slo', 'perHour<=0', ...TRAFFIC, '--json']).stdout).failsAt, 1 / 32, 'the legacy JSON keeps its value');
 
   const two = answer(capacity(['--slo', 'ttft95<=1.5,okShare>=99.5', ...TRAFFIC, ...AGENT])), s = two.result.search;
-  assert.deepEqual([two.status, s.status, s.highestPassing, s.lowestFailing, s.width, s.stopped], ['ok', 'bracketed', 1.34375, 1.359375, 0.015625, null]);
-  const pass = two.result.tested.find((t) => t.factor === 1.34375), fail = two.result.tested.find((t) => t.factor === 1.359375);
-  assert.deepEqual(sampled(two.result, pass, 'ttft95').map((v) => +v.toFixed(6)), [0.754333, 0.50075, 1.416]);
-  assert.deepEqual([fail.seeds, fail.violation.seed], [{ checked: 3, passed: 2, ranges: [[1, 3]] }, 3], 'seeds 1 and 2 pass at 1.359375, seed 3 fails');
-  assert.deepEqual(broken(two.result, fail).map(([m, v]) => [m, +v.toFixed(6)]), [['ttft95', 1.600917]]);
+  assert.deepEqual([two.status, s.status, s.highestPassing, s.lowestFailing, s.width, s.stopped], ['ok', 'bracketed', 1.046875, 1.0625, 0.015625, null]);
+  const pass = two.result.tested.find((t) => t.factor === 1.046875), fail = two.result.tested.find((t) => t.factor === 1.0625);
+  assert.deepEqual(sampled(two.result, pass, 'ttft95').map((v) => +v.toFixed(6)), [1.363965, 0.57536, 1.419077]);
+  assert.deepEqual([fail.seeds, fail.violation.seed], [{ checked: 3, passed: 2, ranges: [[1, 3]] }, 3], 'seeds 1 and 2 pass at 1.0625, seed 3 fails');
+  assert.deepEqual(broken(two.result, fail).map(([m, v]) => [m, +v.toFixed(6)]), [['ttft95', 1.860099]]);
   assert.deepEqual(two.result.conditions[fail.violation.conditions[0].condition], { metric: 'ttft95', op: '<=', threshold: 1.5, unit: 's' });
 });
 
@@ -382,7 +383,7 @@ test('capacity reserves each run against the step budget: a window too long for 
 });
 
 test('capacity writes its detailed record only to the report file, never over an input, and replays from its recipe', () => {
-  const dir = sandbox(), before = snapshot(dir), args = ['capacity', 'gateway.json', ...PRICE, '--node-range', '4:5', ...AGENT];
+  const dir = sandbox(), before = snapshot(dir), args = ['capacity', 'gateway.json', ...PRICE, '--node-range', '5:6', ...AGENT];
   const plain = answer(cli(args, { cwd: dir }));
   assert.deepEqual(snapshot(dir), before, 'without the flag nothing is written');
   assert.deepEqual(plain.result.tested.map((t) => (t.samples || []).map((x) => x.values.length)), [[], [3, 3, 3]], 'standard output carries the condition metrics only');
@@ -395,7 +396,7 @@ test('capacity writes its detailed record only to the report file, never over an
   const report = JSON.parse(fs.readFileSync(path.join(dir, 'capacity-report.json'), 'utf8'));
   assert.deepEqual([report.result, report.recipe], [plain.result, asked.recipe]);
   assert.equal(report.detail.command, 'capacity');
-  assert.deepEqual(report.detail.observations.map((x) => [x.nodes, x.seed, x.ok]), [[4, 1, false], [5, 1, true], [5, 2, true], [5, 3, true]]);
+  assert.deepEqual(report.detail.observations.map((x) => [x.nodes, x.seed, x.ok]), [[5, 1, false], [6, 1, true], [6, 2, true], [6, 3, true]]);
   assert.equal(typeof report.detail.observations[1].metrics.arr, 'number', 'every metric of every run');
   assert.equal(typeof report.detail.observations[1].metrics.tokPerSec, 'number');
   const replay = answer(cli(asked.recipe.argv, { cwd: dir }));
@@ -624,8 +625,8 @@ function meanClaimCase() {
   const dir = path.join(temp(), 'mean-claim');
   fs.cpSync(path.join(repo, 'test', 'cli-regressions', 'fixtures', 'evidence', 'cases', 'ttft-claim'), dir, { recursive: true });
   const c = JSON.parse(fs.readFileSync(path.join(dir, 'case.json'), 'utf8'));
-  c.claims[0].max = 0.28;
-  c.claims.push({ metric: 'ttft95', on: 'ratio', max: 2, text: 'ratio' }, { metric: 'ttft95', on: 'diff', max: 1, text: 'diff' });
+  c.claims[0].max = 14;
+  c.claims.push({ metric: 'ttft95', on: 'ratio', max: 60, text: 'ratio' }, { metric: 'ttft95', on: 'diff', max: 20, text: 'diff' });
   fs.writeFileSync(path.join(dir, 'case.json'), JSON.stringify(c, null, 1) + '\n');
   return dir;
 }
@@ -636,8 +637,8 @@ test('case run claims say they check the mean of each variant over its seeds: th
   assert.deepEqual([out.status, out.result.ok, out.error.code], ['failed', false, 'evidence_unconfirmed']);
   const [ttft, share, ratio, diff] = out.result.claims, A = out.result.variants.a.metrics.ttft95, B = out.result.variants.b.metrics.ttft95;
   for (const q of out.result.claims) assert.equal(q.aggregation, 'mean_per_variant', q.text);
-  assert.deepEqual([ttft.value, ttft.max, ttft.ok], [B.mean, 0.28, true], 'the mean of B meets the threshold');
-  assert.ok(B.max > 0.28, `the worst seed of B (${B.max}) exceeds the threshold the claim passes`);
+  assert.deepEqual([ttft.value, ttft.max, ttft.ok], [B.mean, 14, true], 'the mean of B meets the threshold');
+  assert.ok(B.max > 14, `the worst seed of B (${B.max}) exceeds the threshold the claim passes`);
   assert.equal(share.ok, true);
   assert.equal(ratio.value, B.mean / A.mean, 'ratio divides the means');
   assert.equal(diff.value, B.mean - A.mean, 'diff subtracts the means');
@@ -1061,8 +1062,8 @@ process.on('exit', () => { for (const file of Object.keys(Module._cache)) if (fi
   const own = capacityOf(write('private-gateway.json', 'recorded-client')), stock = capacityOf(write('stock-gateway.json', 'source'));
   const s = own.result.search;
   assert.deepEqual([own.status, own.result.find, own.result.baseRps], ['ok', 'traffic', 8], 'the private client is the base traffic');
-  assert.deepEqual([s.status, s.highestPassing, s.lowestFailing, s.width], ['bracketed', 1.34375, 1.359375, 0.015625]);
-  const fail = own.result.tested.find((x) => x.factor === 1.359375);
+  assert.deepEqual([s.status, s.highestPassing, s.lowestFailing, s.width], ['bracketed', 1.046875, 1.0625, 0.015625]);
+  const fail = own.result.tested.find((x) => x.factor === 1.0625);
   assert.deepEqual([fail.seeds, fail.violation.seed], [{ checked: 3, passed: 2, ranges: [[1, 3]] }, 3]);
   assert.deepEqual(own.result, stock.result, 'the same multipliers, seeds and metrics as the stock client');
   assert.equal(fs.existsSync(outside) ? fs.readFileSync(outside, 'utf8') : '', '', 'nothing outside the edition was loaded or looked up');

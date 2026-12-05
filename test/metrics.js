@@ -62,7 +62,7 @@ test('run --json keeps the 20 means in order and in stored units', () => {
   assert.deepEqual(Object.keys(r.min), KEYS);
   assert.equal(r.mean.arr, 891);
   for (const k of ['okShare', 'util', 'peak', 'hit']) assert.ok(r.mean[k] > 0 && r.mean[k] <= 1, `${k} is a share: ${r.mean[k]}`);
-  assert.ok(r.mean.tpot95 > 15 && r.mean.tpot95 < 30, `tpot95 is in ms per token: ${r.mean.tpot95}`);
+  assert.ok(r.mean.tpot95 > 15 && r.mean.tpot95 < 45, `tpot95 is in ms per token: ${r.mean.tpot95}`);
 });
 
 test('SLO thresholds accept a percent or a share and print at the display scale', () => {

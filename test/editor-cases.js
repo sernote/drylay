@@ -70,7 +70,7 @@ ok('each document is a fresh copy: editing one does not change the next', () => 
   one.nodes[0].name = 'changed'; one.nodes[0].p.rps = 999;
   const two = catalog.document('timestamp-in-prompt');
   assert.equal(two.nodes[0].name, 'Product teams');
-  assert.equal(two.nodes[0].p.rps, 8);
+  assert.equal(two.nodes[0].p.rps, 5.5);
 });
 
 ok('a variant event names its node by ID, so renaming the node in the editor keeps the event', () => {

@@ -12,6 +12,7 @@ function errorLabel(k) {
     case '429': return tr('gateway limit', 'лимит шлюза');
     case 'api_429': return tr('API limit', 'лимит API');
     case 'queue_full': return tr('queue full', 'очередь полна');
+    case 'kv_oom': return tr('KV cache full', 'не хватает KV-памяти');
     case 'timeout': return tr('timeout', 'таймаут');
     case 'down': return tr('node down', 'узел лежит');
     case 'blocked': return 'guardrails';

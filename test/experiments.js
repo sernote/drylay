@@ -97,8 +97,8 @@ test('an event at the warmup boundary takes effect in the same simulator and the
   assert.deepEqual(r, reference(g, o));
   // Before the extraction this run gave these numbers. The failure at 30 s, restored at 50 s, slows the first answers.
   assert.equal(r.s.arr, 442);
-  assert.deepEqual(r.s.errs, {});
-  assert.equal(r.s.ttft95, 1.7780833333329866);
+  assert.deepEqual(r.s.errs, { timeout: 2 });
+  assert.equal(r.s.ttft95, 11.339329284419762);
   const calm = runOnce(g, { ...o, events: [] });
   assert.equal(calm.s.arr, 442, 'the event does not change arrivals');
   assert.ok(calm.s.ttft95 < r.s.ttft95, 'the event falls inside the measured window');
@@ -111,7 +111,7 @@ test('replica windows run one after another in one simulator per seed, with a sn
   const llm = new Set(g.nodes.filter((n) => kindOf(n.type) === 'llm').map((n) => n.id));
   const rep = R.parseReplicas(obs.replicas, llm, STEP), duration = rep.intervalSeconds * rep.windows.length;
   const r = runSeeds(g, { duration, warmup: 30, seed: 1, seeds: 1, events: [], replicas: rep });
-  assert.deepEqual(r.runs[0].replicas, [[14.972233333331078, 13.709899999999006, 27.337600000001846], [16.154933333331034, 14.441133333333397, 28.40009999999839]]);
+  assert.deepEqual(r.runs[0].replicas, [[22.834633333331347, 22.751599999998266, 29.51579999999755], [25.924233333326196, 24.368033333324334, 30.47633333331826]]);
   const plain = runSeeds(g, { duration, warmup: 30, seed: 1, seeds: 1, events: [] });
   assert.deepEqual(r.runs[0].s, plain.runs[0].s, 'windows do not reset the simulator or its meters');
   assert.equal(r.runs[0].s.arr, 4852);
@@ -120,13 +120,13 @@ test('replica windows run one after another in one simulator per seed, with a sn
 const SLO = [{ k: 'ttft95', op: '<=', v: 1.5 }, { k: 'okShare', op: '>=', v: 0.995 }];
 test('capacity of traffic bisects between the last passing and the first failing multiplier', () => {
   const r = capacity(scenario('gateway.json'), { find: 'traffic' }, { duration: 120, warmup: 0, seed: 1, seeds: 2, events: [] }, SLO);
-  assert.equal(r.maxFactor, 1.40625);
-  assert.equal(r.failsAt, 1.421875);
+  assert.equal(r.maxFactor, 1.078125);
+  assert.equal(r.failsAt, 1.09375);
   assert.equal(r.atLimit.mean.okShare, 1);
-  assert.equal(r.atLimit.mean.ttft95, 1.3560178571432062);
+  assert.equal(r.atLimit.mean.ttft95, 1.046620573393973);
   assert.equal(r.firstViolation.length, 1);
   assert.equal(r.firstViolation[0].k, 'ttft95');
-  assert.deepEqual(r.probes.map((p) => p.value), [1, 2, 1.5, 1.25, 1.375, 1.4375, 1.40625, 1.421875]);
+  assert.deepEqual(r.probes.map((p) => p.value), [1, 2, 1.5, 1.25, 1.125, 1.0625, 1.09375, 1.078125]);
 });
 
 test('capacity of nodes doubles the pool up to its legacy bound and reports no minimum when every size fails', () => {
@@ -197,44 +197,44 @@ test('an adjacent failure alone does not make a minimum without the sizes below 
 
 // ---------- bounded searches ----------
 
-const PRICE = [...SLO, { k: 'perHour', op: '<=', v: 25.01 }], MINUTE = { duration: 60, warmup: 0, seed: 1, seeds: 3, events: [] };
+const PRICE = [...SLO, { k: 'perHour', op: '<=', v: 30.01 }], MINUTE = { duration: 60, warmup: 0, seed: 1, seeds: 3, events: [] };
 const sizes = (r) => r.observations.map((x) => [x.nodes, x.seed, x.ok]);
 
 test('a node range is checked upward to the first size that passes every seed, which is then the proven minimum', () => {
-  const r = searchNodes(scenario('gateway.json'), { pool: '@llm', traffic: 2, range: { min: 1, max: 5 } }, MINUTE, PRICE);
-  assert.deepEqual([r.method, r.status, r.minimum, r.range, r.unknown, r.stopped], ['ascending', 'minimum', 5, { min: 1, max: 5 }, [], null]);
-  assert.deepEqual(sizes(r), [[1, 1, false], [2, 1, false], [3, 1, false], [4, 1, false], [5, 1, true], [5, 2, true], [5, 3, true]], 'a failure stops a size at its first violating seed');
-  const at5 = r.observations.filter((x) => x.nodes === 5);
-  assert.deepEqual(at5.map((x) => +x.summary.ttft95.toFixed(3)), [0.512, 0.769, 0.488]);
-  for (const x of at5) { near(x.summary.perHour, 25, 1e-9, '$ per hour of five nodes'); assert.equal(x.summary.okShare, 1); assert.deepEqual(x.window, { duration: 60, warmup: 0 }); }
+  const r = searchNodes(scenario('gateway.json'), { pool: '@llm', traffic: 2, range: { min: 1, max: 6 } }, MINUTE, PRICE);
+  assert.deepEqual([r.method, r.status, r.minimum, r.range, r.unknown, r.stopped], ['ascending', 'minimum', 6, { min: 1, max: 6 }, [], null]);
+  assert.deepEqual(sizes(r), [[1, 1, false], [2, 1, false], [3, 1, false], [4, 1, false], [5, 1, false], [6, 1, true], [6, 2, true], [6, 3, true]], 'a failure stops a size at its first violating seed');
+  const at6 = r.observations.filter((x) => x.nodes === 6);
+  assert.deepEqual(at6.map((x) => +x.summary.ttft95.toFixed(3)), [0.814, 1.264, 0.76]);
+  for (const x of at6) { near(x.summary.perHour, 30, 1e-9, '$ per hour of six nodes'); assert.equal(x.summary.okShare, 1); assert.deepEqual(x.window, { duration: 60, warmup: 0 }); }
   for (const x of r.observations.filter((o) => !o.ok)) assert.ok(x.violations.length > 0 && x.violations.every((v) => PRICE.some((c) => c.k === v.k && c.v === v.v)), `size ${x.nodes} names what it violated`);
-  assert.deepEqual(r.observations.find((x) => x.nodes === 4).violations.map((v) => v.k), ['ttft95'], 'four nodes are too slow on seed 1');
-  assert.deepEqual([r.used.pairs, r.used.steps], [7, 7 * 6000], 'pairs and engine steps, the warmup included');
+  assert.deepEqual(r.observations.find((x) => x.nodes === 5).violations.map((v) => v.k), ['ttft95'], 'five nodes are too slow on seed 1');
+  assert.deepEqual([r.used.pairs, r.used.steps], [8, 8 * 6000], 'pairs and engine steps, the warmup included');
   assert.deepEqual(r.budget, { pairs: 3000, steps: 12000000 });
   // A wider range does not check beyond the first passing size.
-  assert.deepEqual(sizes(searchNodes(scenario('gateway.json'), { pool: '@llm', traffic: 2, range: { min: 1, max: 6 } }, MINUTE, PRICE)), sizes(r));
+  assert.deepEqual(sizes(searchNodes(scenario('gateway.json'), { pool: '@llm', traffic: 2, range: { min: 1, max: 7 } }, MINUTE, PRICE)), sizes(r));
 });
 
 test('without a range the doubling search stops at 256 nodes and reports the coverage it reached', () => {
-  const r = searchNodes(scenario('gateway.json'), { pool: '@llm', traffic: 2, range: null }, MINUTE, PRICE);
+  const r = searchNodes(scenario('gateway.json'), { pool: '@llm', traffic: 2, range: null }, MINUTE, [...SLO, { k: 'perHour', op: '<=', v: 25.01 }]);
   assert.deepEqual([r.method, r.range, r.status, r.minimum, r.smallestPassing], ['bisection', { min: 1, max: 256 }, 'incomplete', null, null]);
   assert.deepEqual([...new Set(r.observations.map((x) => x.nodes))], [3, 6, 12, 24, 48, 96, 192, 256], 'no graph larger than 256 nodes');
   assert.deepEqual(r.unknown[0], [1, 2]);
   // Bisection finds a passing size, and its failing neighbour alone proves no minimum.
   const two = searchNodes(scenario('gateway.json'), { pool: '@llm', traffic: 2, range: null }, MINUTE, SLO);
   assert.deepEqual([...new Set(two.observations.map((x) => x.nodes))], [3, 6, 4, 5]);
-  assert.deepEqual([two.status, two.minimum, two.smallestPassing, two.unknown], ['feasible', null, 5, [[1, 2]]]);
+  assert.deepEqual([two.status, two.minimum, two.smallestPassing, two.unknown], ['feasible', null, 6, [[1, 2]]]);
 });
 
 test('a search reserves each run before it starts and stops with the points it checked when the budget runs out', () => {
-  const g = scenario('gateway.json'), range = { pool: '@llm', traffic: 2, range: { min: 1, max: 5 } };
-  const pairs = searchNodes(g, range, MINUTE, PRICE, { pairs: 5, steps: 12000000 });
-  assert.deepEqual(sizes(pairs), [[1, 1, false], [2, 1, false], [3, 1, false], [4, 1, false], [5, 1, true]]);
-  assert.deepEqual(pairs.stopped, { code: 'pairs', limit: 5, used: 5, next: { nodes: 5, seed: 2, steps: 6000 } });
-  assert.deepEqual([pairs.status, pairs.unknown], ['incomplete', [[5, 5]]], 'a size short of its seeds is not passing');
-  const steps = searchNodes(g, range, MINUTE, PRICE, { pairs: 3000, steps: 4 * 6000 + 5999 });
-  assert.deepEqual(steps.stopped, { code: 'steps', limit: 4 * 6000 + 5999, used: 4 * 6000, next: { nodes: 5, seed: 1, steps: 6000 } });
-  assert.equal(steps.observations.length, 4);
+  const g = scenario('gateway.json'), range = { pool: '@llm', traffic: 2, range: { min: 1, max: 6 } };
+  const pairs = searchNodes(g, range, MINUTE, PRICE, { pairs: 6, steps: 12000000 });
+  assert.deepEqual(sizes(pairs), [[1, 1, false], [2, 1, false], [3, 1, false], [4, 1, false], [5, 1, false], [6, 1, true]]);
+  assert.deepEqual(pairs.stopped, { code: 'pairs', limit: 6, used: 6, next: { nodes: 6, seed: 2, steps: 6000 } });
+  assert.deepEqual([pairs.status, pairs.unknown], ['incomplete', [[6, 6]]], 'a size short of its seeds is not passing');
+  const steps = searchNodes(g, range, MINUTE, PRICE, { pairs: 3000, steps: 5 * 6000 + 5999 });
+  assert.deepEqual(steps.stopped, { code: 'steps', limit: 5 * 6000 + 5999, used: 5 * 6000, next: { nodes: 6, seed: 1, steps: 6000 } });
+  assert.equal(steps.observations.length, 5);
   // A passing size confirmed before the stop stays feasible.
   const early = searchNodes(g, { ...range, range: null }, MINUTE, SLO, { pairs: 4, steps: 12000000 });
   assert.deepEqual([sizes(early), early.status, early.smallestPassing, early.unknown], [[[3, 1, false], [6, 1, true], [6, 2, true], [6, 3, true]], 'feasible', 6, [[1, 2], [4, 5]]]);
@@ -254,10 +254,10 @@ test('a traffic search reserves the window of each multiplier: a slower replay p
 test('a traffic search names the tested passing and failing multipliers closest to each other, never a maximum', () => {
   const window = { duration: 120, warmup: 0, seed: 1, seeds: 3, events: [] }, g = scenario('gateway.json');
   const bracket = searchTraffic(g, window, SLO);
-  assert.deepEqual([bracket.status, bracket.highestPassing, bracket.lowestFailing, bracket.width, bracket.stopped], ['bracketed', 1.34375, 1.359375, 0.015625, null]);
+  assert.deepEqual([bracket.status, bracket.highestPassing, bracket.lowestFailing, bracket.width, bracket.stopped], ['bracketed', 1.046875, 1.0625, 0.015625, null]);
   const failing = bracket.observations.filter((x) => !x.ok);
-  assert.deepEqual(failing.find((x) => x.factor === 1.359375).seed, 3, 'seeds 1 and 2 pass at 1.359375, seed 3 fails');
-  near(failing.find((x) => x.factor === 1.359375).summary.ttft95, 1.6009166666663504, 1e-9, 'TTFT p95 of seed 3');
+  assert.deepEqual(failing.find((x) => x.factor === 1.0625).seed, 3, 'seeds 1 and 2 pass at 1.0625, seed 3 fails');
+  near(failing.find((x) => x.factor === 1.0625).summary.ttft95, 1.8600990332172813, 1e-9, 'TTFT p95 of seed 3');
   const none = searchTraffic(g, window, [{ k: 'perHour', op: '<=', v: 0 }]);
   assert.deepEqual([none.status, none.highestPassing, none.lowestFailing, none.width], ['no_pass_observed', null, 1 / 64, null], 'the innermost failure that was really checked');
   assert.deepEqual([...new Set(none.observations.map((x) => x.factor))], [1, 0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625]);

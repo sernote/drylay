@@ -389,13 +389,14 @@ function createGraphView(ctx) {
         const key = dc + '/' + bc + '/' + pc;
         if (n._c !== key || force) { n._c = key; cells.forEach((c, i) => c.setAttribute('class', 'cell' + (i < dc ? ' dec' : i < dc + bc ? ' bat' : i < dc + bc + pc ? ' pre' : ''))); }
         const top = Math.max(r.eSlot, r.ePre);
-        const [mark, why] = boundText(!r.down && !r.asleep && top >= BOUND_AT ? (r.ePre > r.eSlot ? 'prefill' : 'slot') : '');
+        const preBound = r.ePre > r.eSlot || (n.p.maxBatchedTokens > 0 && r.ePre >= 0.7);
+        const [mark, why] = boundText(!r.down && !r.asleep && top >= BOUND_AT ? (preBound ? 'prefill' : 'slot') : '');
         setText(el.querySelector('.bindtx'), mark); setText(el.querySelector('.bind > title'), why);
         if (!why) el.removeAttribute('aria-description');
         else if (el.getAttribute('aria-description') !== why) el.setAttribute('aria-description', why);
         const cap = n.p.cacheK * 1000;
         const track = +el.querySelector('.cachebg').getAttribute('width');
-        el.querySelector('.cachebar').setAttribute('width', cap > 0 ? Math.min(track, track * r.cacheUsed / cap) : 0);
+        el.querySelector('.cachebar').setAttribute('width', cap > 0 ? Math.min(track, track * r.kvUsed / cap) : 0);
         setText(el.querySelector('.cachetx'), !r.down && !loading && !r.asleep && r.sPrompt > 1 ? tr('hit ', 'попад. ') + pct(r.sCached / r.sPrompt) : '');
       } else if (k === 'service') {
         el.querySelector('.loadbar').setAttribute('width', Math.min(1, r.busy / Math.max(1, n.p.conc)) * (W - 22));

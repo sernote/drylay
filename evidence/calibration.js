@@ -18,7 +18,7 @@ function linfit(xs, ys, nonnegativeSlope = false) {
 }
 
 // Settings copied as measured when they are finite numbers.
-const CONFIG_KEYS = ['maxSeqs', 'costHour', 'cacheK', 'warmup', 'queueMax'];
+const CONFIG_KEYS = ['maxSeqs', 'costHour', 'cacheK', 'warmup', 'queueMax', 'maxBatchedTokens'];
 
 // Measurements → { fitted, sets, diagnostics }. fitted holds the parameters and fit quality, sets the ordered
 // [field, value] overrides, diagnostics the facts and warnings about the fit in report order.
@@ -39,6 +39,12 @@ function fitNode(obs) {
       fitted.batchPenalty = +Math.max(0, 100 * f.b / f.a).toFixed(3);
       diagnostics.push({ code: 'decode_fit', points: f.n, decodeTps: fitted.decodeTps, batchPenalty: fitted.batchPenalty, r2: f.r2 });
       sets.push(['batchPenalty', fitted.batchPenalty]);
+      // Concurrent decode measurements already include real-server prefill contention: disable synthetic chunked-prefill
+      // contention unless explicitly configured in observations, avoiding double counting.
+      if (pts.some((p) => p.n > 1) && obs.maxBatchedTokens == null) {
+        fitted.maxBatchedTokens = 0;
+        sets.push(['maxBatchedTokens', 0]);
+      }
     }
     fitted.decodeR2 = f.r2; fitted.decodePoints = f.n;
     if (f.n < 3) diagnostics.push({ code: 'decode_few_points', points: f.n });

@@ -29,6 +29,7 @@
         "queueMax": 160,
         "decodeTps": 52.01,
         "batchPenalty": 3.968,
+        "maxBatchedTokens": 0,
         "cacheK": 0,
         "warmup": 0
       }

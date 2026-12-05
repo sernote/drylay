@@ -32,7 +32,7 @@ function onStep(ctx, node, state, dt) {
   if (state.active.length || state.queue.length || state.bq.length) state.idleFor = 0;
   else {
     state.idleFor += dt;
-    if (p.sleepAfter > 0 && state.idleFor >= p.sleepAfter) { state.asleep = true; state.cache.clear(); state.cacheUsed = 0; }
+    if (p.sleepAfter > 0 && state.idleFor >= p.sleepAfter) { state.asleep = true; state.cache.clear(); state.cacheUsed = 0; state.kvPinned = 0; if (state.pin) state.pin.clear(); }
   }
 }
 
@@ -50,13 +50,20 @@ function onRestore(ctx, node, state) {
   if (node.p.warmup > 0) state.loadingUntil = ctx.now() + node.p.warmup;
 }
 
-// What a router weighs: a spill counts active, queued and in-transit requests without the batch queue; the
-// autoscaler's demand adds the batch queue up to the node's capacity.
+function onKill(ctx, node, state) {
+  state.kvPinned = 0; if (state.pin) state.pin.clear();
+}
+
+// What a router weighs: a spill counts active, queued and in-transit requests without the batch queue plus KV pressure;
+// the autoscaler's demand adds the batch queue up to the node's capacity and wakes replicas under KV pressure.
 function routeInfo(ctx, node, state) {
   const capacity = node.p.maxSeqs, busy = state.active.length + state.queue.length + state.hop;
+  const kvCap = node.p.cacheK * 1000, kvLoad = kvCap > 0 ? Math.min(1, (state.kvPinned || 0) / kvCap) : 0;
+  const kvDemand = kvCap > 0 ? Math.ceil(kvLoad * capacity) : 0;
   return {
-    capacity, load: busy / Math.max(1, capacity), busy, saturated: state.active.length + state.hop >= capacity,
-    demand: busy + Math.min(state.bq.length, capacity), sleeps: node.p.sleepAfter > 0,
+    capacity, load: Math.max(busy / Math.max(1, capacity), kvLoad), busy,
+    saturated: state.active.length + state.hop >= capacity || (kvCap > 0 && kvLoad >= 0.95),
+    demand: Math.max(busy + Math.min(state.bq.length, capacity), kvDemand), sleeps: node.p.sleepAfter > 0,
   };
 }
 
@@ -82,7 +89,7 @@ function report(ctx, node, state) {
 
 module.exports = {
   id: 'llm',
-  family: Object.freeze({ id: 'llm', behavior: () => ({ onRequest, onStep, onSecond, onRestore, wake, routeInfo, report, billsOwnHours: true }) }),
+  family: Object.freeze({ id: 'llm', behavior: () => ({ onRequest, onStep, onSecond, onRestore, onKill, wake, routeInfo, report, billsOwnHours: true }) }),
   label: ['LLM node', 'LLM-нода'],
   group: ['Models', 'Модели'],
   icon: 'M5 5h8v8H5zM7 2v3M11 2v3M7 13v3M11 13v3M2 7h3M2 11h3M13 7h3M13 11h3',
@@ -90,15 +97,16 @@ module.exports = {
   actions: ['slow', 'flush'],
   fields: [
     field('maxSeqs', ['Concurrent requests', 'Одновременных запросов'], 32, { min: 1, max: 1024, rebuild: true }),
-    field('queueMax', ['Queue capacity, requests', 'Очередь, запросов'], 64, { min: 0 }),
+    field('queueMax', ['Queue capacity, requests', 'Очередь, запросов'], 64, { min: 0, advanced: true }),
     field('prefillTps', ['Prefill throughput, tokens/s', 'Prefill, токенов в секунду'], 12000, { min: 1, calibration: true }),
     field('decodeTps', ['Decode throughput per request, tokens/s', 'Decode на запрос, ток/с'], 60, { min: 0.1, calibration: true }),
-    field('batchPenalty', ['Decode slowdown per additional request in batch, %', 'Просадка decode на соседа в батче, %'], 2, { min: 0, calibration: true }),
-    field('cacheK', ['Prefix cache, thousands of tokens', 'Кэш префиксов, тыс. токенов'], 400, { min: 0 }),
-    field('warmup', ['Model load time, s', 'Загрузка модели, с'], 30, { min: 0 }),
-    field('costHour', ['Hourly cost, $', 'Цена часа, $'], 5, { g: ['Billing and sleep', 'Оплата и сон'], min: 0 }),
+    field('batchPenalty', ['Decode slowdown per additional request in batch, %', 'Просадка decode на соседа в батче, %'], 2, { min: 0, max: 1000, calibration: true, advanced: true }),
+    field('maxBatchedTokens', ['Token budget per step (0 to disable)', 'Бюджет токенов на шаг (0 — выкл.)'], 2048, { min: 0, max: 65536, advanced: true }),
+    field('cacheK', ['KV cache, thousands of tokens', 'KV-кэш, тыс. токенов'], 400, { min: 0 }),
+    field('warmup', ['Model load time, s', 'Загрузка модели, с'], 30, { min: 0, advanced: true }),
+    field('costHour', ['Hourly cost, $', 'Цена часа, $'], 5, { g: ['Billing', 'Оплата'], min: 0 }),
     field('billing', ['Billing model', 'Как платим'], 'hour', { options: [['hour', ['Rented (billed while awake)', 'Аренда: пока нода включена']], ['own', ['Owned (billed continuously)', 'Своё железо: всегда']]] }),
-    field('sleepAfter', ['Sleep after idle time, s (0 for never)', 'Засыпает после простоя, с (0 — никогда)'], 0, { min: 0 }),
-    field('batchCap', ['Batch limit, % of slots', 'Пакетным не больше, % слотов'], 50, { min: 0, max: 100 }),
+    field('sleepAfter', ['Sleep after idle time, s (0 for never)', 'Засыпает после простоя, с (0 — никогда)'], 0, { min: 0, advanced: true }),
+    field('batchCap', ['Batch limit, % of slots', 'Пакетным не больше, % слотов'], 50, { min: 0, max: 100, advanced: true }),
   ],
 };
