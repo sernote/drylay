@@ -59,7 +59,7 @@ for (const file of ['README.md', 'README.ru.md', 'cases/README.md', 'cases/READM
 
 // GitHub's anchor for a Markdown heading.
 const slug = (heading) => heading.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s/g, '-');
-const DOCS = ['README.md', 'README.ru.md', 'cases/README.md', 'cases/README.ru.md', 'docs/MODEL.md', 'docs/MODEL.ru.md', 'docs/ROADMAP.md', 'docs/ROADMAP.ru.md', 'cases/timestamp-in-prompt/README.md'];
+const DOCS = ['README.md', 'README.ru.md', 'cases/README.md', 'cases/README.ru.md', 'docs/MODEL.md', 'docs/MODEL.ru.md', 'docs/ROADMAP.md', 'docs/ROADMAP.ru.md', 'docs/GLOSSARY.md', 'docs/GLOSSARY.ru.md', 'cases/timestamp-in-prompt/README.md'];
 test('local links in the edited documents resolve, including heading anchors', () => {
   for (const file of DOCS) {
     for (const [, target] of read(file).matchAll(/\]\(([^)\s]+)\)/g)) {

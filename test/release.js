@@ -150,6 +150,9 @@ test('the archive installed offline elsewhere ships the tracked distribution and
     : new RegExp('^' + entry.split('*').map((s) => s.replace(/[.+^$()|\\]/g, '\\$&')).join('[^/]*') + '$').test(f)));
   const want = [...new Set([...tracked.filter(packaged), 'README.md', 'LICENSE', 'package.json', 'drylay.html', 'edition.js'])].sort();
   assert.deepEqual(shipped, want);
+  // The READMEs in the archive link the glossary, so the archive carries it in both languages.
+  assert.ok(shipped.includes('docs/GLOSSARY.md'), 'the archive ships docs/GLOSSARY.md');
+  assert.ok(shipped.includes('docs/GLOSSARY.ru.md'), 'the archive ships docs/GLOSSARY.ru.md');
   for (const prefix of ['test/', 'private/', 'ui/', 'scripts/', '.github/', 'docs/social-preview', 'docs/showreel', 'docs/screenshot']) {
     assert.equal(shipped.some((f) => f.startsWith(prefix)), false, `the archive leaves out ${prefix}`);
   }

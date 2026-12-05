@@ -38,8 +38,6 @@ npx @ser_no/drylay case run timestamp-in-prompt
 
 With a stable prefix, three rented replicas serve 69.8% of prompt tokens from cache. Put a fresh timestamp first and the cache drops to 0%. Across the same five seeds, p95 time to first token rises from **0.28 s to 2.57 s**. Both variants cost $15/hour, but peak load jumps past the 75% sizing target to 97.4%, requiring at least a fourth replica. The case uses assumed node speeds and prices. [Scenario and results](cases/timestamp-in-prompt) · [Open in the simulator](https://drylay.tech/?case=timestamp-in-prompt)
 
-Version 0.1.0 prints the same measurements with coarser rounding, for example 3 → 4 nodes.
-
 ## Cases
 
 Seven cases compare variants A and B with assumed parameters. Six keep the traffic, so with the same seeds both variants receive the same requests. [Stream speed](cases/stream-speed-limit) compares two traffic levels instead: half of current traffic in A, current traffic in B. The GLM-5 case runs a single variant fitted to measurements and checks it against a held-out benchmark. CI checks the claims of all eight.
@@ -65,10 +63,12 @@ Run this once in the project where you use Claude Code, Codex or Cursor. The ski
 npx --yes skills add sernote/drylay --skill drylay --agent claude-code codex cursor -y
 ```
 
-On Node.js 18 or 20, copy the skill file into the project instead. Codex and Cursor read it from `.agents/skills/drylay/SKILL.md`.
+On Node.js 18 or 20, copy the skill file into the project instead. Claude Code reads it from `.claude/skills/drylay/SKILL.md`, Codex and Cursor from `.agents/skills/drylay/SKILL.md`. These commands write both.
 
 ```sh
-mkdir -p .claude/skills/drylay && curl -fsSL https://raw.githubusercontent.com/sernote/drylay/main/.claude/skills/drylay/SKILL.md -o .claude/skills/drylay/SKILL.md
+mkdir -p .claude/skills/drylay .agents/skills/drylay
+curl -fsSL https://raw.githubusercontent.com/sernote/drylay/main/.claude/skills/drylay/SKILL.md -o .claude/skills/drylay/SKILL.md
+cp .claude/skills/drylay/SKILL.md .agents/skills/drylay/SKILL.md
 ```
 
 Ask your agent *“With twice the traffic, how many replicas do we need for p95 time to first token under 1.5 seconds and at least 99.5% success? Show what happens with one fewer replica.”*
@@ -90,6 +90,6 @@ In the [InferenceX GLM-5 case](cases/inferencex-glm5-decode), Drylay predicts me
 
 - [Calibrate from GuideLLM](docs/GUIDELLM.md)
 - [Backtest against vLLM metrics from Prometheus](docs/VLLM.md)
-- [Model assumptions](docs/MODEL.md) · [Scenario schema](docs/SCHEMA.md) · [All cases](cases)
+- [Model assumptions](docs/MODEL.md) · [Scenario schema](docs/SCHEMA.md) · [Glossary](docs/GLOSSARY.md) · [All cases](cases)
 
 [Self-hosting and private editions](docs/EDITIONS.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)

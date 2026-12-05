@@ -64,6 +64,7 @@
     "docs/SCHEMA*.md",
     "docs/MODEL*.md",
     "docs/EDITIONS*.md",
+    "docs/GLOSSARY*.md",
     "docs/GUIDELLM.md",
     "docs/VLLM.md",
     "README.ru.md",
