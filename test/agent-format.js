@@ -1013,6 +1013,8 @@ test('a private edition’s client, agent and router answer in agent-v1 as the s
   const stock = agent(['run', fed(STOCK, 'stock-file.json', 'requests.jsonl'), ...RUN]);
   assert.equal(replay.file.result.metrics.arr.mean, 3, 'the private client replays the three requests of its trace file');
   assert.deepEqual(replay.rows.result, replay.file.result, 'embedded rows replay as the same requests');
+  const typeOf = (out) => out.result.nodes.find((n) => n.id === 'feed').type;
+  assert.deepEqual([typeOf(replay.file), typeOf(replay.rows), typeOf(stock)], ['recorded-client', 'recorded-client', 'source'], 'result.nodes names each type ID as written');
   assert.deepEqual(plain(replay.file.result), stock.result, 'and as the stock client, up to the type IDs result.nodes names');
   assert.deepEqual(replay.file.recipe.inputs, [
     { role: 'scenario', ref: 'private-file.json', sha256: sha256(fs.readFileSync(path.join(dir, 'private-file.json'))) },
