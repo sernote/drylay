@@ -308,7 +308,8 @@ test('a rename keeps an npm scope that contains the project name', (t) => {
   assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.html')), ['fork-sim.html']);
   assert.equal(editionOf(read(dir, 'edition.js')).editionId, 'fork-sim');
   const readme = read(dir, 'README.md'), skill = read(dir, '.claude/skills/fork-sim/SKILL.md');
-  assert.match(readme, new RegExp(`npx ${SCOPE}/fork-sim case run timestamp-in-prompt`));
+  assert.ok(readme.includes(`https://www.npmjs.com/package/${SCOPE}/fork-sim`), 'README links the renamed scoped npm package');
+  assert.match(readme, /-- fork-sim case run timestamp-in-prompt/);
   assert.ok(readme.includes('--skill fork-sim --agent claude-code codex cursor'), 'the installer selects the renamed skill');
   assert.match(skill, new RegExp(`node_modules/${SCOPE}/fork-sim/\\.claude/skills/fork-sim/SKILL\\.md`));
   for (const [file, text] of [['package.json', JSON.stringify(pkg)], ['README.md', readme], ['README.ru.md', read(dir, 'README.ru.md')], ['SKILL.md', skill]]) {
