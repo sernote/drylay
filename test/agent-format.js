@@ -1421,3 +1421,36 @@ test('a validated case never endorses a modified variant or a failed check with 
   assert.deepEqual([fo.result.evidence.proven, fo.result.evidence.compared, 'note' in fo.result.evidence], [false, ['tpot50'], false]);
   assert.ok(!cli(['case', 'run', failed]).stdout.includes(GLM5_NOTE));
 });
+
+// capacity --find nodes grows a pool by copying its first node and shrinks it by keeping the first nodes: a pool whose
+// nodes differ in type or parameters is sized as if they did not, which the answer says.
+const MIXED = /mixes nodes/;
+test('capacity --find nodes warns when the pool it sizes mixes node types or parameters, judged after the overrides', () => {
+  const slower = ['--set', 'LLM-3.decodeTps=40'], hasLine = (text) => text.split('\n').some((l) => l.startsWith('> ') && MIXED.test(l));
+  const text = cli(['capacity', GATEWAY, '--find', 'nodes', ...slower, ...CAP_FAIL]);
+  assert.equal(text.status, 0, text.stderr);
+  assert.ok(hasLine(text.stdout), text.stdout);
+  assert.match(text.stdout, /LLM-3/, 'names the nodes that differ from the first');
+  const range = cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:1', ...slower, ...CAP_FAIL]).stdout;
+  assert.ok(hasLine(range), range);
+  for (const args of [['--find', 'nodes'], ['--find', 'nodes', '--node-range', '1:1']]) {
+    const doc = JSON.parse(cli(['capacity', GATEWAY, ...args, ...slower, ...CAP_FAIL, '--json']).stdout);
+    assert.equal(doc.warnings.filter((w) => MIXED.test(w)).length, 1, args.join(' '));
+    assert.equal('warnings' in JSON.parse(cli(['capacity', GATEWAY, ...args, ...CAP_FAIL, '--json']).stdout), false, 'names and positions do not make a pool mixed');
+  }
+  const agent = answer(cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:1', ...slower, ...CAP_FAIL, ...AGENT]));
+  assert.equal(agent.warnings.filter((w) => MIXED.test(w)).length, 1);
+  assert.equal(answer(cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:1', ...CAP_FAIL, ...AGENT])).warnings.some((w) => MIXED.test(w)), false);
+  const trimmed = answer(cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:1', ...slower, '--set', 'pool:@llm=2', ...CAP_FAIL, ...AGENT]));
+  assert.equal(trimmed.warnings.some((w) => MIXED.test(w)), false, 'the pool after the overrides holds two equal nodes');
+  assert.equal(cli(['capacity', GATEWAY, ...slower, ...CAP_FAIL]).stdout.split('\n').some((l) => MIXED.test(l)), false, 'the traffic search sizes no pool');
+});
+
+test('capacity --find nodes refuses a --pool that the overrides removed before it inspects the pool', () => {
+  const r = cli(['capacity', GATEWAY, '--find', 'nodes', '--set', 'pool:@llm=1', '--pool', 'n6', ...CAP_FAIL, ...AGENT]), out = answer(r);
+  assert.equal(r.status, 2);
+  assert.deepEqual([out.error.code, out.error.field], ['pool_not_found', '--pool']);
+  const text = cli(['capacity', GATEWAY, '--find', 'nodes', '--set', 'pool:@llm=1', '--pool', 'n6', ...CAP_FAIL]);
+  assert.equal(text.status, 2);
+  assert.match(text.stderr, /n6/);
+});

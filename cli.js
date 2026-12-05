@@ -181,6 +181,13 @@ function capacityEvents(base, events, pool) {
     partial: (e) => msg("Event at {0} s: node \"{1}\" exists only in the larger pools from {2} to {3} nodes. Smaller pools run without this event.", e.t, e.node, pool.lo, pool.hi) });
 }
 const quoted = (warn) => warn.map((w) => '> ' + w);
+// capacity --find nodes grows a pool with copies of its first node and shrinks it to its first nodes in scenario order.
+// Nodes of the pool that differ from the first in type or parameters, names and positions aside → a warning, or none
+const canonical = (p) => JSON.stringify(Object.keys(p).sort().map((k) => [k, p[k]]));
+function mixedPool(g, sel) {
+  const [first, ...rest] = find(g, sel), differ = rest.filter((n) => n.type !== first.type || canonical(n.p) !== canonical(first.p));
+  return differ.length ? [msg("Pool {0} mixes nodes with different types or parameters. Differing from {2}: {1}. Growing the pool adds copies of {2}; shrinking it keeps the first nodes in scenario order.", sel, nameList(differ.map((n) => n.name)), quote(first.name))] : [];
+}
 function parseEvents(list) {                  // --event "120:kill:LLM-2" или "60:spike:Клиент:30"
   return (list || []).map((s) => {
     const bad = { code: 'invalid_event', field: '--event' };
@@ -420,7 +427,7 @@ function cmdCapacity(pos, opt, agent) {
   if (!cur) die(msg("--pool: node \"{0}\" was not found. Available: {1}", sel, names(base)));
   // The legacy bisection doubles the pool from its current size while it fails and hi < 256, then halves toward one node
   let top = cur * 2; while (top < 256) top *= 2;
-  const warn = capacityEvents(base, o.events, { sel, lo: range ? range.min : 1, hi: range ? range.max : top });
+  const warn = [...mixedPool(base, sel), ...capacityEvents(base, o.events, { sel, lo: range ? range.min : 1, hi: range ? range.max : top })];
   if (range) return capacityRange(pos[0], opt, { base, sel, f, cur, o, slo, range, show, warn });
   const res = local(() => X.capacity.capacity(base, { find: 'nodes', pool: sel, traffic: f }, o, slo)), hi = res.minNodes, rHi = res.atMin;
   const lo = res.below ? res.below.nodes : null, below = res.below ? violationTexts(res.below.violations) : [];
@@ -507,6 +514,7 @@ function capacityOutcome(pos, opt) {
   const base = withSets(g0, opt.set), cur = nodes ? find(base, sel).length : null;
   if (nodes && !cur) die(msg("--pool: node \"{0}\" was not found. Available: {1}", sel, names(base)), { code: 'pool_not_found', field: '--pool' });
   if (nodes && cur > L.maxNodes) tooLarge(sel, cur, '--pool');
+  if (nodes) warn.push(...mixedPool(base, sel));
   warn.push(...capacityEvents(base, o.events, nodes ? { sel, lo: range ? range.min : L.minNodes, hi: range ? range.max : L.maxNodes } : null));
   const res = local(() => (nodes ? X.capacity.searchNodes(base, { pool: sel, traffic: f, range }, o, slo) : X.capacity.searchTraffic(base, o, slo)));
 
