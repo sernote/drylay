@@ -81,6 +81,17 @@ const emptyPoint = (page) => page.evaluate(() => {
 async function selectNode(page, id) { await page.evaluate((id) => window.__drylay.select({ kind: 'node', id }), id); await frame(page); }
 async function closeBySelect(page) { await page.evaluate(() => window.__drylay.select(null)); await frame(page); }
 async function closeByButton(page) { await page.locator('#insp .x').click(); await frame(page); }
+// Two touch pointers on empty canvas spread apart by factor: the pinch zoom of a touch screen, where the zoom buttons are
+// hidden. The pointer events go through the canvas's own handlers.
+async function pinch(page, factor) {
+  const p = await emptyPoint(page);
+  await page.evaluate(({ x, y, factor }) => {
+    const svg = document.querySelector('#cv'), at = (type, id, cx) => svg.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'touch', isPrimary: id === 1, bubbles: true, cancelable: true, clientX: cx, clientY: y, button: 0 }));
+    at('pointerdown', 1, x); at('pointerdown', 2, x + 20);
+    for (let i = 1; i <= 5; i++) at('pointermove', 2, x + 20 * (1 + (factor - 1) * i / 5));
+    at('pointerup', 2, x + 20 * factor); at('pointerup', 1, x);
+  }, { x: p.x, y: p.y, factor });
+}
 
 // The cache row of every LLM card, in the card's own coordinates: the card, the cache bar track, the hit-rate text as
 // drawn and the width the widest hit rate (100 %) takes in the same text element.
@@ -381,14 +392,14 @@ export const checks = [
     },
   },
   {
-    name: 'at 390×844 a pan, a wheel zoom or a zoom button used while the node drawer is open is kept when it closes',
+    name: 'at 390×844 a pan, a wheel zoom or a pinch used while the node drawer is open is kept when it closes',
     async run({ open }) {
       const { page } = await open({ viewport: { width: 390, height: 844 } });
       const { low } = await narrowNodes(page);
       const moves = {
         async pan() { const p = await emptyPoint(page); await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.x + 40, p.y + 60, { steps: 5 }); await page.mouse.up(); },
         async wheel() { const p = await emptyPoint(page); await page.mouse.move(p.x, p.y); await page.mouse.wheel(0, -200); },
-        async button() { await page.locator('.zoom [data-z="out"]').dispatchEvent('click'); },
+        async pinch() { await pinch(page, 1.5); },
       };
       for (const [how, move] of Object.entries(moves)) {
         await page.evaluate(() => window.__drylay.fit());
@@ -415,7 +426,8 @@ export const checks = [
       await selectNode(page, low);
       await closeBySelect(page);
       await page.evaluate(() => window.__drylay.fit());
-      await page.locator('.zoom [data-z="out"]').dispatchEvent('click');
+      const p = await emptyPoint(page); await page.mouse.move(p.x, p.y); await page.mouse.wheel(0, 140);   // the zoom buttons are hidden at this width
+      await frame(page);
       const manual = await viewOf(page);
       await selectNode(page, top);
       assert.equal(await viewOf(page), manual, 'a card in view does not move the diagram');
@@ -448,6 +460,21 @@ export const checks = [
       await page.evaluate((id) => { window.__drylay.select({ kind: 'node', id }); window.__drylay.select(null); }, low);
       await frame(page);
       assert.equal(await viewOf(page), panned, 'a drawer closed before the next frame does not move the diagram');
+    },
+  },
+  {
+    name: 'at 1280×800 the zoom buttons are on screen and zoom the diagram in and out',
+    async run({ open }) {
+      const { page } = await open();
+      const scale = async () => Number(/scale\(([\d.]+)\)/.exec(await viewOf(page))[1]);
+      for (const z of ['in', 'out', 'fit']) assert.equal(await page.locator(`.zoom [data-z="${z}"]`).isVisible(), true, `the ${z} button is visible`);
+      const k0 = await scale();
+      assert.ok(k0 * 1.25 < 2.2, `room to zoom in from ${k0}`);
+      await page.locator('.zoom [data-z="in"]').click();
+      assert.ok(Math.abs(await scale() - k0 * 1.25) < 1e-6, 'zoom in scales the diagram by 1.25');
+      const k1 = await scale();
+      await page.locator('.zoom [data-z="out"]').click();
+      assert.ok(Math.abs(await scale() - k1 * 0.8) < 1e-6, 'zoom out scales it by 0.8');
     },
   },
   {

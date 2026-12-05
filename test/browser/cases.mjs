@@ -323,6 +323,14 @@ export const checks = [
       assert.equal(await card.locator('.q').isVisible(), true, 'the question is visible on load');
       assert.equal(await card.locator('.q').textContent(), ru.question);
       assert.equal(await card.locator('.variants').isVisible(), true, 'the variants are visible on load');
+      // Visible means on screen: each variant lies inside the part of the drawer the window shows, not below its fold.
+      const shown = await card.locator('.variants > *').evaluateAll((els) => {
+        const d = document.querySelector('#insp').getBoundingClientRect();
+        const top = Math.max(d.top, 0), bottom = Math.min(d.bottom, innerHeight), left = Math.max(d.left, 0), right = Math.min(d.right, innerWidth);
+        return els.map((el) => { const r = el.getBoundingClientRect(); return { text: el.textContent, inside: r.width > 0 && r.height > 0 && r.top >= top - 0.5 && r.bottom <= bottom + 0.5 && r.left >= left - 0.5 && r.right <= right + 0.5, r: [r.left, r.top, r.right, r.bottom], drawer: [left, top, right, bottom] }; });
+      });
+      assert.equal(shown.length, 2);
+      for (const v of shown) assert.ok(v.inside, `“${v.text}” is inside the visible drawer: ${JSON.stringify(v)}`);
       assert.equal(await page.locator('#insp .x').isVisible(), true, 'the drawer can be closed');
       const items = await card.locator('.variants > *').evaluateAll((els) => els.map((el) => {
         const r = el.getBoundingClientRect(), s = getComputedStyle(el);
