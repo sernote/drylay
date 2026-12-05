@@ -24,8 +24,10 @@ Drylay моделирует трафик, задержки, мощность и 
 Что изменится, если поставить метку времени в начало промпта? Запустите кейс в Node.js 18 или новее.
 
 ```sh
-npx @ser_no/drylay --lang ru case run timestamp-in-prompt
+npm exec --yes --package=github:sernote/drylay -- drylay --lang ru case run timestamp-in-prompt
 ```
+
+В npm пока лежит версия 0.1.0, и в этом кейсе она печатает старые числа (TTFT p95 0,22 → 2,00 с). Таблицу ниже повторяет запуск с GitHub, как выше, или из каталога репозитория.
 
 ```text
 | Метрика | A: стабильный префикс | B: метка времени в начале | B к A |

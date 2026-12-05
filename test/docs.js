@@ -32,6 +32,20 @@ for (const [file, lang] of [['README.md', 'en'], ['README.ru.md', 'ru']]) {
   });
 }
 
+// npm still serves 0.1.0, which prints older numbers for this case (0.22 → 2.00 s). The quickstart runs the GitHub
+// source the excerpt comes from and says why, between the command and the excerpt.
+for (const [file, command] of [['README.md', 'npm exec --yes --package=github:sernote/drylay -- drylay case run timestamp-in-prompt'],
+  ['README.ru.md', 'npm exec --yes --package=github:sernote/drylay -- drylay --lang ru case run timestamp-in-prompt']]) {
+  test(`${file} runs the quickstart from the source its excerpt comes from`, () => {
+    const text = read(file), fence = '```sh\n' + command + '\n```\n';
+    assert.ok(text.includes(fence), 'the quickstart command');
+    assert.doesNotMatch(text, /npx @ser_no\/drylay/, 'npm serves 0.1.0 with older numbers');
+    const between = text.slice(text.indexOf(fence) + fence.length, text.indexOf('```text', text.indexOf(fence)));
+    assert.match(between, /0\.1\.0/, 'names the version npm serves');
+    assert.match(between, /0[.,]22 → 2[.,]00/, 'and the numbers it prints');
+  });
+}
+
 for (const [file, query] of [['README.md', ''], ['README.ru.md', 'lang=ru&'], ['cases/README.md', ''], ['cases/README.ru.md', 'lang=ru&']]) {
   test(`${file} links every bundled case and its simulator demo`, () => {
     const text = read(file), prefix = file.startsWith('cases/') ? '' : 'cases/';

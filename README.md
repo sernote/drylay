@@ -24,8 +24,10 @@ Drylay simulates LLM traffic, latency, capacity and cost in your browser or term
 How much can the position of a timestamp in a prompt matter? Run this case with Node.js 18 or later.
 
 ```sh
-npx @ser_no/drylay case run timestamp-in-prompt
+npm exec --yes --package=github:sernote/drylay -- drylay case run timestamp-in-prompt
 ```
+
+npm still serves version 0.1.0, which prints older numbers for this case (TTFT p95 0.22 → 2.00 s). Running from GitHub, as above, or from a checkout reproduces the table below.
 
 ```text
 | Metric | A: stable prefix | B: timestamp at the start | B vs. A |
