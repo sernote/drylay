@@ -354,6 +354,33 @@ export const checks = [
     },
   },
   {
+    // Deleting the selected card, or a redo that removes it, closes the drawer as well: the view comes back too.
+    name: 'at 390×844 deleting the selected low card or redoing its removal puts back the view it moved',
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 390, height: 844 } });
+      const { low } = await narrowNodes(page);
+      const before = await viewOf(page);
+      await selectNode(page, low);
+      assert.notEqual(await viewOf(page), before, 'selecting the lowest card moves the diagram up');
+      await page.locator('#insp [data-act="del"]').click();
+      await frame(page);
+      assert.equal(await page.evaluate((id) => window.__drylay.G.nodes.some((n) => n.id === id), low), false, 'the card is deleted');
+      assert.equal(await viewOf(page), before, 'deleting the card puts back the view exactly');
+      // The history buttons are hidden at this width; the keys work.
+      await page.keyboard.press('Control+z');
+      await frame(page);
+      assert.equal(await page.evaluate((id) => window.__drylay.G.nodes.some((n) => n.id === id), low), true, 'undo brings the card back');
+      assert.equal(await viewOf(page), before);
+      await selectNode(page, low);
+      assert.notEqual(await viewOf(page), before, 'the drawer moved the diagram again');
+      await page.keyboard.press('Control+Shift+z');
+      await frame(page);
+      assert.equal(await page.evaluate((id) => window.__drylay.G.nodes.some((n) => n.id === id), low), false, 'redo deletes the selected card');
+      assert.equal(await page.evaluate(() => document.body.classList.contains('has-sel')), false, 'the drawer closed');
+      assert.equal(await viewOf(page), before, 'a redo that removes the selected card puts back the view exactly');
+    },
+  },
+  {
     name: 'at 390×844 a pan, a wheel zoom or a zoom button used while the node drawer is open is kept when it closes',
     async run({ open }) {
       const { page } = await open({ viewport: { width: 390, height: 844 } });

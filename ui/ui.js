@@ -177,7 +177,9 @@ session = createEditorSession(initial, makeSim, { notify: (kind) => results.repl
 let sel = null;                 // {kind:'node'|'edge', id} или {kind:'stand'}
 let speed = 1;
 const selected = () => sel;
-const forget = () => { sel = null; };
+// Dropping the selection closes the node drawer like select(null): the view a narrow drawer moved comes back. A deleted
+// node and an undo or redo that removes the selected node both leave this way.
+const forget = () => { sel = null; diagram.restoreView(); };
 const diagram = createGraphView({
   session, selected, forget, select, save: () => save(true), toast, undoUntil,
   renderInspector: () => inspector.render(), renderLive,
