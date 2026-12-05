@@ -32,6 +32,20 @@ for (const [file, lang] of [['README.md', 'en'], ['README.ru.md', 'ru']]) {
   });
 }
 
+// npm still serves 0.1.0, which prints older numbers for this case (0.22 → 2.00 s). The quickstart runs the GitHub
+// source the excerpt comes from and says why, between the command and the excerpt.
+for (const [file, command] of [['README.md', 'npm exec --yes --package=github:sernote/drylay -- drylay case run timestamp-in-prompt'],
+  ['README.ru.md', 'npm exec --yes --package=github:sernote/drylay -- drylay --lang ru case run timestamp-in-prompt']]) {
+  test(`${file} runs the quickstart from the source its excerpt comes from`, () => {
+    const text = read(file), fence = '```sh\n' + command + '\n```\n';
+    assert.ok(text.includes(fence), 'the quickstart command');
+    assert.doesNotMatch(text, /npx @ser_no\/drylay/, 'npm serves 0.1.0 with older numbers');
+    const between = text.slice(text.indexOf(fence) + fence.length, text.indexOf('```text', text.indexOf(fence)));
+    assert.match(between, /0\.1\.0/, 'names the version npm serves');
+    assert.match(between, /0[.,]22 → 2[.,]00/, 'and the numbers it prints');
+  });
+}
+
 for (const [file, query] of [['README.md', ''], ['README.ru.md', 'lang=ru&'], ['cases/README.md', ''], ['cases/README.ru.md', 'lang=ru&']]) {
   test(`${file} links every bundled case and its simulator demo`, () => {
     const text = read(file), prefix = file.startsWith('cases/') ? '' : 'cases/';
@@ -59,7 +73,7 @@ for (const file of ['README.md', 'README.ru.md', 'cases/README.md', 'cases/READM
 
 // GitHub's anchor for a Markdown heading.
 const slug = (heading) => heading.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s/g, '-');
-const DOCS = ['README.md', 'README.ru.md', 'cases/README.md', 'cases/README.ru.md', 'docs/MODEL.md', 'docs/MODEL.ru.md', 'docs/ROADMAP.md', 'docs/ROADMAP.ru.md', 'cases/timestamp-in-prompt/README.md'];
+const DOCS = ['README.md', 'README.ru.md', 'cases/README.md', 'cases/README.ru.md', 'docs/MODEL.md', 'docs/MODEL.ru.md', 'docs/ROADMAP.md', 'docs/ROADMAP.ru.md', 'docs/GLOSSARY.md', 'docs/GLOSSARY.ru.md', 'cases/timestamp-in-prompt/README.md'];
 test('local links in the edited documents resolve, including heading anchors', () => {
   for (const file of DOCS) {
     for (const [, target] of read(file).matchAll(/\]\(([^)\s]+)\)/g)) {
@@ -90,3 +104,18 @@ test('the checkout commands in both READMEs run as written', (t) => {
     assert.equal(answer.result.search.status, 'minimum', file);
   }
 });
+
+// The glossary describes what nodes/llm/serve.js does: maxBatchedTokens divides each step's time between prefill and
+// decode while both are running (no cap when only prefill runs), and a request larger than the whole KV pool fails at
+// once with kv_oom, while one that only lacks free room waits.
+for (const [file, chunk, kv] of [
+  ['docs/GLOSSARY.md', /^- \*\*Chunked prefill\.\*\*.*share of each step.*only prefill/m, /^- \*\*KV cache\.\*\*.*`kv_oom`.*free room waits/m],
+  ['docs/GLOSSARY.ru.md', /^- \*\*Чанковый prefill.*долю каждого шага.*только prefill/m, /^- \*\*KV-память.*`kv_oom`.*свободного места.*ждёт/m],
+]) {
+  test(`${file} describes chunked prefill as a time share and kv_oom for a request larger than the pool`, () => {
+    const text = read(file);
+    assert.match(text, chunk);
+    assert.doesNotMatch(text, /at most `maxBatchedTokens` tokens per step|не больше `maxBatchedTokens` токенов за шаг/, 'not a hard cap per step');
+    assert.match(text, kv);
+  });
+}

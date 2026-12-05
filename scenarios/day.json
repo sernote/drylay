@@ -8,7 +8,7 @@
   {
    "id": "n1",
    "type": "source",
-   "name": "Чат, пик днём",
+   "name": "Chat (daytime peak)",
    "x": 40,
    "y": 140,
    "p": {
@@ -27,7 +27,7 @@
   {
    "id": "n2",
    "type": "source",
-   "name": "Разметка, пакетная",
+   "name": "Batch labeling",
    "x": 40,
    "y": 310,
    "p": {
@@ -46,7 +46,7 @@
   {
    "id": "n3",
    "type": "gateway",
-   "name": "LLM-шлюз",
+   "name": "LLM gateway",
    "x": 280,
    "y": 220,
    "p": {
@@ -58,7 +58,7 @@
   {
    "id": "n4",
    "type": "router",
-   "name": "Роутер",
+   "name": "Router",
    "x": 520,
    "y": 220,
    "p": {
@@ -138,7 +138,7 @@
   {
    "id": "n8",
    "type": "api",
-   "name": "Внешний API",
+   "name": "External API",
    "x": 760,
    "y": 500,
    "p": {

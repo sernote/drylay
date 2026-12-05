@@ -62,18 +62,24 @@ const OFFICIAL = 'https://drylay.tech/'; // rename: keep
 const temps = [];
 const temp = () => { const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'drylay-share-'))); temps.push(dir); return dir; };
 process.on('exit', () => { for (const dir of temps) fs.rmSync(dir, { recursive: true, force: true }); });
-const cliShare = (args, { cwd = temp(), lang = 'en', cli = CLI } = {}) => {
-  const r = spawnSync(process.execPath, [cli, 'share', ...args], { cwd, encoding: 'utf8', env: { ...process.env, DRYLAY_LANG: lang } });
+// lang: the language from DRYLAY_LANG; flag: the language from --lang instead, with DRYLAY_LANG left out.
+const cliShare = (args, { cwd = temp(), lang = 'en', flag, cli = CLI } = {}) => {
+  const env = { ...process.env, DRYLAY_LANG: lang };
+  if (flag) delete env.DRYLAY_LANG;
+  const r = spawnSync(process.execPath, [cli, ...(flag ? ['--lang', flag] : []), 'share', ...args], { cwd, encoding: 'utf8', env });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, cwd };
 };
 const writeJSON = (dir, name, value) => { const file = path.join(dir, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value)); return file; };
-// The link of a successful share: one line on stdout, the edition address and the fragment the editor reads.
-function link(r, base = OFFICIAL) {
+// The link of a successful share: one line on stdout, the edition address, ?lang=ru when the link was made in Russian
+// (an English link has no query) and the fragment the editor reads.
+function link(r, base = OFFICIAL, lang = 'en') {
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^\S+\n$/, 'standard output holds the link alone');
-  const href = r.stdout.trim();
-  assert.ok(href.startsWith(base + '#s=1'), href.slice(0, 80));
-  return new URL(href).hash;
+  const url = new URL(r.stdout.trim());
+  assert.equal(url.origin + url.pathname, base, url.href.slice(0, 80));
+  assert.equal(url.search, lang === 'ru' ? '?lang=ru' : '', url.href.slice(0, 80));
+  assert.match(url.hash, /^#s=1/, url.href.slice(0, 80));
+  return url.hash;
 }
 const loaded = (file) => exportScenario(require('../cli.js').loadScenario(file, { noTraces: true }).g);
 
@@ -88,7 +94,10 @@ test('share prints a link to the official editor that the editor reads back as t
   const opened = await share.read(fragment);
   assert.deepEqual(exportScenario(sanitize(opened.graph)), loaded(file));
   assert.equal(r.stderr, '');
-  for (const lang of ['en', 'ru']) assert.equal(cliShare([file], { lang }).stdout, r.stdout, 'the link is the same in every language and directory');
+  assert.equal(cliShare([file]).stdout, r.stdout, 'the link is the same in every directory');
+  // A link made in Russian opens the editor in Russian; the scenario in the fragment is the same in both languages.
+  for (const options of [{ lang: 'ru' }, { flag: 'ru' }]) assert.equal(link(cliShare([file], options), OFFICIAL, 'ru'), fragment, JSON.stringify(options));
+  assert.equal(link(cliShare([file], { flag: 'en' })), fragment);
 });
 
 test('a trace file stays private: the link carries its path, never its requests, and says so', async () => {
@@ -177,6 +186,8 @@ test('a private edition links to its own address, or asks for --base when it has
     }
     const own = 'http://localhost:8080/tools/drylay/';
     await share.read(link(cliShare([file, '--base', own], { cli: path.join(bare.dir, 'cli.js') }), own));
+    assert.equal(link(cliShare([file, '--base', own], { cli: path.join(bare.dir, 'cli.js'), lang: 'ru' }), own, 'ru'), link(cliShare([file, '--base', own], { cli: path.join(bare.dir, 'cli.js') }), own),
+      'a Russian link to another address asks for Russian and carries the same scenario');
     // The official command line takes another address too: a copy of the page served by a team.
     link(cliShare([file, '--base', own]), own);
   } finally { named.remove(); bare.remove(); }
@@ -188,6 +199,10 @@ test('--base takes an absolute http(s) address without credentials, query or fra
     const r = cliShare([file, '--base', bad]);
     assert.deepEqual([r.status, r.stdout], [2, ''], bad);
     assert.match(r.stderr, /^Error: --base needs an absolute http\(s\) address/, bad);
+    // A Russian link adds its own ?lang=ru; an address with a query of its own is still refused.
+    const ru = cliShare([file, '--base', bad], { lang: 'ru' });
+    assert.deepEqual([ru.status, ru.stdout], [2, ''], `ru ${bad}`);
+    assert.match(ru.stderr, /--base/, `ru ${bad}`);
   }
 });
 
@@ -220,4 +235,29 @@ test('share reports a missing file, a missing argument, a node type this build l
   const agent = cliShare([path.join(repo, 'scenarios', 'gateway.json'), '--format', 'agent-v1']);
   assert.equal(agent.status, 2);
   assert.equal(JSON.parse(agent.stdout).error.code, 'unsupported_format');
+});
+
+// The chat warning judges the link as printed: a Russian link adds ?lang=ru, which can carry it past 8000 characters.
+test('share warns about a long link by the length of the link it prints, ?lang=ru included', () => {
+  const dir = temp(), g = JSON.parse(fs.readFileSync(path.join(repo, 'scenarios', 'gateway.json'), 'utf8'));
+  const CHAT = { en: 'If a chat cuts off this link, send the JSON file instead.', ru: require('../cli.ru.json')['If a chat cuts off this link, send the JSON file instead.'] };
+  // Embedded rows of pseudo-random sizes lengthen the link by about ten characters each, the client's name by about one
+  // per two characters up to its length limit: together they reach any English length.
+  let x = 7; const next = () => (x = (x * 1103515245 + 12345) % 2147483648);
+  const rows = Array.from({ length: 1000 }, (_, i) => ({ t: i / 4, prompt: 100 + next() % 5000, out: 10 + next() % 900 }));
+  let pad = '', h = 'drylay';
+  while (pad.length < 400) { h = require('node:crypto').createHash('sha256').update(h).digest('hex'); pad += h; }
+  const at = (n, name) => { g.nodes[0].trace = rows.slice(0, n); g.nodes[0].name = 'Client ' + pad.slice(0, name); const file = writeJSON(dir, 'long.json', g); const r = cliShare([file]); return { file, r, length: r.stdout.trim().length }; };
+  const target = (len) => len > 8000 - '?lang=ru'.length && len <= 8000;
+  let lo = 0, hi = rows.length;   // the most rows whose English link stays under the window
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (at(mid, 0).length <= 8000 - '?lang=ru'.length) lo = mid; else hi = mid; }
+  let found = null;
+  for (let name = 0; name <= pad.length && !found; name++) { const p = at(lo, name); if (target(p.length)) found = p; else if (p.length > 8000) break; }
+  assert.ok(found, 'a scenario whose English link has 7993 to 8000 characters');
+  assert.equal(found.r.status, 0, found.r.stderr);
+  assert.ok(!found.r.stderr.includes(CHAT.en), 'the English link is short enough');
+  const ru = cliShare([found.file], { lang: 'ru' });
+  assert.equal(ru.status, 0, ru.stderr);
+  assert.ok(ru.stdout.trim().length > 8000, `Russian link of ${ru.stdout.trim().length} characters`);
+  assert.ok(ru.stderr.includes(CHAT.ru), 'the Russian link is longer than 8000 characters, so it warns');
 });

@@ -62,6 +62,37 @@ const chartLine = (page) => page.evaluate(() => {
 const recentPeak = (page) => page.evaluate(() => { const s = window.__drylay.sim; return Math.max(...s.hist.filter((p) => p.t >= s.t - 180 && p.ttft95 != null).map((p) => p.ttft95)); });
 const frame = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 
+// The pan and zoom of the canvas as drawn: the transform of the diagram layer.
+const viewOf = (page) => page.evaluate(() => document.querySelector('#world').getAttribute('transform'));
+// Cards of the diagram by height: the lowest one, the next lowest and the highest one.
+const narrowNodes = (page) => page.evaluate(() => {
+  const by = [...window.__drylay.G.nodes].sort((a, b) => a.y - b.y);
+  return { top: by[0].id, low: by.at(-1).id, next: by.at(-2).id };
+});
+// A point of the visible canvas, above the drawer, where a press lands on the canvas itself: not a card, a call or a hint.
+const emptyPoint = (page) => page.evaluate(() => {
+  const c = document.querySelector('#cv').getBoundingClientRect();
+  for (let y = c.top + 12; y < c.top + c.height * 0.45; y += 12) for (let x = c.left + 12; x < c.right - 12; x += 12) {
+    const e = document.elementFromPoint(x, y);
+    if (e && e.closest('#cv') && !e.closest('.node, .edge, .zoom')) return { x, y };
+  }
+  return null;
+});
+async function selectNode(page, id) { await page.evaluate((id) => window.__drylay.select({ kind: 'node', id }), id); await frame(page); }
+async function closeBySelect(page) { await page.evaluate(() => window.__drylay.select(null)); await frame(page); }
+async function closeByButton(page) { await page.locator('#insp .x').click(); await frame(page); }
+// Two touch pointers on empty canvas spread apart by factor: the pinch zoom of a touch screen, where the zoom buttons are
+// hidden. The pointer events go through the canvas's own handlers.
+async function pinch(page, factor) {
+  const p = await emptyPoint(page);
+  await page.evaluate(({ x, y, factor }) => {
+    const svg = document.querySelector('#cv'), at = (type, id, cx) => svg.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'touch', isPrimary: id === 1, bubbles: true, cancelable: true, clientX: cx, clientY: y, button: 0 }));
+    at('pointerdown', 1, x); at('pointerdown', 2, x + 20);
+    for (let i = 1; i <= 5; i++) at('pointermove', 2, x + 20 * (1 + (factor - 1) * i / 5));
+    at('pointerup', 2, x + 20 * factor); at('pointerup', 1, x);
+  }, { x: p.x, y: p.y, factor });
+}
+
 // The cache row of every LLM card, in the card's own coordinates: the card, the cache bar track, the hit-rate text as
 // drawn and the width the widest hit rate (100 %) takes in the same text element.
 const cacheRows = (page) => page.evaluate(() => [...document.querySelectorAll('#nodes .node')].filter((g) => g.querySelector('.cachetx')).map((g) => {
@@ -311,6 +342,141 @@ export const checks = [
       assert.ok(ax.some((b) => b.description.includes(want)), `Chromium exposes the explanation of “${mark}” to assistive technology`);
     },
   })),
+  {
+    // On a narrow screen the node drawer covers the bottom of the canvas, so selecting a low card moves the diagram up.
+    // Closing the drawer puts the diagram back where it was, also after a switch to another card.
+    name: 'at 390×844 closing the node drawer puts back the view a low card moved, also after switching cards',
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 390, height: 844 } });
+      const { low, next } = await narrowNodes(page);
+      for (const close of [closeBySelect, closeByButton]) {
+        const before = await viewOf(page);
+        await selectNode(page, low);
+        const moved = await viewOf(page);
+        assert.notEqual(moved, before, `selecting the lowest card moves the diagram up (${close.name})`);
+        await close(page);
+        assert.equal(await viewOf(page), before, `closing puts back the view exactly (${close.name})`);
+      }
+      const before = await viewOf(page);
+      await selectNode(page, low);
+      await selectNode(page, next);
+      await closeBySelect(page);
+      assert.equal(await viewOf(page), before, 'after a switch to another card closing puts back the view from before the drawer');
+    },
+  },
+  {
+    // Deleting the selected card, or a redo that removes it, closes the drawer as well: the view comes back too.
+    name: 'at 390×844 deleting the selected low card or redoing its removal puts back the view it moved',
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 390, height: 844 } });
+      const { low } = await narrowNodes(page);
+      const before = await viewOf(page);
+      await selectNode(page, low);
+      assert.notEqual(await viewOf(page), before, 'selecting the lowest card moves the diagram up');
+      await page.locator('#insp [data-act="del"]').click();
+      await frame(page);
+      assert.equal(await page.evaluate((id) => window.__drylay.G.nodes.some((n) => n.id === id), low), false, 'the card is deleted');
+      assert.equal(await viewOf(page), before, 'deleting the card puts back the view exactly');
+      // The history buttons are hidden at this width; the keys work.
+      await page.keyboard.press('Control+z');
+      await frame(page);
+      assert.equal(await page.evaluate((id) => window.__drylay.G.nodes.some((n) => n.id === id), low), true, 'undo brings the card back');
+      assert.equal(await viewOf(page), before);
+      await selectNode(page, low);
+      assert.notEqual(await viewOf(page), before, 'the drawer moved the diagram again');
+      await page.keyboard.press('Control+Shift+z');
+      await frame(page);
+      assert.equal(await page.evaluate((id) => window.__drylay.G.nodes.some((n) => n.id === id), low), false, 'redo deletes the selected card');
+      assert.equal(await page.evaluate(() => document.body.classList.contains('has-sel')), false, 'the drawer closed');
+      assert.equal(await viewOf(page), before, 'a redo that removes the selected card puts back the view exactly');
+    },
+  },
+  {
+    name: 'at 390×844 a pan, a wheel zoom or a pinch used while the node drawer is open is kept when it closes',
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 390, height: 844 } });
+      const { low } = await narrowNodes(page);
+      const moves = {
+        async pan() { const p = await emptyPoint(page); await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.x + 40, p.y + 60, { steps: 5 }); await page.mouse.up(); },
+        async wheel() { const p = await emptyPoint(page); await page.mouse.move(p.x, p.y); await page.mouse.wheel(0, -200); },
+        async pinch() { await pinch(page, 1.5); },
+      };
+      for (const [how, move] of Object.entries(moves)) {
+        await page.evaluate(() => window.__drylay.fit());
+        const before = await viewOf(page);
+        await selectNode(page, low);
+        const shifted = await viewOf(page);
+        assert.notEqual(shifted, before, `the drawer moved the diagram (${how})`);
+        await move();
+        await frame(page);
+        const manual = await viewOf(page);
+        assert.notEqual(manual, shifted, `the ${how} changed the view`);
+        assert.equal(await page.evaluate(() => document.body.classList.contains('has-sel')), true, `the drawer stays open after the ${how}`);
+        await closeBySelect(page);
+        assert.equal(await viewOf(page), manual, `the view set by the ${how} is kept`);
+      }
+    },
+  },
+  {
+    name: 'at 390×844 a card already in view and a select closed before the next frame leave the view as it is',
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 390, height: 844 } });
+      const { low, top } = await narrowNodes(page);
+      // A view set by the user, then a card already in sight: nothing to move, nothing to put back.
+      await selectNode(page, low);
+      await closeBySelect(page);
+      await page.evaluate(() => window.__drylay.fit());
+      const p = await emptyPoint(page); await page.mouse.move(p.x, p.y); await page.mouse.wheel(0, 140);   // the zoom buttons are hidden at this width
+      await frame(page);
+      const manual = await viewOf(page);
+      await selectNode(page, top);
+      assert.equal(await viewOf(page), manual, 'a card in view does not move the diagram');
+      await closeBySelect(page);
+      assert.equal(await viewOf(page), manual, 'and closing keeps the view the user set');
+      // Select one card and then another in the same frame: only the card left selected is brought into view.
+      await page.evaluate(([a, b]) => { window.__drylay.select({ kind: 'node', id: a }); window.__drylay.select({ kind: 'node', id: b }); }, [low, top]);
+      await frame(page);
+      assert.equal(await viewOf(page), manual, 'the move queued for a card no longer selected does not happen');
+      await closeBySelect(page);
+      assert.equal(await viewOf(page), manual);
+    },
+  },
+  {
+    name: 'at 390×844 a node drawer closed in the frame it opened does not move the diagram',
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 390, height: 844 } });
+      const { low } = await narrowNodes(page);
+      // Panned down until the lowest card is off the canvas, then select and close in the same frame: the move queued
+      // for the card never happens.
+      const cv = await page.locator('#cv').boundingBox(), p = await emptyPoint(page);
+      await page.mouse.move(p.x, p.y); await page.mouse.down();
+      await page.mouse.move(p.x, cv.y + cv.height - 4, { steps: 8 }); await page.mouse.up();
+      const panned = await viewOf(page);
+      const off = await page.evaluate((id) => {
+        const r = document.querySelector(`#nodes [data-id="${id}"]`).getBoundingClientRect(), c = document.querySelector('#cv').getBoundingClientRect();
+        return r.top >= c.bottom || r.bottom <= c.top || r.left >= c.right || r.right <= c.left;
+      }, low);
+      assert.ok(off, 'the lowest card is off the canvas');
+      await page.evaluate((id) => { window.__drylay.select({ kind: 'node', id }); window.__drylay.select(null); }, low);
+      await frame(page);
+      assert.equal(await viewOf(page), panned, 'a drawer closed before the next frame does not move the diagram');
+    },
+  },
+  {
+    name: 'at 1280×800 the zoom buttons are on screen and zoom the diagram in and out',
+    async run({ open }) {
+      const { page } = await open();
+      const scale = async () => Number(/scale\(([\d.]+)\)/.exec(await viewOf(page))[1]);
+      for (const z of ['in', 'out', 'fit']) assert.equal(await page.locator(`.zoom [data-z="${z}"]`).isVisible(), true, `the ${z} button is visible`);
+      const k0 = await scale();
+      assert.ok(k0 * 1.25 < 2.2, `room to zoom in from ${k0}`);
+      await page.locator('.zoom [data-z="in"]').click();
+      assert.ok(Math.abs(await scale() - k0 * 1.25) < 1e-6, 'zoom in scales the diagram by 1.25');
+      const k1 = await scale();
+      await page.locator('.zoom [data-z="out"]').click();
+      assert.ok(Math.abs(await scale() - k1 * 0.8) < 1e-6, 'zoom out scales it by 0.8');
+    },
+  },
   {
     name: 'a 390×844 window keeps the chart as a full-width strip above the metrics',
     async run({ open }) {

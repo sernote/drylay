@@ -24,8 +24,10 @@ Drylay моделирует трафик, задержки, мощность и 
 Что изменится, если поставить метку времени в начало промпта? Запустите кейс в Node.js 18 или новее.
 
 ```sh
-npx @ser_no/drylay --lang ru case run timestamp-in-prompt
+npm exec --yes --package=github:sernote/drylay -- drylay --lang ru case run timestamp-in-prompt
 ```
+
+В npm пока лежит версия 0.1.0, и в этом кейсе она печатает старые числа (TTFT p95 0,22 → 2,00 с). Таблицу ниже повторяет запуск с GitHub, как выше, или из каталога репозитория.
 
 ```text
 | Метрика | A: стабильный префикс | B: метка времени в начале | B к A |
@@ -37,8 +39,6 @@ npx @ser_no/drylay --lang ru case run timestamp-in-prompt
 ```
 
 Когда запросы начинаются с общего префикса, три арендованные реплики берут из кэша 69,8 % входных токенов. Если поставить перед префиксом новую метку времени, попадания падают до 0 %. В среднем по пяти прогонам время до первого токена на 95-м перцентиле растёт **с 0,28 до 2,57 с**. Аренда в обоих случаях стоит 15 долларов в час, но пик загрузки переходит порог закупки в 75 % (до 97,4 %), и пулу нужно не меньше четырёх реплик. Скорость реплик и цены в этом кейсе условные. [Сценарий и результаты](cases/timestamp-in-prompt) · [Открыть в симуляторе](https://drylay.tech/?lang=ru&case=timestamp-in-prompt)
-
-Версия 0.1.0 печатает те же замеры с более грубым округлением, например 3 → 4 ноды.
 
 ## Кейсы
 
@@ -65,10 +65,12 @@ npx @ser_no/drylay --lang ru case run timestamp-in-prompt
 npx --yes skills add sernote/drylay --skill drylay --agent claude-code codex cursor -y
 ```
 
-На Node.js 18 или 20 скопируйте файл навыка в проект вручную. Codex и Cursor читают его из `.agents/skills/drylay/SKILL.md`.
+На Node.js 18 или 20 скопируйте файл навыка в проект вручную. Claude Code читает его из `.claude/skills/drylay/SKILL.md`, Codex и Cursor — из `.agents/skills/drylay/SKILL.md`. Эти команды записывают оба файла.
 
 ```sh
-mkdir -p .claude/skills/drylay && curl -fsSL https://raw.githubusercontent.com/sernote/drylay/main/.claude/skills/drylay/SKILL.md -o .claude/skills/drylay/SKILL.md
+mkdir -p .claude/skills/drylay .agents/skills/drylay
+curl -fsSL https://raw.githubusercontent.com/sernote/drylay/main/.claude/skills/drylay/SKILL.md -o .claude/skills/drylay/SKILL.md
+cp .claude/skills/drylay/SKILL.md .agents/skills/drylay/SKILL.md
 ```
 
 Пример запроса агенту — «Трафик вырастет вдвое. Сколько нужно реплик, чтобы хотя бы 99,5 % запросов завершались успешно, а 95 % получали первый токен за 1,5 секунды? Что будет, если убрать одну реплику?»
@@ -88,8 +90,8 @@ node cli.js --lang ru capacity platform.json --find nodes --pool "@llm" --traffi
 
 В [кейсе InferenceX с GLM-5](cases/inferencex-glm5-decode) модель проверили на замере vLLM, который отложили при калибровке. При 16 одновременных запросах модель предсказала медианное время генерации токена 30,67 мс. В замере получилось 33,61 мс. Модель занизила время на 8,8 %, а при 48 и 64 одновременных запросах ошибка превысила 15 %.
 
-- [Калибровка по результатам GuideLLM](docs/GUIDELLM.md)
-- [Сверка с метриками vLLM из Prometheus](docs/VLLM.md)
-- [Допущения модели](docs/MODEL.ru.md) · [Формат сценария](docs/SCHEMA.ru.md) · [Все кейсы](cases/README.ru.md)
+- [Калибровка по результатам GuideLLM](docs/GUIDELLM.md) (на английском)
+- [Сверка с метриками vLLM из Prometheus](docs/VLLM.md) (на английском)
+- [Допущения модели](docs/MODEL.ru.md) · [Формат сценария](docs/SCHEMA.ru.md) · [Словарь терминов](docs/GLOSSARY.ru.md) · [Все кейсы](cases/README.ru.md)
 
 [Своя установка и частные редакции](docs/EDITIONS.ru.md) · [Участие в разработке](CONTRIBUTING.md) · [Лицензия MIT](LICENSE)

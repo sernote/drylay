@@ -177,7 +177,9 @@ session = createEditorSession(initial, makeSim, { notify: (kind) => results.repl
 let sel = null;                 // {kind:'node'|'edge', id} или {kind:'stand'}
 let speed = 1;
 const selected = () => sel;
-const forget = () => { sel = null; };
+// Dropping the selection closes the node drawer like select(null): the view a narrow drawer moved comes back. A deleted
+// node and an undo or redo that removes the selected node both leave this way.
+const forget = () => { sel = null; diagram.restoreView(); };
 const diagram = createGraphView({
   session, selected, forget, select, save: () => save(true), toast, undoUntil,
   renderInspector: () => inspector.render(), renderLive,
@@ -191,7 +193,11 @@ const inspector = createInspector({
   renderStand: () => results.renderStand(),
 });
 
-function select(s) { session.sealEdit(); sel = s; diagram.markSel(); inspector.render(); renderLive(true); if (s && s.kind === 'node' && narrow()) requestAnimationFrame(() => diagram.reveal(s.id)); }
+// On a small screen the node drawer moves the diagram to keep the node in view; leaving the node puts the view back.
+function select(s) {
+  session.sealEdit(); sel = s; diagram.markSel(); inspector.render(); renderLive(true);
+  if (s && s.kind === 'node') { if (narrow()) requestAnimationFrame(() => diagram.reveal(s.id)); } else diagram.restoreView();
+}
 // Import or a template: a new paused run of the new diagram, one undo step, returned. The step keeps the case it
 // replaced, so an undo opens that case again; a new diagram is never a case, whatever it holds.
 function setGraph(g, keepSel) {
@@ -486,6 +492,8 @@ $('#share').addEventListener('click', async () => {
   }
   try {
     const url = new URL(base);
+    // A link made in Russian opens in Russian; English is the default and needs no query.
+    if (i18n.lang === 'ru') url.searchParams.set('lang', 'ru');
     url.hash = await share.encode(exportScenario(session.graph));
     field.value = url.href;
     if (url.href.length > 8000) status.textContent = tr('If your chat cuts off this link, send the JSON file instead.', 'Если чат обрежет ссылку, отправьте схему в JSON.');
@@ -509,6 +517,8 @@ window.addEventListener('hashchange', () => { clearTimeout(saveT); saveT = 0; lo
 /* ---------- запуск ---------- */
 renderCaseMenu(); renderHistoryButtons(); renderRunHint();
 diagram.renderNodes(); diagram.renderEdges(); inspector.render(); diagram.fit(); renderLive(true);
+// On a narrow screen the run summary is a drawer shown for a selection: a case link opens it with the case card.
+if (openCase && narrow()) select({ kind: 'stand' });
 if (rejected) toast(() => (startMessage ? startMessage + ' ' : '') + rejectedText(), showRejectedLabel, showRejected);
 else if (startMessage) toast(startMessage);
 else noticeTraceFiles();

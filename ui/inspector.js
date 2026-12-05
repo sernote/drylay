@@ -152,7 +152,7 @@ function createInspector(ctx) {
       }, { key });
       if (f.rebuild) diagram.rebuildNode(n);
       diagram.markSel();
-      if (reset) ctx.toast(tr('Editing model parameters changed the evidence level to “assumed”.', 'Параметры модели ноды изменены вручную: основание чисел теперь «выдумано»'));
+      if (reset) ctx.toast(tr('Editing model parameters changed the evidence level to “assumed”.', 'Параметры модели ноды изменены вручную: основание чисел теперь «условно»'));
     }
     ctx.renderLive(true); ctx.save();
   });

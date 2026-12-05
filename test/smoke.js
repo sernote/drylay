@@ -129,7 +129,24 @@ ok('every CLI message has a Russian translation and preserves formatting placeho
   }
 });
 
-ok('schema перечисляет типы', () => assert(main(['schema']).includes('### llm')));
+ok('assumed basis reads «условно» in Russian and keeps the warning about absolute numbers', () => {
+  const { BASIS, BASIS_HINT } = require('../scenario/document.js');
+  assert.strictEqual(BASIS.assumed, 'условно');
+  assert.strictEqual(BASIS_HINT.assumed, 'Параметры условные: сравнивать варианты можно, абсолютным числам верить нельзя');
+  const root = path.join(__dirname, '..');
+  const texts = {
+    'cli.ru.json': fs.readFileSync(path.join(root, 'cli.ru.json'), 'utf8'),
+    'docs/SCHEMA.ru.md': fs.readFileSync(path.join(root, 'docs/SCHEMA.ru.md'), 'utf8'),
+    'ui/shell.html': fs.readFileSync(path.join(root, 'ui/shell.html'), 'utf8'),
+    'ui/inspector.js': fs.readFileSync(path.join(root, 'ui/inspector.js'), 'utf8'),
+  };
+  for (const [file, text] of Object.entries(texts)) {
+    assert(!/[Вв]ыдуман|потолка/.test(text), `${file} still calls assumed numbers made up`);
+  }
+  for (const file of ['cli.ru.json', 'docs/SCHEMA.ru.md', 'ui/shell.html', 'ui/inspector.js']) assert(/[Уу]словн/.test(texts[file]), `${file} names assumed numbers «условно»`);
+});
+
+ok('schema перечисляет типы',() => assert(main(['schema']).includes('### llm')));
 ok('check шаблонов', () => { for (const f of ['gateway.json', 'rag.json', 'agent.json', 'day.json', 'replay.json']) assert(main(['check', S(f)]).includes('Замечаний нет'), f); });
 ok('run детерминирован', () => { const a = J('run', S('gateway.json'), '--seeds', '1', '--duration', '120'), b = J('run', S('gateway.json'), '--seeds', '1', '--duration', '120'); assert.strictEqual(a.mean.ttft95, b.mean.ttft95); assert(a.mean.okShare > 0.99); });
 ok('compare: один трафик у A и B', () => { const r = J('compare', S('gateway.json'), '--set-b', '@router.strategy=rr', '--seeds', '2', '--duration', '120'); assert.strictEqual(r.metrics.arr.a, r.metrics.arr.b); });
@@ -256,6 +273,21 @@ ok('sweep --csv: поля с запятыми и кавычками в кавы�
   assert.strictEqual(hd, 'traffic,"Успешных, %","TPOT p50, мс на токен","TPOT p95, мс на токен"');
   assert.strictEqual(parse(row).length, 4); assert(/^1,100\.00,[\d.]+,[\d.]+$/.test(row), 'значения без кавычек, как раньше: ' + row);
   assert.strictEqual(csvLine(['a"b', 'x\ny', 'plain', '≥ 4']), '"a""b","x\ny",plain,≥ 4');
+});
+ok('sweep --csv: need — сырое число без «≥», а need_lower_bound — последней колонкой, после SLO', () => {
+  const csvParse = (line) => { const out = []; let cur = '', q = false; for (let i = 0; i < line.length; i++) { const c = line[i]; if (q) { if (c === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (c === '"') q = false; else cur += c; } else if (c === '"') q = true; else if (c === ',') { out.push(cur); cur = ''; } else cur += c; } out.push(cur); return out; };
+  const args = [S('gateway.json'), '--vary', 'traffic=1,4', '--seeds', '1', '--duration', '60'];
+  const [hd, ...rows] = main(['sweep', ...args, '--metrics', 'okShare,need', '--slo', 'okShare>=99', '--csv']).split('\n').map(csvParse);
+  assert.deepStrictEqual(hd, ['traffic', 'Успешных, %', 'Нужно нод при пороге', 'SLO', 'need_lower_bound']);
+  const doc = J('sweep', ...args, '--metrics', 'okShare,need', '--slo', 'okShare>=99');
+  assert.deepStrictEqual(rows.map((r) => [r[2], r[4]]), doc.rows.map((r) => [r.mean.need == null ? '' : String(r.mean.need), String(r.needAtLeast)]));
+  assert(rows.some((r) => r[4] === 'true') && rows.some((r) => r[4] === 'false'), 'при четырёхкратном трафике пул упирается: ' + JSON.stringify(rows));
+  assert(rows.every((r) => !r[2].includes('≥')), JSON.stringify(rows));
+  const plain = main(['sweep', ...args, '--csv']).split('\n').map(csvParse);
+  assert.strictEqual(plain[0][plain[0].length - 1], 'need_lower_bound', 'need входит в метрики по умолчанию');
+  assert(plain.slice(1).every((r) => r.length === plain[0].length));
+  const none = main(['sweep', ...args, '--metrics', 'okShare', '--csv']).split('\n')[0];
+  assert.strictEqual(none, 'traffic,"Успешных, %"', 'без need колонки прежние');
 });
 ok('кейсы держатся', () => { resetExit(); const r = J('case', 'check', C()); assert(r.ok && r.cases.length >= 3); assert.strictEqual(lastExit(), 0); });
 ok('правка модели ломает эталон, и это видно', () => {

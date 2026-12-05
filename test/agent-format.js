@@ -158,7 +158,7 @@ test('the catalog lists capacity among the commands that answer in agent-v1, wit
   assert.deepEqual(capacity.agent.result, ['find', 'pool', 'traffic', 'current', 'baseRps', 'seeds', 'conditions', 'search', 'budget', 'tested']);
   const run = answer(cli(['schema', '--json', '--topic', 'command.run']));
   assert.deepEqual(run.agent.flags.map((f) => f.flag), ['--format', '--report-file'], '--node-range belongs to capacity alone');
-  assert.deepEqual(run.agent.result, ['window', 'seeds', 'metrics', 'needAtLeast', 'errors']);
+  assert.deepEqual(run.agent.result, ['window', 'seeds', 'metrics', 'needAtLeast', 'errors', 'nodes']);
   assert.ok(run.writes.some((w) => w.flag === '--report-file'), 'the report is a discoverable write');
   for (const id of ['compare', 'check', 'case.run']) assert.ok(answer(cli(['schema', '--json', '--topic', 'command.' + id])).agent.result.length > 0, id);
 });
@@ -1013,7 +1013,9 @@ test('a private edition’s client, agent and router answer in agent-v1 as the s
   const stock = agent(['run', fed(STOCK, 'stock-file.json', 'requests.jsonl'), ...RUN]);
   assert.equal(replay.file.result.metrics.arr.mean, 3, 'the private client replays the three requests of its trace file');
   assert.deepEqual(replay.rows.result, replay.file.result, 'embedded rows replay as the same requests');
-  assert.deepEqual(replay.file.result, stock.result, 'and as the stock client');
+  const typeOf = (out) => out.result.nodes.find((n) => n.id === 'feed').type;
+  assert.deepEqual([typeOf(replay.file), typeOf(replay.rows), typeOf(stock)], ['recorded-client', 'recorded-client', 'source'], 'result.nodes names each type ID as written');
+  assert.deepEqual(plain(replay.file.result), stock.result, 'and as the stock client, up to the type IDs result.nodes names');
   assert.deepEqual(replay.file.recipe.inputs, [
     { role: 'scenario', ref: 'private-file.json', sha256: sha256(fs.readFileSync(path.join(dir, 'private-file.json'))) },
     { role: 'trace', ref: 'requests.jsonl', scenario: 'private-file.json', node: 'feed', sha256: sha256(trace) },
@@ -1244,4 +1246,396 @@ test('a recipe emitted with a report replays from the restored inputs alone, wit
   const taken = path.join(original, 'gateway.report.json'); fs.copyFileSync(GATEWAY, taken); keep(bytes, taken);
   assert.deepEqual(replayWithReport(['compare', scenario, taken, ...compare.slice(3), '--report-file', path.join(reports, 'gateway.json')], original, bytes).named,
     ['gateway.report-2.json']);
+});
+
+// --event targets: a node that no evaluated scenario has stops the command with invalid_event; a target only one side,
+// combination or pool size has, and an event that changes nothing on its node, are warnings.
+const NOPE = ['--event', '10:kill:NoSuchNode'];
+const NOOP = ['--event', '10:slow:n3'];   // the router has no slow action
+const CAP_FAIL = ['--slo', 'perHour<=0', '--duration', '5', '--warmup', '0', '--seed', '1', '--seeds', '1'];
+const OBS_WINDOW = path.join(repo, 'examples', 'observed-window.json');
+const eventRefused = (r, label) => {
+  assert.equal(r.status, 2, `${label}: ${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /NoSuchNode|n4~9/, label);
+};
+
+test('an --event node that no evaluated scenario has stops run, compare, sweep, capacity and backtest with invalid_event', () => {
+  for (const args of [['run', GATEWAY, ...SHORT], ['compare', GATEWAY, '--set-b', '@router.strategy=rr', ...SHORT],
+    ['capacity', GATEWAY, '--slo', 'okShare>=99', ...SHORT], ['capacity', GATEWAY, '--find', 'nodes', '--slo', 'okShare>=99', ...SHORT]]) {
+    const r = cli([...args, ...NOPE, ...AGENT]), out = answer(r);
+    assert.equal(r.status, 2, args.join(' '));
+    assert.deepEqual([out.status, out.error.code, out.error.field], ['error', 'invalid_event', '--event'], args.join(' '));
+    assert.match(out.error.message, /NoSuchNode/);
+    const text = cli([...args, ...NOPE]);
+    eventRefused(text, args.join(' '));
+    assert.equal(text.stdout, '', 'nothing is measured');
+  }
+  for (const args of [['sweep', GATEWAY, '--vary', 'traffic=1,2', ...SHORT], ['sweep', GATEWAY, '--vary', 'traffic=1', '--csv', ...SHORT],
+    ['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:2', '--slo', 'okShare>=99', ...SHORT],
+    ['backtest', GATEWAY, '--obs', OBS_WINDOW, '--seeds', '1']]) {
+    const r = cli([...args, ...NOPE]);
+    eventRefused(r, args.join(' '));
+    assert.equal(r.stdout, '', args.join(' '));
+  }
+});
+
+test('compare warns about an --event node that only one variant has and stops when neither has it', () => {
+  const b = cli(['compare', GATEWAY, '--set-b', 'pool:@llm=4', '--event', '0:kill:n4~4', ...SHORT, ...AGENT]), outB = answer(b);
+  assert.equal(b.status, 0, b.stderr);
+  assert.equal(outB.status, 'ok');
+  assert.deepEqual(outB.warnings.filter((w) => w.includes('n4~4')).length, 1, outB.warnings.join('\n'));
+  assert.match(outB.warnings.find((w) => w.includes('n4~4')), /\bA\b/, 'names the side without the node');
+  const a = cli(['compare', GATEWAY, '--set', 'pool:@llm=4', '--set-b', 'pool:@llm=3', '--event', '0:kill:n4~4', ...SHORT, ...AGENT]), outA = answer(a);
+  assert.equal(a.status, 0, a.stderr);
+  assert.match(outA.warnings.find((w) => w.includes('n4~4')), /\bB\b/);
+  const text = cli(['compare', GATEWAY, '--set-b', 'pool:@llm=4', '--event', '0:kill:n4~4', ...SHORT]);
+  assert.equal(text.status, 0, text.stderr);
+  assert.ok(text.stdout.split('\n').some((l) => l.startsWith('> ') && l.includes('n4~4')), text.stdout);
+  const legacy = JSON.parse(cli(['compare', GATEWAY, '--set-b', 'pool:@llm=4', '--event', '0:kill:n4~4', ...SHORT, '--json']).stdout);
+  assert.equal(legacy.warnings.filter((w) => w.includes('n4~4')).length, 1);
+  const neither = cli(['compare', GATEWAY, '--set-b', 'pool:@llm=4', '--event', '0:kill:n4~9', ...SHORT, ...AGENT]);
+  assert.equal(neither.status, 2);
+  assert.equal(answer(neither).error.code, 'invalid_event');
+});
+
+test('compare and sweep report an --event that changes nothing on its node once; without warnings the legacy JSON keeps its keys', () => {
+  const c = answer(cli(['compare', GATEWAY, '--set-b', '@router.strategy=rr', ...NOOP, ...SHORT, ...AGENT]));
+  assert.equal(c.warnings.filter((w) => /no effect/.test(w)).length, 1, c.warnings.join('\n'));
+  const cj = JSON.parse(cli(['compare', GATEWAY, '--set-b', '@router.strategy=rr', ...NOOP, ...SHORT, '--json']).stdout);
+  assert.equal(cj.warnings.filter((w) => /no effect/.test(w)).length, 1);
+  const ct = cli(['compare', GATEWAY, '--set-b', '@router.strategy=rr', ...NOOP, ...SHORT]).stdout;
+  assert.ok(ct.split('\n').some((l) => l.startsWith('> ') && /no effect/.test(l)), ct);
+  assert.equal('warnings' in JSON.parse(cli(['compare', GATEWAY, '--set-b', '@router.strategy=rr', ...SHORT, '--json']).stdout), false);
+
+  const sj = JSON.parse(cli(['sweep', GATEWAY, '--vary', 'traffic=1,2', ...NOOP, ...SHORT, '--json']).stdout);
+  assert.equal(sj.warnings.filter((w) => /no effect/.test(w)).length, 1, 'one warning for every combination');
+  assert.equal('warnings' in JSON.parse(cli(['sweep', GATEWAY, '--vary', 'traffic=1,2', ...SHORT, '--json']).stdout), false);
+  const st = cli(['sweep', GATEWAY, '--vary', 'traffic=1', ...NOOP, ...SHORT]).stdout;
+  assert.ok(st.split('\n').some((l) => l.startsWith('> ') && /no effect/.test(l)), st);
+  const csv = cli(['sweep', GATEWAY, '--vary', 'traffic=1', ...NOOP, ...SHORT, '--csv']);
+  assert.equal(csv.status, 0, csv.stderr);
+  assert.match(csv.stderr, /no effect/, 'the warning goes to stderr');
+  assert.doesNotMatch(csv.stdout, /no effect/, 'stdout stays CSV');
+  assert.match(csv.stdout.split('\n')[0], /^traffic,/);
+});
+
+// A scenario file whose own events[] slows the router, which has no slow action: the loader's warning reaches every
+// output of every command, once.
+function fileEventScenario() {
+  const dir = temp(), g = JSON.parse(fs.readFileSync(GATEWAY, 'utf8'));
+  g.events = [{ t: 0, do: 'slow', node: 'n3' }];
+  fs.writeFileSync(path.join(dir, 'events.json'), JSON.stringify(g, null, 1));
+  return path.join(dir, 'events.json');
+}
+test('compare, sweep, capacity and backtest report the warnings of the events[] in the scenario file', () => {
+  const file = fileEventScenario(), once = (list, label) => assert.equal(list.filter((w) => /no effect/.test(w)).length, 1, `${label}: ${list.join('\n')}`);
+  const cases = {
+    compare: ['compare', file, '--set-b', '@router.strategy=rr', ...SHORT],
+    compare2: ['compare', file, file, ...SHORT],
+    sweep: ['sweep', file, '--vary', 'traffic=1,2', ...SHORT],
+    capacity: ['capacity', file, ...CAP_FAIL],
+    nodes: ['capacity', file, '--find', 'nodes', ...CAP_FAIL],
+    range: ['capacity', file, '--find', 'nodes', '--node-range', '1:1', ...CAP_FAIL],
+    backtest: ['backtest', file, '--obs', OBS_WINDOW, '--seeds', '1'],
+  };
+  for (const [label, args] of Object.entries(cases)) {
+    const json = cli([...args, '--json']);
+    assert.equal(json.status, 0, `${label}: ${json.stderr}`);
+    once(JSON.parse(json.stdout).warnings || [], label + ' --json');
+    const text = cli(args).stdout.split('\n').filter((l) => l.startsWith('> '));
+    once(text, label + ' text');
+  }
+  for (const label of ['compare', 'compare2', 'capacity', 'range']) once(answer(cli([...cases[label], ...AGENT])).warnings, label + ' agent-v1');
+  const csv = cli([...cases.sweep, '--csv']);
+  assert.match(csv.stderr, /no effect/);
+  assert.doesNotMatch(csv.stdout, /no effect/);
+  assert.equal('warnings' in JSON.parse(cli(['sweep', GATEWAY, '--vary', 'traffic=1', ...SHORT, '--json']).stdout), false, 'no warnings, no key');
+});
+
+test('an --event time or duration too large for a finite number of seconds is invalid_event', () => {
+  const huge = '1' + '0'.repeat(400);   // digits only, but beyond the largest finite double
+  for (const spec of [`${huge}:kill:NoSuchNode`, `${huge}:kill:n4`, '10:spike:n1:1e999', `10:spike:n1:${huge}`]) {
+    const r = cli(['run', GATEWAY, ...SHORT, '--event', spec, ...AGENT]), out = answer(r);
+    assert.equal(r.status, 2, spec);
+    assert.deepEqual([out.error.code, out.error.field], ['invalid_event', '--event'], spec);
+    const text = cli(['run', GATEWAY, ...SHORT, '--event', spec]);
+    assert.equal(text.status, 2, spec);
+    assert.equal(text.stdout, '', spec);
+  }
+});
+
+test('sweep runs an --event node that some combinations lack with a warning and stops when every combination lacks it', () => {
+  const some = cli(['sweep', GATEWAY, '--vary', 'pool:@llm=3,4', '--event', '0:kill:n4~4', ...SHORT, '--json']);
+  assert.equal(some.status, 0, some.stderr);
+  assert.equal(JSON.parse(some.stdout).warnings.filter((w) => w.includes('n4~4')).length, 1);
+  eventRefused(cli(['sweep', GATEWAY, '--vary', 'pool:@llm=3,4', '--event', '0:kill:n4~9', ...SHORT]), 'sweep n4~9');
+});
+
+test('capacity shows --event warnings in every text branch, its legacy JSON and agent-v1, and accepts a node only larger pools have', () => {
+  const has = (text) => text.split('\n').some((l) => l.startsWith('> ') && /no effect/.test(l));
+  const traffic = cli(['capacity', GATEWAY, ...CAP_FAIL, ...NOOP]);
+  assert.match(traffic.stdout, /1\/64/, 'the early return of the traffic search');
+  assert.ok(has(traffic.stdout), traffic.stdout);
+  const legacyNodes = cli(['capacity', GATEWAY, '--find', 'nodes', ...CAP_FAIL, ...NOOP]);
+  assert.match(legacyNodes.stdout, /insufficient/, 'the early return of the bisection');
+  assert.ok(has(legacyNodes.stdout), legacyNodes.stdout);
+  const range = cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:1', ...CAP_FAIL, ...NOOP]);
+  assert.match(range.stdout, /Every pool size/, 'the early return of the range search');
+  assert.ok(has(range.stdout), range.stdout);
+  for (const args of [[...CAP_FAIL], ['--find', 'nodes', ...CAP_FAIL], ['--find', 'nodes', '--node-range', '1:1', ...CAP_FAIL]]) {
+    const doc = JSON.parse(cli(['capacity', GATEWAY, ...args, ...NOOP, '--json']).stdout);
+    assert.equal(doc.warnings.filter((w) => /no effect/.test(w)).length, 1, args.join(' '));
+    assert.equal('warnings' in JSON.parse(cli(['capacity', GATEWAY, ...args, '--json']).stdout), false, args.join(' '));
+  }
+  const agent = answer(cli(['capacity', GATEWAY, ...CAP_FAIL, ...NOOP, ...AGENT]));
+  assert.equal(agent.warnings.filter((w) => /no effect/.test(w)).length, 1);
+  const grown = cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:4', ...CAP_FAIL, '--event', '0:kill:n4~4', ...AGENT]), g = answer(grown);
+  assert.equal(grown.status, 0, grown.stderr);
+  assert.ok(g.warnings.some((w) => w.includes('n4~4')), 'smaller sizes run without the event');
+  const absent = cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:4', ...CAP_FAIL, '--event', '0:kill:n4~9', ...AGENT]);
+  assert.equal(absent.status, 2);
+  assert.equal(answer(absent).error.code, 'invalid_event');
+});
+
+// A search that stops at a size without the --event node never applied the event: the answer is invalid_event, not a
+// result measured without it.
+test('capacity --find nodes refuses an --event node absent from every pool size the search actually ran', () => {
+  const PASS = ['--slo', 'perHour>=0', '--duration', '5', '--warmup', '0', '--seed', '1', '--seeds', '1'], EV = ['--event', '0:kill:n4~4'];
+  const agent = cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:4', ...PASS, ...EV, ...AGENT]), out = answer(agent);
+  assert.equal(agent.status, 2, agent.stdout);
+  assert.deepEqual([out.status, out.error.code, out.error.field], ['error', 'invalid_event', '--event']);
+  assert.match(out.error.message, /n4~4/);
+  for (const args of [['--node-range', '1:4'], []]) {
+    for (const mode of [[], ['--json']]) {
+      const r = cli(['capacity', GATEWAY, '--find', 'nodes', ...args, ...PASS, ...EV, ...mode]);
+      assert.equal(r.status, 2, [...args, ...mode].join(' ') + '\n' + r.stdout);
+      assert.equal(r.stdout, '', 'no result measured without the event');
+      assert.match(r.stderr, /n4~4/);
+    }
+  }
+  // When the search ran some sizes with the node and some without, the warning names the sizes that ran without it.
+  const some = answer(cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '3:4', ...CAP_FAIL, ...EV, ...AGENT]));
+  assert.equal(some.status, 'failed');
+  const w = some.warnings.filter((x) => x.includes('n4~4'));
+  assert.equal(w.length, 1, some.warnings.join('\n'));
+  assert.match(w[0], /\b3\b/, 'names the size that ran without the event');
+  assert.doesNotMatch(w[0], /from 3 to 4/, 'size 4 ran with the event');
+});
+
+test('an --event error lists only nodes that some evaluated scenario has', () => {
+  const one = cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:1', ...CAP_FAIL, ...NOPE, ...AGENT]), out = answer(one);
+  assert.equal(one.status, 2);
+  assert.match(out.error.message, /Available: .*"LLM-1"/, out.error.message);
+  assert.doesNotMatch(out.error.message, /LLM-2|LLM-3/, 'a one-node pool has only LLM-1');
+  const b = answer(cli(['compare', GATEWAY, '--set-b', 'pool:@llm=4', ...NOPE, ...SHORT, ...AGENT]));
+  assert.match(b.error.message, /"LLM#4"/, 'variant B has the copy LLM#4');
+  const s = cli(['sweep', GATEWAY, '--vary', 'pool:@llm=1,4', ...NOPE, ...SHORT]);
+  assert.equal(s.status, 2);
+  assert.match(s.stderr, /"LLM#4"/, 'the four-node combination has LLM#4');
+});
+
+test('sweep checks --event targets one combination at a time', () => {
+  // 3000 combinations of pools up to 250 nodes: holding every graph at once needs far more than this heap.
+  const r = cli(['sweep', GATEWAY, '--vary', 'pool:@llm=1:250:1', '--vary', 'traffic=1:12:1', '--seeds', '1', ...NOPE], { node: ['--max-old-space-size=48'] });
+  assert.equal(r.status, 2, r.stderr.slice(-400));
+  assert.match(r.stderr, /NoSuchNode/);
+});
+
+// Scoped validated evidence: what the observations checked, and the scenario's note only for a proven, unmodified run.
+const GLM5 = path.join(repo, 'cases', 'inferencex-glm5-decode');
+const GLM5_NOTE = 'InferenceX GLM-5-FP8 on vLLM with tensor parallelism 8. Median decode time per output token at concurrency 16 only.';
+const ONLY_TABLE = 'Only the aggregate metrics listed in this table were checked against observations.';
+const FACT_TABLE = /^\| Metric \| Observed \| Model \|/m;
+// A copy of the GLM-5 case with change(caseJSON, observedJSON) applied.
+function glm5Case(change) {
+  const dir = path.join(temp(), 'glm5');
+  fs.cpSync(GLM5, dir, { recursive: true });
+  const c = JSON.parse(fs.readFileSync(path.join(dir, 'case.json'), 'utf8')), ob = JSON.parse(fs.readFileSync(path.join(dir, 'observed.json'), 'utf8'));
+  change(c, ob);
+  fs.writeFileSync(path.join(dir, 'case.json'), JSON.stringify(c, null, 1) + '\n');
+  fs.writeFileSync(path.join(dir, 'observed.json'), JSON.stringify(ob, null, 1) + '\n');
+  return dir;
+}
+// A validated case proven by replica windows alone: two LLM replicas, ten long requests and no aggregate metrics.
+function replicaCase() {
+  const dir = path.join(temp(), 'replica-only'), trace = Array.from({ length: 10 }, (_, i) => ({ t: 0.1 * (i + 1), prompt: 10, out: 2000, prefix: i }));
+  const llm = (id, i) => ({ id, type: 'llm', name: 'LLM-' + (i + 1), x: 400, y: 100 * i, p: { maxSeqs: 32, queueMax: 64, decodeTps: 1, batchPenalty: 0, warmup: 0, sleepAfter: 0, prefillTps: 12000 } });
+  const files = {
+    'scenario.json': { dir: 'h', basis: 'validated', basisNote: 'Replica load of two LLM nodes only', cfg: { thr: 75 }, edges: [{ from: 'src', to: 'rt' }, { from: 'rt', to: 'a' }, { from: 'rt', to: 'b' }],
+      nodes: [{ id: 'src', type: 'source', name: 'Client', x: 0, y: 0, p: { rps: 0, timeout: 1800 }, trace },
+        { id: 'rt', type: 'router', name: 'Router', x: 200, y: 0, p: { strategy: 'rr', burst: false, failover: false } }, llm('a', 0), llm('b', 1)] },
+    'calibration.json': { decode: [{ concurrency: 1, tok_per_sec: 1 }, { concurrency: 4, tok_per_sec: 1 }] },
+    'observed.json': { replicas: { intervalSeconds: 300, windows: [{ a: 5, b: 5 }, { a: 5, b: 5 }] } },
+    'case.json': { title: 'Replica windows', question: 'Do the replicas agree?', scenario: 'scenario.json', run: { warmup: '10', seed: 7, seeds: 1 },
+      calibration: { node: '@llm', obs: 'calibration.json' }, observed: 'observed.json', variants: { a: { label: 'base', set: [] } }, claims: [] },
+  };
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [name, doc] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), JSON.stringify(doc, null, 1) + '\n');
+  return dir;
+}
+
+test('a validated case names the metrics its observations checked, with the scenario note, in text and agent-v1', () => {
+  const text = cli(['case', 'run', 'inferencex-glm5-decode']);
+  assert.equal(text.status, 0, text.stderr);
+  const evidence = text.stdout.split('\n').find((l) => l.startsWith('Evidence: '));
+  assert.ok(evidence.startsWith('Evidence: validated. Checked against observed traffic; predictions apply only to the compared metrics under the measured conditions.'), evidence);
+  assert.ok(evidence.includes(GLM5_NOTE), evidence);
+  assert.match(text.stdout, FACT_TABLE);
+  assert.ok(text.stdout.includes(ONLY_TABLE), text.stdout);
+  const out = answer(cli(['case', 'run', 'inferencex-glm5-decode', ...AGENT]));
+  assert.deepEqual(out.result.evidence, { claimed: 'validated', proven: true, reasons: [], compared: ['tpot50'], comparedVariant: 'a', note: GLM5_NOTE });
+  const ru = cli(['case', 'run', 'inferencex-glm5-decode'], { lang: 'ru' }).stdout;
+  assert.ok(ru.includes('сверено с фактом. Модель проверена на реальном трафике; абсолютным числам можно доверять только по проверенным метрикам и в измеренных условиях'), ru);
+});
+
+test('a case validated by replica windows alone prints no empty metric table and says the replica loads were checked', () => {
+  const dir = replicaCase(), text = cli(['case', 'run', dir]);
+  assert.equal(text.status, 0, text.stdout + text.stderr);
+  assert.doesNotMatch(text.stdout, FACT_TABLE);
+  assert.ok(!text.stdout.includes(ONLY_TABLE), 'no aggregate metric was compared');
+  assert.match(text.stdout, /Replica-window loads were checked against observations/);
+  const out = answer(cli(['case', 'run', dir, ...AGENT]));
+  assert.deepEqual(out.result.evidence, { claimed: 'validated', proven: true, reasons: [], compared: [], comparedVariant: 'a', comparedReplicas: true, note: 'Replica load of two LLM nodes only' });
+});
+
+test('a validated case never endorses a modified variant or a failed check with its note', () => {
+  const modified = glm5Case((c) => { c.variants.b = { label: 'slower decode', set: ['@llm.decodeTps=40'] }; });
+  const text = cli(['case', 'run', modified]).stdout, evidence = text.split('\n').find((l) => l.startsWith('Evidence: '));
+  assert.ok(evidence.startsWith('Evidence: assumed.'), evidence);
+  assert.ok(!text.includes(GLM5_NOTE), 'the note describes the unmodified scenario');
+  const m = answer(cli(['case', 'run', modified, ...AGENT]));
+  assert.equal(m.basis, 'assumed');
+  assert.deepEqual([m.result.evidence.compared, 'note' in m.result.evidence], [['tpot50'], false]);
+  const failed = glm5Case((c, ob) => { ob.metrics.tpot50 = 60; });
+  const f = cli(['case', 'run', failed, ...AGENT]), fo = answer(f);
+  assert.equal(f.status, 1);
+  assert.deepEqual([fo.result.evidence.proven, fo.result.evidence.compared, 'note' in fo.result.evidence], [false, ['tpot50'], false]);
+  assert.ok(!cli(['case', 'run', failed]).stdout.includes(GLM5_NOTE));
+});
+
+test('a validated case with variant B says the observations checked variant A only', () => {
+  const dir = glm5Case((c) => { c.variants.b = { label: 'model down', set: [], events: ['0:kill:model'] }; c.claims = []; delete c.golden; });
+  const text = cli(['case', 'run', dir]);
+  assert.equal(text.status, 0, text.stdout + text.stderr);
+  assert.ok(!text.stdout.includes(ONLY_TABLE), 'the unscoped sentence would cover variant B too');
+  assert.match(text.stdout, /^Only the aggregate metrics listed in this table, for variant A, were checked against observations\.$/m, text.stdout);
+  const out = answer(cli(['case', 'run', dir, ...AGENT]));
+  assert.equal(out.basis, 'validated');
+  assert.deepEqual([out.result.evidence.proven, out.result.evidence.compared, out.result.evidence.comparedVariant], [true, ['tpot50'], 'a']);
+  assert.equal(out.result.variants.b.metrics.tpot50.mean, null, 'variant B is down and has no TPOT');
+  const ru = cli(['case', 'run', dir], { lang: 'ru' }).stdout;
+  assert.match(ru, /варианту? A/, ru);
+});
+
+test('case run prints unconfirmed evidence on its evidence line, not only below', () => {
+  const failed = glm5Case((c, ob) => { ob.metrics.tpot50 = 60; });
+  const text = cli(['case', 'run', failed]);
+  assert.equal(text.status, 1);
+  const evidence = text.stdout.split('\n').find((l) => l.startsWith('Evidence: '));
+  assert.ok(evidence.startsWith('Evidence: validated (UNCONFIRMED — see the evidence check below).'), evidence);
+  assert.ok(!evidence.includes('Checked against observed traffic'), 'no promise for an unconfirmed check');
+  assert.match(text.stdout, /Evidence check failed:/);
+  const ru = cli(['case', 'run', failed], { lang: 'ru' }).stdout.split('\n').find((l) => l.startsWith('Основание чисел: '));
+  assert.ok(ru.startsWith('Основание чисел: сверено с фактом (не подтверждено — см. проверку ниже).'), ru);
+  const unproven = cli(['case', 'run', unprovenCase()]).stdout.split('\n').find((l) => l.startsWith('Evidence: '));
+  assert.ok(unproven.startsWith('Evidence: validated (UNCONFIRMED'), unproven);
+});
+
+test('the Russian GLM-5 case names its evidence once and translates the scenario note', () => {
+  const ru = cli(['case', 'run', 'inferencex-glm5-decode'], { lang: 'ru' }), line = ru.stdout.split('\n').find((l) => l.startsWith('Основание чисел: '));
+  assert.equal(ru.status, 0, ru.stderr);
+  assert.equal((line.match(/[Сс]верено с фактом/g) || []).length, 1, line);
+  assert.doesNotMatch(line, /Median decode time per output token/, 'the note is translated');
+  assert.match(line, /16 одновременных запросах/, line);
+  const dir = glm5Case((c) => { delete c.translations; });
+  assert.ok(cli(['case', 'run', dir], { lang: 'ru' }).stdout.includes(GLM5_NOTE), 'an untranslated note is printed as written');
+});
+
+// capacity --find nodes grows a pool by copying its first node and shrinks it by keeping the first nodes: a pool whose
+// nodes differ in type or parameters is sized as if they did not, which the answer says.
+const MIXED = /mixes nodes/;
+test('capacity --find nodes warns when the pool it sizes mixes node types or parameters, judged after the overrides', () => {
+  const slower = ['--set', 'LLM-3.decodeTps=40'], hasLine = (text) => text.split('\n').some((l) => l.startsWith('> ') && MIXED.test(l));
+  const text = cli(['capacity', GATEWAY, '--find', 'nodes', ...slower, ...CAP_FAIL]);
+  assert.equal(text.status, 0, text.stderr);
+  assert.ok(hasLine(text.stdout), text.stdout);
+  assert.match(text.stdout, /LLM-3/, 'names the nodes that differ from the first');
+  const range = cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:1', ...slower, ...CAP_FAIL]).stdout;
+  assert.ok(hasLine(range), range);
+  for (const args of [['--find', 'nodes'], ['--find', 'nodes', '--node-range', '1:1']]) {
+    const doc = JSON.parse(cli(['capacity', GATEWAY, ...args, ...slower, ...CAP_FAIL, '--json']).stdout);
+    assert.equal(doc.warnings.filter((w) => MIXED.test(w)).length, 1, args.join(' '));
+    assert.equal('warnings' in JSON.parse(cli(['capacity', GATEWAY, ...args, ...CAP_FAIL, '--json']).stdout), false, 'names and positions do not make a pool mixed');
+  }
+  const agent = answer(cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:1', ...slower, ...CAP_FAIL, ...AGENT]));
+  assert.equal(agent.warnings.filter((w) => MIXED.test(w)).length, 1);
+  assert.equal(answer(cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:1', ...CAP_FAIL, ...AGENT])).warnings.some((w) => MIXED.test(w)), false);
+  const trimmed = answer(cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:1', ...slower, '--set', 'pool:@llm=2', ...CAP_FAIL, ...AGENT]));
+  assert.equal(trimmed.warnings.some((w) => MIXED.test(w)), false, 'the pool after the overrides holds two equal nodes');
+  assert.equal(cli(['capacity', GATEWAY, ...slower, ...CAP_FAIL]).stdout.split('\n').some((l) => MIXED.test(l)), false, 'the traffic search sizes no pool');
+});
+
+test('capacity --find nodes refuses a --pool that the overrides removed before it inspects the pool', () => {
+  const r = cli(['capacity', GATEWAY, '--find', 'nodes', '--set', 'pool:@llm=1', '--pool', 'n6', ...CAP_FAIL, ...AGENT]), out = answer(r);
+  assert.equal(r.status, 2);
+  assert.deepEqual([out.error.code, out.error.field], ['pool_not_found', '--pool']);
+  const text = cli(['capacity', GATEWAY, '--find', 'nodes', '--set', 'pool:@llm=1', '--pool', 'n6', ...CAP_FAIL]);
+  assert.equal(text.status, 2);
+  assert.match(text.stderr, /n6/);
+});
+
+// run --format agent-v1: per-node load and bottleneck in graph order. load is the mean over the seeds; bind is the most
+// frequent non-null bottleneck across seeds, a tie going to the one seen first, and null when no seed has one.
+const nodesOf = (args) => answer(cli(['run', ...args, ...AGENT])).result.nodes;
+// The gateway with prefill near the slot share, where the bottleneck of LLM-1 and LLM-2 changes from seed to seed.
+const EDGE = ['--set', '@llm.prefillTps=6000', '--set', '@llm.maxBatchedTokens=0', '--duration', '60', '--warmup', '0'];
+const modeOf = (binds) => { const seen = binds.filter((b) => b != null); if (!seen.length) return null; const n = (b) => seen.filter((x) => x === b).length; return seen.reduce((best, b) => (n(b) > n(best) ? b : best)); };
+
+test('run --format agent-v1 lists every node in graph order with its id, name, type, mean load and modal bottleneck', () => {
+  const out = answer(cli(['run', GATEWAY, ...SHORT, ...AGENT])), g = JSON.parse(fs.readFileSync(GATEWAY, 'utf8'));
+  assert.deepEqual(Object.keys(out.result), ['window', 'seeds', 'metrics', 'needAtLeast', 'errors', 'nodes']);
+  assert.deepEqual(out.result.nodes.map((n) => [n.id, n.type]), g.nodes.map((n) => [n.id, n.type]));
+  for (const n of out.result.nodes) assert.deepEqual(Object.keys(n), ['id', 'name', 'type', 'load', 'bind'], n.id);
+  const detail = JSON.parse(cli(['run', GATEWAY, ...SHORT, '--json']).stdout).nodes;
+  assert.deepEqual(out.result.nodes.map((n) => [n.name, n.load, n.bind]), detail.map((n) => [n.name, n.load, n.bind]), 'the same numbers as --json');
+  assert.deepEqual(out.result.nodes.filter((n) => n.type !== 'llm').map((n) => [n.load, n.bind]), [[null, null], [null, null], [null, null]], 'nodes without a load report null');
+  for (let first = 1; first <= 3; first++) {
+    const per = [first, first + 1, first + 2].map((s) => nodesOf([GATEWAY, ...EDGE, '--seed', String(s), '--seeds', '1']));
+    const many = nodesOf([GATEWAY, ...EDGE, '--seed', String(first), '--seeds', '3']);
+    many.forEach((n, i) => assert.equal(n.bind, modeOf(per.map((p) => p[i].bind)), `${n.id} from seed ${first}`));
+    if (first === 2) assert.deepEqual(per.map((p) => p[3].bind), ['pre', 'slot', 'slot'], 'LLM-1 from seed 2: the majority differs from the first seed');
+  }
+  const tie = nodesOf([GATEWAY, ...EDGE, '--seed', '2', '--seeds', '2']);
+  assert.equal(tie[3].bind, 'pre', 'a tie goes to the bottleneck of the earliest seed');
+});
+
+test('run --format agent-v1 tells nodes with one name apart by id and reports service slot utilization', () => {
+  const dir = temp(), g = JSON.parse(fs.readFileSync(GATEWAY, 'utf8'));
+  g.nodes.find((n) => n.id === 'n5').name = 'LLM-1';
+  fs.writeFileSync(path.join(dir, 'twins.json'), JSON.stringify(g));
+  const twins = nodesOf([path.join(dir, 'twins.json'), ...SHORT]).filter((n) => n.name === 'LLM-1');
+  assert.deepEqual(twins.map((n) => n.id), ['n4', 'n5']);
+  const rag = nodesOf([path.join(repo, 'scenarios', 'rag.json'), ...SHORT]), service = rag.find((n) => n.type === 'service');
+  assert.ok(service.load > 0, `service load ${service.load}`);
+  assert.equal(service.bind, 'slot');
+});
+
+// schema documents what each of the ten event actions does and which node types it changes, from the node catalog.
+test('schema documents every events[] action with its effect and the node types it applies to', () => {
+  const r = cli(['schema']), lines = r.stdout.split('\n');
+  assert.equal(r.status, 0, r.stderr);
+  const item = (action) => { const l = lines.find((x) => x.startsWith('  - `' + action + '`')); assert.ok(l, `no line for ${action}`); return l; };
+  for (const a of ['kill', 'restore', 'slow', 'unslow', 'flush', 'spike', 'bust', 'unbust', 'bloat', 'unbloat']) item(a);
+  assert.match(item('kill'), /any node/);
+  assert.match(item('kill'), /stops sending new requests.*already sent may still finish/, 'a stopped client does not cancel what it sent');
+  assert.match(item('flush'), /`llm`, `api`\)/);
+  assert.doesNotMatch(item('flush'), /`cache`/, 'a response cache has no flush action');
+  assert.match(item('slow'), /`cache`/);
+  assert.doesNotMatch(item('slow'), /`router`/, 'a router has no slow action');
+  assert.match(item('spike'), /`source`/);
+  assert.match(item('spike'), /30/);
+  assert.match(item('spike'), /trace/);
+  for (const a of ['bust', 'unbust', 'bloat', 'unbloat']) assert.match(item(a), /\(`source`\)/, a);
+  const ru = cli(['schema'], { lang: 'ru' }).stdout;
+  assert.ok(ru.split('\n').some((l) => l.startsWith('  - `kill`') && /любой узел/.test(l) && /уже отправленные .*могут завершиться/.test(l)), 'the Russian schema lists the actions too');
 });

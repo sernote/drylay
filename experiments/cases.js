@@ -23,13 +23,14 @@ function replicaProof(inputs, gA, observations, proof) {
     for (const w of res.windows.filter((x) => !x.ok)) proof.push({ code: 'replica_window', start: w.start, end: w.end, idle: w.idle, error: w.error });
     if (Object.values(res.metrics).some((x) => x.level !== 'ok')) proof.push({ code: 'replica_metrics' });
   }
-  return { metrics: res.metrics, worst: res.worst };
+  return { metrics: res.metrics, worst: res.worst, replicas: true };
 }
 
 // inputs: { case, graph, run: { duration, warmup, seed, seeds }, a: { set, events }, b: { set, events } | null,
 //   calibration: { node, observations } | null, observed: { observations } | null }.
 // A missing calibration or observed file is null. A and B share the window planned for A; each side has its own events.
-// Returns { a, b, gA, gB, claims, gold, goldOk, proof, basis, proven, fact, ok, duration, warmup }: claims carry the value
+// Returns { a, b, gA, gB, claims, gold, goldOk, proof, basis, proven, fact, ok, duration, warmup }: fact holds the compared
+// aggregate metrics { metrics, worst }, with replicas: true when replica windows were compared too; claims carry the value
 // and ok, gold the baseline differences { side, metric, want, got }, proof the reasons the evidence is unproven. basis
 // stays the evidence the scenario declares; proven says whether the case files confirm it (nothing to prove for assumed).
 // Calibration needs a decode or prefill fit that matches every selected node; validated evidence also needs at least one

@@ -1,5 +1,5 @@
 {
- "_comment": "Пример факта по репликам: среднее число запросов в работе на каждой LLM-реплике за последовательные окна после разогрева. Ключи windows — id LLM-узлов сценария (здесь scenarios/gateway.json). Числа выдуманы: подставьте свои из мониторинга. Сумма окон задаёт длину замера; duration, если указан, должен с ней совпадать. metrics — необязательные общие метрики, как в observed-window.json.",
+ "_comment": "Sample per-replica observations: the mean number of requests in flight on each LLM replica over consecutive windows after warmup. The keys in windows are the IDs of the scenario's LLM nodes (here scenarios/gateway.json). The numbers are made up: substitute your own from monitoring. The windows add up to the measurement length; duration, if given, must match it. metrics holds optional aggregate metrics, as in observed-window.json.",
  "duration": 600,
  "metrics": { "ttft95": 0.26, "okShare": 99.9 },
  "replicas": {

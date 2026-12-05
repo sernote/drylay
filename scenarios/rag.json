@@ -8,7 +8,7 @@
   {
    "id": "n1",
    "type": "source",
-   "name": "Поиск по базе знаний",
+   "name": "Knowledge base search",
    "x": 40,
    "y": 270,
    "p": {
@@ -27,7 +27,7 @@
   {
    "id": "n2",
    "type": "gateway",
-   "name": "LLM-шлюз",
+   "name": "LLM gateway",
    "x": 280,
    "y": 270,
    "p": {
@@ -39,7 +39,7 @@
   {
    "id": "n3",
    "type": "service",
-   "name": "RAG-сервис",
+   "name": "RAG service",
    "x": 520,
    "y": 260,
    "p": {
@@ -52,7 +52,7 @@
   {
    "id": "n4",
    "type": "embedder",
-   "name": "Эмбеддер",
+   "name": "Embedder",
    "x": 760,
    "y": 50,
    "p": {
@@ -65,7 +65,7 @@
   {
    "id": "n5",
    "type": "vectordb",
-   "name": "Векторная БД",
+   "name": "Vector database",
    "x": 760,
    "y": 190,
    "p": {
@@ -78,7 +78,7 @@
   {
    "id": "n6",
    "type": "reranker",
-   "name": "Реранкер",
+   "name": "Reranker",
    "x": 760,
    "y": 330,
    "p": {
@@ -91,7 +91,7 @@
   {
    "id": "n7",
    "type": "router",
-   "name": "Роутер",
+   "name": "Router",
    "x": 760,
    "y": 480,
    "p": {
