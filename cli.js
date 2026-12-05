@@ -429,14 +429,17 @@ function cmdSweep(pos, opt) {
   const size = local(() => X.sweep.checkSweepSize(vary, o.seeds));   // предел числа прогонов по размерам — до проверки метрик, как раньше
   const keys = (opt.metrics ? opt.metrics.split(',').map((x) => x.trim()) : ['okShare', 'ttft95', 'e2e95', 'perReq', 'perHour', 'util', 'peak', 'need']);
   for (const k of keys) if (!getMetric(k)) die(msg("Unknown metric {0}. Available: {1}", k, KEYS.join(', ')));
-  const bestKey = opt.best || 'perReq'; if (!getMetric(bestKey)) die(msg("--best: unknown metric {0}", bestKey));
+  const [bestKey, bestDir] = (opt.best || 'perReq').split(':'); if (!getMetric(bestKey)) die(msg("--best: unknown metric {0}", bestKey));
+  const better = bestDir || getMetric(bestKey).better;
+  if (!['high', 'low'].includes(better)) die(msg("--best: {0} has no better direction. Add :high or :low, e.g. --best {0}:high", bestKey));
   // Every combination as sweep builds it, one at a time, so an --event node is checked before any run
   const check = eventCheck(o.events, { partial: (e, lacking) => msg("Event at {0} s: node \"{1}\" is missing from {2} of {3} combinations. They run without this event.", e.t, e.node, lacking.length, size) });
   if (o.events.length) local(() => { for (const c of X.sweep.combinations(vary)) { const g = V.cloneGraph(base); c.forEach((v, i) => V.applySet(g, vary[i].lhs + '=' + v)); check.add(g); } });
   const warn = unique(loaded, check.warnings());
-  const res = local(() => X.sweep.sweep(base, vary, o, slo, bestKey)), best = res.best;
+  const res = local(() => X.sweep.sweep(base, vary, o, slo, bestKey, better)), best = res.best;
+  const judged = { ...base, lowered: base.lowered || res.rows.some((r) => r.lowered) };   // the basis of every row
   const rows = res.rows.map((r) => ({ values: r.values, mean: r.mean, min: r.min, max: r.max, needAtLeast: r.needAtLeast, slo: r.slo, violations: violationTexts(r.violations) }));
-  if (opt.json) return JSON.stringify({ command: 'sweep', scenario: pos[0], basis: basisOf(base), vary, seeds: o.seeds, rows, best: best ? best.values : null, bestBy: bestKey, ...(warn.length ? { warnings: warn } : {}) }, null, 1);
+  if (opt.json) return JSON.stringify({ command: 'sweep', scenario: pos[0], basis: basisOf(judged), vary, seeds: o.seeds, rows, best: best ? best.values : null, bestBy: bestKey, ...(warn.length ? { warnings: warn } : {}) }, null, 1);
   const hd = vary.map((v) => v.lhs).concat(keys.map((k) => M[k][0]), slo.length ? ['SLO'] : []);
   const body = rows.map((r) => r.values.concat(keys.map((k) => fmtR(r, k, r.mean[k])), slo.length ? [r.slo ? msg("yes") : msg("no")] : []));
   if (opt.csv) {
@@ -446,7 +449,7 @@ function cmdSweep(pos, opt) {
     for (const w of warn) console.error(w);
     return [hd.concat(need ? ['need_lower_bound'] : []), ...rows.map(cells)].map(csvLine).join('\n');
   }
-  return [msg("# Parameter sweep: {0}", pos[0]), '', basisLine(base), msg("{0} combinations, {1} seeds each. The table shows means.", rows.length, o.seeds), ...quoted(warn), '', table(hd, body), '',
+  return [msg("# Parameter sweep: {0}", pos[0]), '', basisLine(judged), msg("{0} combinations, {1} seeds each. The table shows means.", rows.length, o.seeds), ...quoted(warn), '', table(hd, body), '',
     ...(keys.includes('need') && rows.some((r) => r.needAtLeast) ? [msg("A ≥ in the node count column marks a saturated pool. It gives a lower bound. Use capacity --find nodes for SLO-based sizing."), ''] : []),
     best ? msg("Best by {0}{1}: {2}.", M[bestKey][0], slo.length ? msg(" among variants meeting the SLO") : '', vary.map((v, i) => v.lhs + '=' + best.values[i]).join(', ')) : msg("No variant meets the SLO.")].join('\n');
 }

@@ -91,7 +91,7 @@ test('a condition the mean meets fails on the first seed that violates it, and c
   const okShare = [{ k: 'okShare', op: '>=', v: 0.99 }], seeds = [{ s: { okShare: 0.98 } }, { s: { okShare: 1 } }];
   const mean = aggregate(seeds).mean;
   assert.equal(mean.okShare, 0.99);
-  assert.deepEqual(violations(okShare, mean), [], 'compare and sweep judge the mean');
+  assert.deepEqual(violations(okShare, mean), [], 'compare judges the mean');
   const asked = [];
   const r = checkSeeds(2, (i) => { asked.push(i); return seeds[i]; }, okShare);
   assert.equal(r.ok, false);
@@ -353,12 +353,38 @@ test('combinations change the last variation fastest and the first best row wins
   assert.equal(r.best, r.rows[0]);
 });
 
+test('sweep checks the conditions on every seed: a mean that passes does not hide a seed that fails', () => {
+  // gateway.json at traffic ×1.3, seeds 1–3: success 100 %, 96.6 % and 92.7 %, a mean of 96.4 %.
+  const r = sweep(scenario('gateway.json'), [{ lhs: 'traffic', values: ['1.3', '0.5'] }], { duration: 120, warmup: null, seed: 1, seeds: 3, events: [] }, [{ k: 'okShare', op: '>=', v: 0.95 }], 'perReq');
+  near(r.rows[0].mean.okShare, 0.96421, 0.0001, 'the mean meets the condition');
+  assert.equal(r.rows[0].slo, false);
+  assert.equal(r.rows[0].violations.length, 1);
+  assert.deepEqual([r.rows[0].violations[0].k, r.rows[0].violations[0].op, r.rows[0].violations[0].v], ['okShare', '>=', 0.95]);
+  near(r.rows[0].violations[0].value, 0.92687, 0.0001, 'the value of the first seed that fails');
+  assert.deepEqual([r.rows[1].slo, r.rows[1].violations], [true, []]);
+  assert.equal(r.best, r.rows[1], 'only a row that passes on every seed can be best');
+});
+
+test('sweep picks the best row in the direction it is given, and each row says whether an override lowered its basis', () => {
+  const grid = [{ lhs: '@llm.maxSeqs', values: ['16', '32', '64'] }], o = { duration: 120, warmup: 0, seed: 1, seeds: 1, events: [] };
+  assert.deepEqual(sweep(scenario('gateway.json'), grid, o, [], 'tokPerSec', 'high').best.values, ['32']);
+  assert.deepEqual(sweep(scenario('gateway.json'), grid, o, [], 'tokPerSec', 'low').best.values, ['16']);
+  assert.deepEqual(sweep(scenario('gateway.json'), grid, o, [], 'perReq').best.values, sweep(scenario('gateway.json'), grid, o, [], 'perReq', 'low').best.values, 'the catalog direction by default');
+  const calibrated = { ...scenario('gateway.json'), basis: 'calibrated' };
+  const rows = sweep(calibrated, [{ lhs: '@llm.decodeTps', values: ['60', '70'] }], { ...o, duration: 10 }, [], 'perReq').rows;
+  assert.deepEqual(rows.map((r) => r.lowered), [false, true], '60 is the value already there');
+});
+
 test('the CLI reports too many runs before an unknown metric, with the old wording and exit code', () => {
   const cli = (...args) => { try { execFileSync(process.execPath, [path.join(repo, 'cli.js'), ...args], { cwd: repo, env: { ...process.env, DRYLAY_LANG: 'en' }, encoding: 'utf8', stdio: 'pipe' }); return null; } catch (e) { return [e.status, e.stderr]; } };
   assert.deepEqual(cli('sweep', 'scenarios/gateway.json', '--vary', 'traffic=1:61:1', '--vary', 'pool:@llm=1:50:1', '--seeds', '1', '--metrics', 'nope'),
     [2, 'Error: Too many runs: 3050 combinations × 1 seeds. Reduce the combinations or --seeds\n']);
   assert.deepEqual(cli('sweep', 'scenarios/gateway.json', '--vary', 'traffic=1:60:1', '--vary', 'pool:@llm=1:50:1', '--seeds', '1', '--metrics', 'nope'),
     [2, 'Error: Unknown metric nope. Available: ' + require('../metrics/catalog.js').METRICS.map((m) => m.key).join(', ') + '\n']);
+  // A metric with no better direction needs one on --best rather than a silent pick of the lowest value.
+  const [code, text] = cli('sweep', 'scenarios/gateway.json', '--vary', 'traffic=1', '--seeds', '1', '--duration', '10', '--best', 'tokPerSec');
+  assert.equal(code, 2);
+  assert.match(text, /--best tokPerSec:high/);
 });
 
 // Operations stay portable: no files, process, locale or CLI formatting, and the dependency points one way.

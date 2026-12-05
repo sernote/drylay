@@ -265,6 +265,22 @@ ok('кейс: ratio и diff при пустой выборке у одной с�
     for (const q of r.claims) { assert.strictEqual(q.ok, false, q.on); assert.strictEqual(q.value, null, q.on); }
   }
 });
+ok('sweep --best: метрика без лучшего направления требует :high или :low, направление выбирает лучший вариант', () => {
+  const args = ['sweep', S('gateway.json'), '--vary', '@llm.maxSeqs=16,32,64', '--metrics', 'tokPerSec', '--seeds', '1', '--duration', '120', '--warmup', '0'];
+  for (const best of ['tokPerSec', 'tokPerSec:up']) assert.throws(() => main([...args, '--best', best]), /--best tokPerSec:high/, best);
+  assert.deepStrictEqual(J(...args, '--best', 'tokPerSec:high').best, ['32']);
+  assert.deepStrictEqual(J(...args, '--best', 'tokPerSec:low').best, ['16']);
+  assert.strictEqual(J(...args, '--best', 'tokPerSec:high').bestBy, 'tokPerSec');
+  assert(/Лучший по «Токенов ответа в секунду»: @llm\.maxSeqs=32\./.test(main([...args, '--best', 'tokPerSec:high'])));
+});
+ok('sweep: основание «assumed», если правка хотя бы одной строки сбросила калибровку', () => {
+  const d = tmp(), f = path.join(d, 'cal.json');
+  fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(S('gateway.json'), 'utf8')), basis: 'calibrated' }));
+  const args = ['--seeds', '1', '--duration', '10', '--warmup', '0', '--metrics', 'okShare'];
+  assert.strictEqual(J('sweep', f, '--vary', '@llm.decodeTps=60,70', ...args).basis, 'assumed');
+  assert.strictEqual(J('sweep', f, '--vary', '@llm.decodeTps=60', ...args).basis, 'calibrated', 'значение уже такое');
+  assert(/Основание чисел: условно\..*В файле стояло «откалибровано», но правка изменила параметры модели ноды\./.test(main(['sweep', f, '--vary', '@llm.decodeTps=60,70', ...args])));
+});
 ok('sweep --csv: поля с запятыми и кавычками в кавычках, число полей в строках одинаковое', () => {
   const csv = main(['sweep', S('gateway.json'), '--vary', 'traffic=1', '--metrics', 'okShare,tpot50,tpot95', '--csv', '--seeds', '1', '--duration', '60']);
   const parse = (line) => { const out = []; let cur = '', q = false; for (let i = 0; i < line.length; i++) { const c = line[i]; if (q) { if (c === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (c === '"') q = false; else cur += c; } else if (c === '"') q = true; else if (c === ',') { out.push(cur); cur = ''; } else cur += c; } out.push(cur); return out; };
