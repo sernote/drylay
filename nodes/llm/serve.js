@@ -117,6 +117,9 @@ function step(ctx, node, state, dt) {
   const preCap = p.prefillTps / slow;
   const decRate = p.decodeTps / slow / (1 + p.batchPenalty / 100 * Math.max(0, a.length - 1));
   const slotShare = Math.min(1, a.length / Math.max(1, p.maxSeqs)) * dt; state.slotT += slotShare; state.dSlot += slotShare;
+  // The share of the KV pool reserved by the active requests. Only pinned reservations count: an inactive prefix
+  // cache filling the rest of the pool is reuse, not pressure, and it gives way to the next admission.
+  const kvShare = cap > 0 ? Math.min(1, (state.kvPinned || 0) / cap) * dt : 0; state.kvT += kvShare; state.dKv += kvShare;
   for (let i = a.length - 1; i >= 0; i--) {
     if (a[i].req.dead) { const j = drop(state, i); j.fin(false, 'timeout'); }   // a timeout during generation is not a lack of slots
   }

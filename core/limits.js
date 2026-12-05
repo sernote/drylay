@@ -5,11 +5,17 @@
 // second. A limit of 0 or less lets everything through.
 function takeToken(state, limit, now) {
   if (!(limit > 0)) return true;
-  const burst = Math.max(1, limit);
-  if (state.bucket == null) { state.bucket = burst; state.lastRefill = now; }
-  state.bucket = Math.min(burst, state.bucket + (now - state.lastRefill) * limit); state.lastRefill = now;
+  state.bucket = tokensLeft(state, limit, now); state.lastRefill = now;
   if (state.bucket < 1) return false;
   state.bucket -= 1; return true;
+}
+
+// How many tokens the bucket holds at now, without taking one: what a router may read between calls, where the
+// stored bucket is as old as the last request. A bucket no call has touched yet is full, and no limit is no bound.
+function tokensLeft(state, limit, now) {
+  if (!(limit > 0)) return Infinity;
+  const burst = Math.max(1, limit);
+  return state.bucket == null ? burst : Math.min(burst, state.bucket + (now - state.lastRefill) * limit);
 }
 
 // Whether no retry can fix an error. '429' is a gateway's own limit: it goes back to the client and is not retried.
@@ -18,4 +24,4 @@ function takeToken(state, limit, now) {
 const NORETRY = new Set(['429', 'blocked', 'timeout', 'kv_oom']);
 const noRetry = (err) => NORETRY.has(err);
 
-module.exports = Object.freeze({ takeToken, noRetry });
+module.exports = Object.freeze({ takeToken, tokensLeft, noRetry });

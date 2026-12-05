@@ -2,6 +2,7 @@
 const simText = require('../i18n.js').t;
 const { mulberry32, hashStr, lognormal } = require('./random.js');
 const { HOUR, DAY, hourOfDay } = require('./clock.js');   // «час» сжатых суток — 120 модельных секунд
+const { bindOf } = require('./bind.js');
 const HOP = 0.001;                       // сеть: 1 мс на вызов
 const STEP = 0.01;                       // шаг модельного времени, с
 const WINDOW = 10;                       // окно живых метрик, с
@@ -114,7 +115,7 @@ class Simulator {
         active: [], bq: [], nBatch: 0, cache: new Map(), cacheUsed: 0,
         cPrompt: 0, cCached: 0, sPrompt: 0, sCached: 0, cTok: 0, tokRate: 0,
         asleep: false, waking: false, idleFor: 0,
-        cost: 0, paidT: 0, slotT: 0, preT: 0, dSlot: 0, dPre: 0, eSlot: 0, ePre: 0,
+        cost: 0, paidT: 0, slotT: 0, busyAt: null, preT: 0, kvT: 0, dSlot: 0, dPre: 0, dKv: 0, eSlot: 0, ePre: 0, eKv: 0,
         nCalls: 0, tIn: 0, tCached: 0, tOut: 0, nIn: 0, nErr: 0, ti: 0,
         spikeUntil: 0, bust: false, bloat: false,
         cHit: 0, cLook: 0, sHit: 0, sLook: 0,
@@ -250,19 +251,22 @@ class Simulator {
       r.cIn = r.cErr = r.cRetry = r.cEsc = r.cTok = r.cPrompt = r.cCached = r.cLook = r.cHit = 0;
     }
     for (const e of this.ert.values()) { e.rate = sm(e.rate, e.c); e.errRate = sm(e.errRate, e.ce); e.c = e.ce = 0; }
-    let sl = 0, sc = 0, pr = 0, pc = 0; const el = Math.max(1e-9, this.t - this.lastSec); this.lastSec = this.t;
+    let sl = 0, sc = 0, pr = 0, pc = 0, kv = 0, kc = 0; const el = Math.max(1e-9, this.t - this.lastSec); this.lastSec = this.t;
     for (const n of this.g.nodes) {
       const type = this.registry.get(n.type);
       if (!type || !type.onSecond) continue;
       // A node with slots returns its share of the pool's load for the second, taken before its counters clear.
       const c = type.onSecond(this.ctx, n, this.R(n.id));
-      if (c) { sl += c.busy; sc += c.slots; pr += c.prefill; pc += c.prefillCap; }
+      if (c) { sl += c.busy; sc += c.slots; pr += c.prefill; pc += c.prefillCap; kv += c.kv || 0; kc += c.kvCap || 0; }
     }
     if (sc > 0) {
-      this.ring.push([sl / sc / el, pr / pc / el]); if (this.ring.length > 60) this.ring.shift();
+      // Three shares of the second: decode slots, prefill and the KV reserved by active requests. Without a KV pool
+      // anywhere in the pool the third share stays 0 and never wins the peak.
+      this.ring.push([sl / sc / el, pr / pc / el, kc > 0 ? kv / kc / el : 0]); if (this.ring.length > 60) this.ring.shift();
       if (this.ring.length >= 20) {
-        let a = 0, b = 0; for (const x of this.ring) { a += x[0]; b += x[1]; } a /= this.ring.length; b /= this.ring.length;
-        const v = Math.max(a, b); if (!this.peak || v > this.peak.v) this.peak = { v, by: b > a ? 'pre' : 'slot', t: this.t };
+        let a = 0, b = 0, k = 0; for (const x of this.ring) { a += x[0]; b += x[1]; k += x[2]; }
+        a /= this.ring.length; b /= this.ring.length; k /= this.ring.length;
+        const v = Math.max(a, b, k); if (!this.peak || v > this.peak.v) this.peak = { v, by: k > a && k > b ? 'kv' : b > a ? 'pre' : 'slot', t: this.t };
       }
     }
     const cut = this.t - WINDOW; let i = 0; while (i < this.done.length && this.done[i].t < cut) i++;
@@ -288,7 +292,7 @@ class Simulator {
   }
   summary(threshold, full) {               // итоги прогона с момента сброса; full — с перцентилями
     const T = this.t - this.t0, hours = T / 3600, tot = this.tot;
-    let cost = 0, llmCost = 0, paid = 0, slotW = 0, preW = 0, capS = 0, capP = 0, nLlm = 0, nOwn = 0, ownIdle = 0;
+    let cost = 0, llmCost = 0, paid = 0, slotW = 0, preW = 0, kvW = 0, capS = 0, capP = 0, capK = 0, chunkedPre = 0, nLlm = 0, nOwn = 0, ownIdle = 0;
     let calls = 0, tIn = 0, tCached = 0, tOut = 0, allIn = 0, allCached = 0, allOut = 0, api = null, apiName = null, nApi = 0, shed = 0;
     for (const n of this.g.nodes) {
       const r = this.R(n.id), c = this.report(n); cost += r.cost;
@@ -296,7 +300,8 @@ class Simulator {
       const pool = c.pool;
       if (pool) {                          // a node of the pool: paid time, busy slot-seconds and prefill in its own units
         nLlm++; llmCost += pool.cost; paid += pool.paid;
-        slotW += pool.busy; capS += pool.slots; preW += pool.prefill; capP += pool.prefillCap;
+        slotW += pool.busy; capS += pool.slots; preW += pool.prefill; capP += pool.prefillCap; kvW += pool.kv || 0; capK += pool.kvCap || 0;
+        if (pool.chunked) chunkedPre += pool.prefillCap;
         calls += pool.calls; tIn += pool.tIn; tCached += pool.tCached; tOut += pool.tOut; shed += pool.shed;
         if (pool.own) { nOwn++; ownIdle += 1 - (c.load ? Math.min(1, c.load.v) : 0); }
       }
@@ -304,7 +309,14 @@ class Simulator {
       if (c.tokens) { allIn += c.tokens.tIn; allCached += c.tokens.tCached; allOut += c.tokens.tOut; }
     }
     const slot = capS > 0 ? slotW / capS : null, pre = capP > 0 ? preW / capP : null;
-    const util = slot == null ? null : Math.max(slot, pre);
+    // The third share: the KV the pool's active requests reserved, out of the KV its nodes carry. A pool whose nodes
+    // have no KV cache (cacheK = 0) has no KV capacity and no KV share.
+    const kv = capK > 0 ? kvW / capK : null;
+    const util = slot == null ? null : Math.max(slot, pre, kv || 0);
+    // Which resource held the pool back: the same bindOf rule used by each node and card, using the capacity-weighted
+    // majority setting for chunked prefill across the pool.
+    const chunked = capP > 0 && chunkedPre >= capP * 0.5;
+    const poolBind = util == null ? null : bindOf(slot, pre, kv, chunked);
     const srt = (res) => (full === false ? [] : res.a.slice().sort((a, b) => a - b)), tt = srt(this.resT), ee = srt(this.resE), pp = srt(this.resP);
     const done = tot.ok + tot.fail, perHour = hours > 0 ? cost / hours : null;
     const peak = this.peak ? this.peak.v : util, thr = Math.max(1, threshold || 75) / 100;
@@ -326,7 +338,7 @@ class Simulator {
       ttft50: quantile(tt, 0.5), ttft95: quantile(tt, 0.95), e2e50: quantile(ee, 0.5), e2e95: quantile(ee, 0.95),
       tpot50: quantile(pp, 0.5), tpot95: quantile(pp, 0.95),   // мс на токен: среднее по ответу, перцентиль по запросам
       tokPerSec: T > 0 ? allOut / T : null, errs: { ...tot.errs },
-      util, bind: util == null ? null : pre > slot ? 'pre' : 'slot', peak, peakBy: this.peak ? this.peak.by : null,
+      util, bind: poolBind, peak, peakBy: this.peak ? this.peak.by : null,
       nLlm, need: nodes, needAtLeast: capped, shed,
       hit: allIn + allCached > 0 ? allCached / (allIn + allCached) : null, tokOut: allOut,
       nOwn, ownIdleDay: ownIdle * 24, even,
@@ -338,7 +350,7 @@ class Simulator {
     this.t0 = this.t;
     this.tot = { arr: 0, ok: 0, fail: 0, bArr: 0, bOk: 0, bFail: 0, bWait: 0, errs: {} };
     this.resT = { a: [], n: 0 }; this.resE = { a: [], n: 0 }; this.resP = { a: [], n: 0 }; this.ring = []; this.peak = null;
-    for (const r of this.rt.values()) r.cost = r.paidT = r.slotT = r.preT = r.nCalls = r.tIn = r.tCached = r.tOut = r.nIn = r.nErr = r.nShed = 0;
+    for (const r of this.rt.values()) { r.cost = r.paidT = r.slotT = r.preT = r.kvT = r.nCalls = r.tIn = r.tCached = r.tOut = r.nIn = r.nErr = r.nShed = 0; r.busyAt = this.t; }
   }
   nodeReport() {                           // итоги прогона по каждому узлу
     const T = Math.max(1e-9, this.t - this.t0);
@@ -360,9 +372,10 @@ class Simulator {
   rec(m, id, a) { this.script.push({ t: this.t, m, id, a }); }
   kill(id) {
     const n = this.node(id); if (!n) return; const r = this.R(id); this.rec('kill', id);
-    r.down = true; r.epoch++; r.inflight = 0; r.busy = 0; r.nBatch = 0; r.asleep = false; r.waking = false;
+    r.down = true; r.epoch++; r.inflight = 0; r.nBatch = 0; r.asleep = false; r.waking = false;
     const type = this.registry.get(n.type);
-    if (type && type.onKill) type.onKill(this.ctx, n, r);   // до очистки работ: внешний API учитывает выход по момент падения, не дальше
+    if (type && type.onKill) type.onKill(this.ctx, n, r);   // до очистки работ: внешний API и сервисы учитывают занятость по момент падения
+    r.busy = 0;
     const jobs = r.active.concat(r.queue, r.bq, r.gen); r.active = []; r.queue = []; r.bq = []; r.gen = [];
     r.cache.clear(); r.cacheUsed = 0; r.bucket = null; r.loadingUntil = 0; r.sPrompt = r.sCached = r.cPrompt = r.cCached = 0;
     for (const j of jobs) j.fin(false, 'down');

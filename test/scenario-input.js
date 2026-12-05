@@ -449,3 +449,30 @@ test('case new copies a scenario of known types with its trace path when the aut
   assert.equal(copy.nodes[0].trace, 'traces/private.jsonl');
   assert.equal(fs.existsSync(path.join(dir, 'src/traces')), false);
 });
+
+// A client that replays a recording starts the rows the file holds and reads no rate, so tripling its rate changes
+// nothing. The warning names the source and says why; a client without a trace still takes the event.
+test('spike on a client that replays a trace is reported as a no-op, in both languages and in both forms of trace', (t) => {
+  const dir = temp(t);
+  const rows = [{ t: 0, prompt: 100, out: 20 }, { t: 1, prompt: 100, out: 20 }];
+  write(dir, 'traffic.jsonl', jsonl(rows));
+  const spike = { t: 5, do: 'spike', node: 'a', sec: 10 };
+  const files = {
+    embedded: write(dir, 'embedded.json', scenario([source('a', rows)], {}, { events: [spike] })),
+    file: write(dir, 'file.json', scenario([source('a', 'traffic.jsonl')], {}, { events: [spike] })),
+    plain: write(dir, 'plain.json', scenario([source('a')], {}, { events: [spike] })),
+  };
+  const en = 'Event spike at 5 s has no effect on "A" because it replays a traffic trace';
+  const ru = 'Событие spike на 5 с ничего не меняет у «A»: источник воспроизводит запись трафика';
+  for (const kind of ['embedded', 'file']) {
+    assert.deepEqual(load('en', files[kind]).warn, [en + '.'], kind);
+    assert.deepEqual(load('ru', files[kind]).warn, [ru + '.'], kind);
+    const r = cli('en', dir, 'check', files[kind]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(r.stdout.includes('- ' + en + '.\n'), r.stdout);
+  }
+  assert.deepEqual(load('en', files.plain).warn, [], 'a client that generates its own traffic still obeys spike');
+  // The event stays in the scenario: it is a warning, not a dropped event.
+  const kept = load('en', files.embedded);
+  assert.deepEqual(kept.g.events, [{ t: 5, do: 'spike', node: 'a', sec: 10 }]);
+});

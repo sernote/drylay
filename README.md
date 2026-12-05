@@ -47,7 +47,7 @@ Seven cases compare variants A and B with assumed parameters. Six keep the traff
 | Case | Result | Demo |
 | --- | --- | --- |
 | [Timestamp at the start of a prompt](cases/timestamp-in-prompt) | Cached prompt falls from 69.8% to 0.0%, TTFT p95 rises from 0.28 s to 2.57 s, cost unchanged | [Open](https://drylay.tech/?case=timestamp-in-prompt) |
-| [Session affinity for an agent](cases/agent-session-affinity) | Peak pool load falls from 100.0% to 68.9% and TTFT p95 drops 79.8% while success climbs to 100% | [Open](https://drylay.tech/?case=agent-session-affinity) |
+| [Session affinity for an agent](cases/agent-session-affinity) | Peak pool load falls from 100.0% to 68.9% and TTFT p95 drops 79.7% while success climbs to 100% | [Open](https://drylay.tech/?case=agent-session-affinity) |
 | [An agent with too little prefix cache](cases/agent-tight-cache) | A 20,000-token KV pool cuts the cached prompt from 86.4% to 31.1%, and only 1.20% of requests succeed | [Open](https://drylay.tech/?case=agent-tight-cache) |
 | [A classifier handles 30% of requests](cases/classifier-frees-capacity) | The bill rises 9.6%; peak pool load falls from 95.7% to 56.6%, freeing headroom without adding a fourth node | [Open](https://drylay.tech/?case=classifier-frees-capacity) |
 | [Stream speed hits its limit before TTFT](cases/stream-speed-limit) | TPOT p95 crosses 32 ms while TTFT p95 stays under 1.5 s (1.01 s) and 99.96% succeed | [Open](https://drylay.tech/?case=stream-speed-limit) |

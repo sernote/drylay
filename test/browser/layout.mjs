@@ -5,7 +5,7 @@
 // Cards: the text of an LLM card stays inside the card and clear of the cache bar, for the widest value it can show.
 // A node name is shown in full when it fits at a slightly smaller size; a longer one is shortened with an ellipsis and
 // stays whole in the card's hover title and accessible name.
-// The "slot bound" / "prefill bound" mark of an LLM card explains itself on hover and to assistive technology.
+// The "slot bound" / "prefill bound" / "KV bound" mark of an LLM card explains itself on hover and to assistive technology.
 import assert from 'node:assert/strict';
 
 // Ten simulated minutes through the Fast-forward button of the run summary.
@@ -98,10 +98,12 @@ const BOUND = {
   en: {
     slot: ['slot bound', 'Slot bound: at least 85% of decode slots have been busy over the last few seconds. New requests may wait in the queue for a free slot.'],
     prefill: ['prefill bound', 'Prefill bound: prefill has been at least 85% busy over the last few seconds. New prompts may wait for prefill before generation starts.'],
+    kv: ['KV bound', 'KV bound: active requests have reserved at least 85% of the KV cache over the last few seconds. New requests may wait for memory even while slots are free.'],
   },
   ru: {
     slot: ['упор: слоты', 'Упор в слоты: последние секунды заняты не меньше 85 % слотов decode. Новые запросы могут ждать свободный слот в очереди.'],
     prefill: ['упор: prefill', 'Упор в prefill: последние секунды prefill занят не меньше чем на 85 %. Новые промпты могут ждать prefill, прежде чем начнётся генерация.'],
+    kv: ['упор: KV', 'Упор в KV: последние секунды активные запросы держат не меньше 85 % KV-памяти. Новые запросы могут ждать память даже при свободных слотах.'],
   },
 };
 const bounds = (page) => page.evaluate(() => [...document.querySelectorAll('#nodes .node')].filter((g) => g.querySelector('.bindtx')).map((g) => {
@@ -268,6 +270,36 @@ export const checks = [
       await page.evaluate(() => window.__drylay.select(null));
       const [mark, want] = BOUND[language].prefill;
       await page.waitForFunction((mark) => [...document.querySelectorAll('.bindtx')].some((t) => t.textContent === mark), mark, { timeout: 30000 });
+      await page.locator('#run').click();
+      await frame(page);
+      const marked = (await bounds(page)).filter((c) => c.mark === mark), ax = await axCards(page);
+      assert.ok(marked.length > 0, `a card is marked “${mark}”`);
+      for (const c of marked) {
+        assert.equal(c.hover, want, `pointing at “${mark}” shows its explanation`);
+        assert.equal(c.description, want, `the card describes “${mark}”`);
+      }
+      assert.ok(ax.some((b) => b.description.includes(want)), `Chromium exposes the explanation of “${mark}” to assistive technology`);
+    },
+  })),
+  ...['en', 'ru'].map((language) => ({
+    name: `in ${language === 'en' ? 'English' : 'Russian'} the KV bound mark explains itself once the KV cache of every node is cut to 20k tokens`,
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 1440, height: 900 }, hash: `?lang=${language}` });
+      await setLanguage(page, language);
+      // 20,000 tokens hold about six 3,300-token requests of the template, far fewer than the 32 decode slots, so the
+      // KV pool fills while the slots stay free and the card must name memory, not slots.
+      const llms = await page.evaluate(() => window.__drylay.G.nodes.filter((n) => n.type === 'llm').map((n) => n.id));
+      assert.ok(llms.length > 0, 'the template has LLM nodes');
+      for (const id of llms) {
+        await page.evaluate((id) => window.__drylay.select({ kind: 'node', id }), id);
+        await page.locator('#insp [data-k="cacheK"]').fill('20');
+        await page.locator('#insp [data-k="cacheK"]').blur();
+      }
+      await page.evaluate(() => window.__drylay.select(null));
+      await page.locator('[data-sp="16"]').click();
+      await page.locator('#run').click();
+      const [mark, want] = BOUND[language].kv;
+      await page.waitForFunction((mark) => [...document.querySelectorAll('.bindtx')].some((t) => t.textContent === mark), mark, { timeout: 60000 });
       await page.locator('#run').click();
       await frame(page);
       const marked = (await bounds(page)).filter((c) => c.mark === mark), ax = await axCards(page);

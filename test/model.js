@@ -271,6 +271,52 @@ ok('LLM: запрос с kv_oom не стирает уже лежащий мен
   assert.strictEqual(s.R('l').tCached, 800);
 });
 
+/* ---------- KV-память как третье измерение загрузки ---------- */
+// Нода с большим числом слотов и маленьким KV-пулом: два долгих запроса держат весь пул, слотов занято 2 из 32.
+// Загрузка должна показывать память, а не слоты, иначе пул выглядит свободным, пока очередь стоит.
+const kvBound = (lp, sec = 30) => {
+  const rows = [{ t: 0, prompt: 400, out: 600 }, { t: 0, prompt: 400, out: 600 }];
+  const g = G([N('s', 'source', { timeout: 600 }, { trace: tr(rows) }), N('l', 'llm', { maxSeqs: 32, decodeTps: 10, ...lp })], [['s', 'l']]);
+  const s = steps(sim(g), sec);
+  return { s, sm: s.summary(75, true), load: s.registry.get('llm').report(s.ctx, s.node('l'), s.R('l')).load, row: s.nodeReport().find((n) => n.id === 'l') };
+};
+ok('загрузка: активная KV-память — третье измерение рядом со слотами и prefill', () => {
+  const { sm, load, row } = kvBound({ cacheK: 2 });
+  near(load.kv, 1, 0.002, 'весь пул 2000 токенов занят двумя активными запросами');
+  near(load.slot, 2 / 32, 0.002, 'слотов занято 2 из 32');
+  assert.strictEqual(load.by, 'kv');
+  near(load.v, 1, 0.002, 'загрузка ноды — по памяти, а не по слотам');
+  assert.deepStrictEqual([row.bind, row.load > 0.99, row.slot < 0.07], ['kv', true, true]);
+  assert.strictEqual(sm.bind, 'kv', 'пул тоже упирается в память');
+  near(sm.util, 1, 0.002, 'загрузка пула');
+  near(sm.peak, 1, 0.002, 'пик пула');
+  assert.strictEqual(sm.peakBy, 'kv');
+  assert.strictEqual(sm.need, 2, 'при пороге 75 % одной ноды мало');
+});
+ok('загрузка: без KV-пула (cacheK = 0) память не измеряется и в упор не попадает', () => {
+  const { sm, load, row } = kvBound({ cacheK: 0 });
+  assert.strictEqual(load.kv, null);
+  assert.strictEqual(load.by, 'slot');
+  assert.strictEqual(row.bind, 'slot');
+  assert.strictEqual(sm.bind, 'slot');
+  near(sm.util, 2 / 32, 0.002, 'остаются только слоты');
+  assert.strictEqual(sm.need, 1);
+});
+ok('загрузка: тёплый неактивный кэш префиксов на простаивающей ноде её не нагружает', () => {
+  const rows = [0, 1, 2, 3].map((i) => ({ t: i, prefix: 'p' + i, prompt: 900, shared: 900, out: 50 }));
+  const g = G([N('s', 'source', { timeout: 600 }, { trace: rows }), N('l', 'llm', { maxSeqs: 32, cacheK: 2, decodeTps: 1000 })], [['s', 'l']]);
+  const s = steps(sim(g), 60), r = s.R('l'), cap = 2000;
+  const { kvUsed } = require('../nodes/llm/serve.js');
+  assert.strictEqual(s.summary(75, true).ok, 4);
+  assert.deepStrictEqual([r.active.length, r.kvPinned], [0, 0], 'нода простаивает');
+  assert(kvUsed(r, cap) > 0.9 * cap, 'KV-пул физически занят кэшем префиксов: ' + kvUsed(r, cap));
+  const load = s.registry.get('llm').report(s.ctx, s.node('l'), s.R('l')).load;
+  assert(load.kv < 0.05, 'но под активными запросами памяти почти не было: ' + load.kv);
+  assert.notStrictEqual(load.by, 'kv', 'в упор память не попадает');
+  assert(s.summary(75, true).util < 0.05, 'и загрузка пула остаётся низкой');
+  assert.notStrictEqual(s.summary(75, true).bind, 'kv');
+});
+
 /* ---------- перцентили: сбор выборки не двигает генератор модели ---------- */
 ok('перцентили: 50 000 выборок не сдвигают генератор модели', () => {
   const g = G([N('s', 'source')], []), a = new Sim(g, 7), b = new Sim(g, 7), res = { a: [], n: 0 };

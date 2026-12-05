@@ -149,7 +149,7 @@ test('calibrate --apply in place changes only the fitted fields, keeps the trace
     const old = before.nodes[i];
     assert.deepEqual({ ...node, p: {} }, { ...old, p: {} }, node.id);
     for (const key of Object.keys(node.p)) {
-      if (node.type === 'llm' && ['decodeTps', 'batchPenalty', 'prefillTps'].includes(key)) assert.equal(node.p[key], fitted[key], `${node.id}.${key}`);
+      if (node.type === 'llm' && ['decodeTps', 'batchPenalty', 'maxBatchedTokens', 'prefillTps'].includes(key)) assert.equal(node.p[key], fitted[key], `${node.id}.${key}`);
       else if (key in old.p) assert.deepEqual(node.p[key], old.p[key], `${node.id}.${key}`);
     }
   }

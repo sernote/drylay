@@ -4,6 +4,7 @@
 // Live numbers come from the session's readings; each card's text follows its family.
 const { TYPES, SVC, TERMINAL, defaults, edgeProblem, newId } = require('../types.js');
 const { kindOf } = require('../sim.js');
+const { bindOf } = require('../core/bind.js');
 const { tr, message, esc, num, rate, pct, percent, usd, setText } = require('./format.js');
 
 const W = 180;
@@ -28,9 +29,14 @@ function roleLabel(role) {
 
 // An LLM card is marked while one resource has been this busy over the last few seconds.
 const BOUND_AT = 0.85;
-// The mark of a card held back by its slots or its prefill, and its explanation for hover and assistive technology.
+// The mark of a card held back by its KV pool, its prefill or its slots, and its explanation for hover and assistive
+// technology. The resource is named by core/bind.js, the same rule the CLI column and the run summary read.
 function boundText(kind) {
-  if (kind === 'prefill') return [tr('prefill bound', 'упор: prefill'), message(
+  if (kind === 'kv') return [tr('KV bound', 'упор: KV'), message(
+    'KV bound: active requests have reserved at least {0} of the KV cache over the last few seconds. New requests may wait for memory even while slots are free.',
+    'Упор в KV: последние секунды активные запросы держат не меньше {0} KV-памяти. Новые запросы могут ждать память даже при свободных слотах.',
+    percent(BOUND_AT * 100))];
+  if (kind === 'pre') return [tr('prefill bound', 'упор: prefill'), message(
     'Prefill bound: prefill has been at least {0} busy over the last few seconds. New prompts may wait for prefill before generation starts.',
     'Упор в prefill: последние секунды prefill занят не меньше чем на {0}. Новые промпты могут ждать prefill, прежде чем начнётся генерация.',
     percent(BOUND_AT * 100))];
@@ -66,7 +72,7 @@ function liveText(n, r, t) {
   if (r.loadingUntil > t) return (r.waking ? tr('waking up', 'просыпается') : tr('loading model', 'грузит модель')) + message(', {0} s left', ', ещё {0} с', num(Math.ceil(r.loadingUntil - t)));
   const slow = r.slow ? tr(', slowed', ', замедлен') : '';
   switch (k) {
-    case 'source': return `${rate(r.rateIn)} rps` + (r.spikeUntil > t ? tr(', 3× spike', ', всплеск ×3') : '') + (r.bust ? tr(', cache busted', ', кэш сломан') : '') + (r.bloat ? tr(', +20k tokens', ', +20 тыс. ток.') : '');
+    case 'source': return `${rate(r.rateIn)} rps` + (r.spikeUntil > t && !n.trace ? tr(', 3× spike', ', всплеск ×3') : '') + (r.bust ? tr(', cache busted', ', кэш сломан') : '') + (r.bloat ? tr(', +20k tokens', ', +20 тыс. ток.') : '');
     case 'gateway': return `${rate(r.rateIn)} rps` + (r.rateRetry >= 0.1 ? message(', {0} retries/s', ', повторов {0}/с', rate(r.rateRetry)) : '') + slow;
     case 'router': return `${rate(r.rateIn)} rps` + (r.rateEsc >= 0.05 ? message(', {0} escalations/s', ', эскалаций {0}/с', rate(r.rateEsc)) : '');
     case 'agent': return message('{0} in flight, {1} rps', '{0} в работе, {1} rps', num(r.inflight), rate(r.rateIn)) + slow;
@@ -388,9 +394,9 @@ function createGraphView(ctx) {
         const dc = toCells(dec, cells.length), bc = toCells(r.bat, cells.length - dc), pc = toCells(r.pre, cells.length - dc - bc);
         const key = dc + '/' + bc + '/' + pc;
         if (n._c !== key || force) { n._c = key; cells.forEach((c, i) => c.setAttribute('class', 'cell' + (i < dc ? ' dec' : i < dc + bc ? ' bat' : i < dc + bc + pc ? ' pre' : ''))); }
-        const top = Math.max(r.eSlot, r.ePre);
-        const preBound = r.ePre > r.eSlot || (n.p.maxBatchedTokens > 0 && r.ePre >= 0.7);
-        const [mark, why] = boundText(!r.down && !r.asleep && top >= BOUND_AT ? (preBound ? 'prefill' : 'slot') : '');
+        const kv = n.p.cacheK > 0 ? r.eKv : null;
+        const top = Math.max(r.eSlot, r.ePre, kv || 0);
+        const [mark, why] = boundText(!r.down && !r.asleep && top >= BOUND_AT ? bindOf(r.eSlot, r.ePre, kv, n.p.maxBatchedTokens > 0) : '');
         setText(el.querySelector('.bindtx'), mark); setText(el.querySelector('.bind > title'), why);
         if (!why) el.removeAttribute('aria-description');
         else if (el.getAttribute('aria-description') !== why) el.setAttribute('aria-description', why);

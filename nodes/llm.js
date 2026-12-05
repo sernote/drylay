@@ -9,6 +9,7 @@
 // busy slot-seconds are slotT × maxSeqs.
 const field = require('./field.js');
 const serve = require('./llm/serve.js');
+const { bindOf } = require('../core/bind.js');
 const { purge } = require('../core/queue.js');
 
 function wake(ctx, node, state) {
@@ -36,11 +37,14 @@ function onStep(ctx, node, state, dt) {
   }
 }
 
-// The second's busy slot-seconds and prefill of the node and their capacities, taken before the counters clear.
+// The second's busy slot-seconds, prefill and reserved KV of the node and their capacities, taken before the
+// counters clear. A node without a KV pool reports a zero capacity and stays out of the pool's KV share.
 function onSecond(ctx, node, state) {
   state.eSlot = state.eSlot * 0.8 + state.dSlot * 0.2; state.ePre = state.ePre * 0.8 + state.dPre * 0.2;
-  const share = { busy: state.dSlot * node.p.maxSeqs, slots: node.p.maxSeqs, prefill: state.dPre * node.p.prefillTps, prefillCap: node.p.prefillTps };
-  state.dSlot = state.dPre = 0;
+  state.eKv = state.eKv * 0.8 + state.dKv * 0.2;
+  const kvCap = node.p.cacheK * 1000;
+  const share = { busy: state.dSlot * node.p.maxSeqs, slots: node.p.maxSeqs, prefill: state.dPre * node.p.prefillTps, prefillCap: node.p.prefillTps, kv: state.dKv * kvCap, kvCap };
+  state.dSlot = state.dPre = state.dKv = 0;
   if (state.bq.length) purge(state, 'bq');
   return share;
 }
@@ -67,23 +71,26 @@ function routeInfo(ctx, node, state) {
   };
 }
 
-// The node's load over the run: the larger of its busy slot share and prefill share of the paid time.
-function load(state) {
+// The node's load over the run: the largest of its busy slot share, prefill share and reserved KV share of the paid
+// time. Without a KV pool (cacheK = 0) the KV share is not measured and stays null.
+function load(node, state) {
   if (!(state.paidT > 0)) return null;
   const slot = state.slotT / state.paidT, pre = state.preT / state.paidT;
-  return { v: Math.max(slot, pre), slot, pre, by: pre > slot ? 'pre' : 'slot' };
+  const kv = node.p.cacheK > 0 ? state.kvT / state.paidT : null;
+  return { v: Math.max(slot, pre, kv || 0), slot, pre, kv, by: bindOf(slot, pre, kv, (node.p.maxBatchedTokens || 0) > 0) };
 }
 
 // The node's share of the run's reports: tokens, the pool's paid time, busy slot-seconds, prefill and money.
 function report(ctx, node, state) {
-  const p = node.p, own = p.billing === 'own';
+  const p = node.p, own = p.billing === 'own', kvCap = p.cacheK * 1000;
   return {
     tokens: { tIn: state.tIn, tCached: state.tCached, tOut: state.tOut, rate: state.tokRate, prompt: state.sPrompt, cached: state.sCached },
     pool: {
       cost: state.cost, paid: state.paidT, busy: state.slotT * p.maxSeqs, slots: state.paidT * p.maxSeqs, prefill: state.preT * p.prefillTps, prefillCap: state.paidT * p.prefillTps,
+      kv: state.kvT * kvCap, kvCap: state.paidT * kvCap, chunked: (p.maxBatchedTokens || 0) > 0,
       calls: state.nCalls, tIn: state.tIn, tCached: state.tCached, tOut: state.tOut, shed: state.nShed, own,
     },
-    load: load(state), awake: own ? null : state.paidT,
+    load: load(node, state), awake: own ? null : state.paidT,
   };
 }
 
