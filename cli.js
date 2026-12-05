@@ -158,27 +158,58 @@ const isPlainObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(
 const sentence = (text) => text + (/[.!?…]$/.test(text) ? '' : '.');
 const basisLine = (g) => { const b = basisOf(g); return msg("Evidence: {0}. {1}.", T.BASIS[b], T.BASIS_HINT[b]) + (g.lowered && g.basis !== 'assumed' ? msg(" The file specified \"{0}\", but an override changed the node's model parameters.", T.BASIS[g.basis]) : '') + (g.basisNote && !g.lowered ? ' ' + sentence(g.basisNote) : ''); };
 const today = () => new Date().toISOString().slice(0, 10);
-// --event targets on the graphs a command evaluates. A node that none of them has stops the command before it runs; a
-// node that only some of them have, and an event that changes nothing on its node, are warnings, each given once.
-// partial(e, lacking) words the first case, lacking being the indices of the graphs without the node; available is the
-// graph whose node names the error lists. → the warnings
-function inspectEvents(graphs, events, { partial = null, available = graphs[0] } = {}) {
-  const out = [], add = (x) => { if (!out.includes(x)) out.push(x); };
-  for (const e of events || []) {
-    const issues = graphs.map((g) => T.eventIssue(g, e)), lacking = issues.flatMap((x, i) => (x && x.code === 'missing_node' ? [i] : []));
-    if (lacking.length === graphs.length) die(msg("Event at {0} s: node \"{1}\" was not found. Available: {2}", e.t, e.node, names(available)), { code: 'invalid_event', field: '--event' });
-    if (lacking.length) add(partial(e, lacking));
-    for (const x of issues) if (x && x.code !== 'missing_node') add(x.message + '.');
-  }
-  return out;
+// --event targets on the graphs a command evaluates, added one graph at a time so no command holds them all. A node
+// that none of them has stops the command; a node that only some of them have, and an event that changes nothing on its
+// node, are warnings, each given once. partial(e, lacking) words the first case, lacking being the indices of the graphs
+// without the node; noops: false leaves out the second. missing(e, list) words the error, list being the node names of
+// available or else of every added graph. → { add(g), warnings() }
+const notFound = (e, list) => msg("Event at {0} s: node \"{1}\" was not found. Available: {2}", e.t, e.node, list);
+function eventCheck(events, { partial = null, noops = true, available = null, missing = notFound } = {}) {
+  const lacking = (events || []).map(() => []), issues = (events || []).map(() => []), seen = new Set(), all = [];
+  let count = 0;
+  return {
+    add(g) {
+      const i = count++;
+      for (const n of g.nodes) if (!seen.has(n.name)) { seen.add(n.name); all.push(n.name); }
+      (events || []).forEach((e, j) => { const x = T.eventIssue(g, e); if (x && x.code === 'missing_node') lacking[j].push(i); else if (x) issues[j].push(x.message + '.'); });
+    },
+    warnings() {
+      const out = [], add = (x) => { if (x != null && !out.includes(x)) out.push(x); };
+      (events || []).forEach((e, j) => {
+        if (count && lacking[j].length === count) die(missing(e, available ? names(available) : nameList(all)), { code: 'invalid_event', field: '--event' });
+        if (lacking[j].length && partial) add(partial(e, lacking[j]));
+        if (noops) issues[j].forEach(add);
+      });
+      return out;
+    },
+  };
 }
-// capacity: a pool search builds sizes lo..hi of the pool sel. A node that exists at one size exists at every larger one,
-// so the smallest and the largest size show whether a target is missing from all of them or only from the smaller ones.
+function inspectEvents(graphs, events, options) {
+  const check = eventCheck(events, options); for (const g of graphs) check.add(g);
+  return check.warnings();
+}
+const sized = (base, sel, n) => { const g = V.cloneGraph(base); V.setPool(g, sel, n); return g; };
+// capacity: a pool search builds sizes of the pool sel. A node that exists at one size exists at every larger one, so
+// before the search the smallest and the largest size of its range show whether a target is missing from all of them,
+// and whether an event changes nothing; the error lists the nodes of the pool at its current size within the range.
 function capacityEvents(base, events, pool) {
+  if (!events || !events.length) return [];
   if (!pool) return inspectEvents([base], events);
-  const sized = (n) => { const g = V.cloneGraph(base); V.setPool(g, pool.sel, n); return g; };
-  return inspectEvents([sized(pool.lo), sized(pool.hi)], events, { available: base,
-    partial: (e) => msg("Event at {0} s: node \"{1}\" exists only in the larger pools from {2} to {3} nodes. Smaller pools run without this event.", e.t, e.node, pool.lo, pool.hi) });
+  const at = Math.min(pool.hi, Math.max(pool.lo, find(base, pool.sel).length));
+  return inspectEvents([sized(base, pool.sel, pool.lo), sized(base, pool.sel, pool.hi)], events, { available: sized(base, pool.sel, at) });
+}
+const sizeSpans = (sizes) => sizes.reduce((out, n) => { const last = out[out.length - 1]; if (last && last[1] === n - 1) last[1] = n; else out.push([n, n]); return out; }, [])
+  .map(([a, b]) => (a === b ? String(a) : `${a}–${b}`)).join(', ');
+// After a pool search: the pool sizes it ran. A target that none of them has was never applied, which stops the command;
+// one that only the larger ones have is a warning naming the sizes that ran without it.
+function testedEvents(base, events, sel, tested) {
+  const sizes = [...new Set(tested)].sort((a, b) => a - b);
+  if (!events || !events.length || !sizes.length) return [];
+  const check = eventCheck(events, { noops: false,
+    partial: (e, lacking) => msg("Event at {0} s: node \"{1}\" is missing from the checked pool sizes {2}. They ran without this event.", e.t, e.node, sizeSpans(lacking.map((i) => sizes[i]))),
+    missing: (e, list) => msg("Event at {0} s: node \"{1}\" is missing from every pool size the search ran ({2}), so no run applied the event. Available in those pools: {3}", e.t, e.node, sizeSpans(sizes), list) });
+  for (const n of sizes) check.add(sized(base, sel, n));
+  return check.warnings();
 }
 const quoted = (warn) => warn.map((w) => '> ' + w);
 // capacity --find nodes grows a pool with copies of its first node and shrinks it to its first nodes in scenario order.
@@ -388,14 +419,14 @@ function cmdSweep(pos, opt) {
   if (!pos[0]) die(msg("Supply a scenario file"));
   const vary = parseVary(opt.vary); if (!vary.length) die(msg("Supply at least one --vary, e.g. --vary \"traffic=1,1.5,2\" --vary \"pool:@llm=3,4,5\""));
   const { g: g0 } = loadMeasured(pos[0]), o = common(opt), base = withSets(g0, opt.set), slo = parseSlo(opt.slo);
-  local(() => X.sweep.checkSweepSize(vary, o.seeds));   // предел числа прогонов по размерам — до проверки метрик, как раньше
+  const size = local(() => X.sweep.checkSweepSize(vary, o.seeds));   // предел числа прогонов по размерам — до проверки метрик, как раньше
   const keys = (opt.metrics ? opt.metrics.split(',').map((x) => x.trim()) : ['okShare', 'ttft95', 'e2e95', 'perReq', 'perHour', 'util', 'peak', 'need']);
   for (const k of keys) if (!getMetric(k)) die(msg("Unknown metric {0}. Available: {1}", k, KEYS.join(', ')));
   const bestKey = opt.best || 'perReq'; if (!getMetric(bestKey)) die(msg("--best: unknown metric {0}", bestKey));
-  // Every combination as sweep builds it, so an --event node is checked before any run
-  const graphs = o.events.length ? local(() => X.sweep.combinations(vary).map((c) => { const g = V.cloneGraph(base); c.forEach((v, i) => V.applySet(g, vary[i].lhs + '=' + v)); return g; })) : [];
-  const warn = inspectEvents(graphs, o.events, { available: base,
-    partial: (e, lacking) => msg("Event at {0} s: node \"{1}\" is missing from {2} of {3} combinations. They run without this event.", e.t, e.node, lacking.length, graphs.length) });
+  // Every combination as sweep builds it, one at a time, so an --event node is checked before any run
+  const check = eventCheck(o.events, { partial: (e, lacking) => msg("Event at {0} s: node \"{1}\" is missing from {2} of {3} combinations. They run without this event.", e.t, e.node, lacking.length, size) });
+  if (o.events.length) local(() => { for (const c of X.sweep.combinations(vary)) { const g = V.cloneGraph(base); c.forEach((v, i) => V.applySet(g, vary[i].lhs + '=' + v)); check.add(g); } });
+  const warn = check.warnings();
   const res = local(() => X.sweep.sweep(base, vary, o, slo, bestKey)), best = res.best;
   const rows = res.rows.map((r) => ({ values: r.values, mean: r.mean, min: r.min, max: r.max, needAtLeast: r.needAtLeast, slo: r.slo, violations: violationTexts(r.violations) }));
   if (opt.json) return JSON.stringify({ command: 'sweep', scenario: pos[0], basis: basisOf(base), vary, seeds: o.seeds, rows, best: best ? best.values : null, bestBy: bestKey, ...(warn.length ? { warnings: warn } : {}) }, null, 1);
@@ -443,6 +474,7 @@ function cmdCapacity(pos, opt, agent) {
   const warn = [...mixedPool(base, sel), ...capacityEvents(base, o.events, { sel, lo: range ? range.min : 1, hi: range ? range.max : top })];
   if (range) return capacityRange(pos[0], opt, { base, sel, f, cur, o, slo, range, show, warn });
   const res = local(() => X.capacity.capacity(base, { find: 'nodes', pool: sel, traffic: f }, o, slo)), hi = res.minNodes, rHi = res.atMin;
+  warn.push(...testedEvents(base, o.events, sel, res.probes.map((p) => p.value)));
   const lo = res.below ? res.below.nodes : null, below = res.below ? violationTexts(res.below.violations) : [];
   if (opt.json) return JSON.stringify({ command: 'capacity', find: 'nodes', scenario: pos[0], basis: basisOf(base), slo: opt.slo, pool: sel, traffic: f, seeds: o.seeds, current: cur, minNodes: hi, atMin: rHi ? rHi.mean : null, belowViolation: below, ...warned(warn) }, null, 1);
   if (hi == null) return after(msg("# Minimum nodes: {0}\n\nEven {1} nodes are insufficient at {2}× traffic: {3}. The bottleneck may be elsewhere.", pos[0], lo, f, below.join('; ')), warn);
@@ -456,6 +488,7 @@ function cmdCapacity(pos, opt, agent) {
 // search, with the range and the status of the search added.
 function capacityRange(file, opt, { base, sel, f, cur, o, slo, range, show, warn }) {
   const res = local(() => X.capacity.searchNodes(base, { pool: sel, traffic: f, range }, o, slo)), min = res.minimum;
+  warn.push(...testedEvents(base, o.events, sel, res.observations.map((x) => x.nodes)));
   const at = (n) => res.observations.filter((x) => x.nodes === n), failed = (n) => at(n).find((x) => !x.ok);
   const meanAt = (n) => aggregate(at(n).map((x) => ({ s: x.summary })));
   const lastBad = min != null ? (min > range.min ? min - 1 : null) : res.status === 'infeasible' ? range.max : null;
@@ -530,6 +563,7 @@ function capacityOutcome(pos, opt) {
   if (nodes) warn.push(...mixedPool(base, sel));
   warn.push(...capacityEvents(base, o.events, nodes ? { sel, lo: range ? range.min : L.minNodes, hi: range ? range.max : L.maxNodes } : null));
   const res = local(() => (nodes ? X.capacity.searchNodes(base, { pool: sel, traffic: f, range }, o, slo) : X.capacity.searchTraffic(base, o, slo)));
+  if (nodes) warn.push(...testedEvents(base, o.events, sel, res.observations.map((x) => x.nodes)));
 
   // Одна строка на проверенный размер или множитель, условия — по номеру в result.conditions. Отказ — один нарушивший
   // seed с нарушенными условиями. Иначе — сводка по каждому условию с худшим значением и первые L.samples seed поштучно;

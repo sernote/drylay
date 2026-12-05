@@ -1350,6 +1350,50 @@ test('capacity shows --event warnings in every text branch, its legacy JSON and 
   assert.equal(answer(absent).error.code, 'invalid_event');
 });
 
+// A search that stops at a size without the --event node never applied the event: the answer is invalid_event, not a
+// result measured without it.
+test('capacity --find nodes refuses an --event node absent from every pool size the search actually ran', () => {
+  const PASS = ['--slo', 'perHour>=0', '--duration', '5', '--warmup', '0', '--seed', '1', '--seeds', '1'], EV = ['--event', '0:kill:n4~4'];
+  const agent = cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:4', ...PASS, ...EV, ...AGENT]), out = answer(agent);
+  assert.equal(agent.status, 2, agent.stdout);
+  assert.deepEqual([out.status, out.error.code, out.error.field], ['error', 'invalid_event', '--event']);
+  assert.match(out.error.message, /n4~4/);
+  for (const args of [['--node-range', '1:4'], []]) {
+    for (const mode of [[], ['--json']]) {
+      const r = cli(['capacity', GATEWAY, '--find', 'nodes', ...args, ...PASS, ...EV, ...mode]);
+      assert.equal(r.status, 2, [...args, ...mode].join(' ') + '\n' + r.stdout);
+      assert.equal(r.stdout, '', 'no result measured without the event');
+      assert.match(r.stderr, /n4~4/);
+    }
+  }
+  // When the search ran some sizes with the node and some without, the warning names the sizes that ran without it.
+  const some = answer(cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '3:4', ...CAP_FAIL, ...EV, ...AGENT]));
+  assert.equal(some.status, 'failed');
+  const w = some.warnings.filter((x) => x.includes('n4~4'));
+  assert.equal(w.length, 1, some.warnings.join('\n'));
+  assert.match(w[0], /\b3\b/, 'names the size that ran without the event');
+  assert.doesNotMatch(w[0], /from 3 to 4/, 'size 4 ran with the event');
+});
+
+test('an --event error lists only nodes that some evaluated scenario has', () => {
+  const one = cli(['capacity', GATEWAY, '--find', 'nodes', '--node-range', '1:1', ...CAP_FAIL, ...NOPE, ...AGENT]), out = answer(one);
+  assert.equal(one.status, 2);
+  assert.match(out.error.message, /Available: .*"LLM-1"/, out.error.message);
+  assert.doesNotMatch(out.error.message, /LLM-2|LLM-3/, 'a one-node pool has only LLM-1');
+  const b = answer(cli(['compare', GATEWAY, '--set-b', 'pool:@llm=4', ...NOPE, ...SHORT, ...AGENT]));
+  assert.match(b.error.message, /"LLM#4"/, 'variant B has the copy LLM#4');
+  const s = cli(['sweep', GATEWAY, '--vary', 'pool:@llm=1,4', ...NOPE, ...SHORT]);
+  assert.equal(s.status, 2);
+  assert.match(s.stderr, /"LLM#4"/, 'the four-node combination has LLM#4');
+});
+
+test('sweep checks --event targets one combination at a time', () => {
+  // 3000 combinations of pools up to 250 nodes: holding every graph at once needs far more than this heap.
+  const r = cli(['sweep', GATEWAY, '--vary', 'pool:@llm=1:250:1', '--vary', 'traffic=1:12:1', '--seeds', '1', ...NOPE], { node: ['--max-old-space-size=48'] });
+  assert.equal(r.status, 2, r.stderr.slice(-400));
+  assert.match(r.stderr, /NoSuchNode/);
+});
+
 // Scoped validated evidence: what the observations checked, and the scenario's note only for a proven, unmodified run.
 const GLM5 = path.join(repo, 'cases', 'inferencex-glm5-decode');
 const GLM5_NOTE = 'InferenceX GLM-5-FP8 on vLLM with tensor parallelism 8. Median decode time per output token at concurrency 16 only.';
