@@ -104,3 +104,18 @@ test('the checkout commands in both READMEs run as written', (t) => {
     assert.equal(answer.result.search.status, 'minimum', file);
   }
 });
+
+// The glossary describes what nodes/llm/serve.js does: maxBatchedTokens divides each step's time between prefill and
+// decode while both are running (no cap when only prefill runs), and a request larger than the whole KV pool fails at
+// once with kv_oom, while one that only lacks free room waits.
+for (const [file, chunk, kv] of [
+  ['docs/GLOSSARY.md', /^- \*\*Chunked prefill\.\*\*.*share of each step.*only prefill/m, /^- \*\*KV cache\.\*\*.*`kv_oom`.*free room waits/m],
+  ['docs/GLOSSARY.ru.md', /^- \*\*Чанковый prefill.*долю каждого шага.*только prefill/m, /^- \*\*KV-память.*`kv_oom`.*свободного места.*ждёт/m],
+]) {
+  test(`${file} describes chunked prefill as a time share and kv_oom for a request larger than the pool`, () => {
+    const text = read(file);
+    assert.match(text, chunk);
+    assert.doesNotMatch(text, /at most `maxBatchedTokens` tokens per step|не больше `maxBatchedTokens` токенов за шаг/, 'not a hard cap per step');
+    assert.match(text, kv);
+  });
+}
