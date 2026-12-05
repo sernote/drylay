@@ -844,7 +844,7 @@ function cmdShare(pos, opt) {
 
 // What each event action does, for the scenario format; the node types it changes come from the catalog (eventTypes)
 const EVENT_DOES = {
-  kill: msg("takes the node down. Its requests in flight fail, and a client stops sending traffic"),
+  kill: msg("takes the node down, and the requests it is serving fail. A client stops sending new requests; requests it already sent may still finish"),
   restore: msg("brings a killed node back. An LLM node loads its model again for its warmup time"),
   slow: msg("runs the node at one-third speed"),
   unslow: msg("returns a slowed node to normal speed"),

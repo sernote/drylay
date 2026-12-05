@@ -1627,6 +1627,7 @@ test('schema documents every events[] action with its effect and the node types 
   const item = (action) => { const l = lines.find((x) => x.startsWith('  - `' + action + '`')); assert.ok(l, `no line for ${action}`); return l; };
   for (const a of ['kill', 'restore', 'slow', 'unslow', 'flush', 'spike', 'bust', 'unbust', 'bloat', 'unbloat']) item(a);
   assert.match(item('kill'), /any node/);
+  assert.match(item('kill'), /stops sending new requests.*already sent may still finish/, 'a stopped client does not cancel what it sent');
   assert.match(item('flush'), /`llm`, `api`\)/);
   assert.doesNotMatch(item('flush'), /`cache`/, 'a response cache has no flush action');
   assert.match(item('slow'), /`cache`/);
@@ -1636,5 +1637,5 @@ test('schema documents every events[] action with its effect and the node types 
   assert.match(item('spike'), /trace/);
   for (const a of ['bust', 'unbust', 'bloat', 'unbloat']) assert.match(item(a), /\(`source`\)/, a);
   const ru = cli(['schema'], { lang: 'ru' }).stdout;
-  assert.ok(ru.split('\n').some((l) => l.startsWith('  - `kill`') && /любой узел/.test(l)), 'the Russian schema lists the actions too');
+  assert.ok(ru.split('\n').some((l) => l.startsWith('  - `kill`') && /любой узел/.test(l) && /уже отправленные .*могут завершиться/.test(l)), 'the Russian schema lists the actions too');
 });

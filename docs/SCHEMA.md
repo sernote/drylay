@@ -9,7 +9,7 @@ A scenario is a JSON object with `{ dir, cfg, events?, nodes, edges }`. Both the
 - `nodes[]`: `{ id, type, name, x, y, p }`. A source can specify a `trace` file path (CLI) or an embedded array of requests (CLI and browser).
 - `edges[]`: `{ from, to }`, using node IDs. The loader drops cycles, calls to sources, and calls from LLM nodes or external APIs.
 - `events[]`: `{ t, do, node, sec? }`. Schedule failures with `t` in seconds from the start of measurement and `node` as a name or ID. An action on a node type outside its list changes nothing and is reported as a warning. Actions:
-  - `kill` (any node): takes the node down. Its requests in flight fail, and a client stops sending traffic.
+  - `kill` (any node): takes the node down, and the requests it is serving fail. A client stops sending new requests; requests it already sent may still finish.
   - `restore` (any node): brings a killed node back. An LLM node loads its model again for its warmup time.
   - `slow` (`gateway`, `classifier`, `agent`, `service`, `llm`, `api`, `embedder`, `reranker`, `vectordb`, `cache`, `guardrails`, `tools`): runs the node at one-third speed.
   - `unslow` (`gateway`, `classifier`, `agent`, `service`, `llm`, `api`, `embedder`, `reranker`, `vectordb`, `cache`, `guardrails`, `tools`): returns a slowed node to normal speed.

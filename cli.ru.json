@@ -582,7 +582,7 @@
   "Replica-window loads were checked as well.": "Загрузка реплик по окнам тоже сверена.",
   "Replica-window loads were checked against observations. No aggregate metrics were compared.": "С фактом сверена загрузка реплик по окнам. Агрегированные метрики не сверялись.",
   "Pool {0} mixes nodes with different types or parameters. Differing from {2}: {1}. Growing the pool adds copies of {2}; shrinking it keeps the first nodes in scenario order.": "Пул {0} смешивает узлы разных типов или с разными параметрами. Отличаются от {2}: {1}. При росте пула добавляются копии {2}, при уменьшении остаются первые узлы в порядке сценария.",
-  "takes the node down. Its requests in flight fail, and a client stops sending traffic": "выключает узел: запросы в работе обрываются, клиент перестаёт слать трафик",
+  "takes the node down, and the requests it is serving fail. A client stops sending new requests; requests it already sent may still finish": "выключает узел: запросы, которые он обрабатывает, обрываются. Клиент перестаёт слать новые запросы, а уже отправленные им запросы могут завершиться",
   "brings a killed node back. An LLM node loads its model again for its warmup time": "поднимает выключенный узел; LLM-нода заново грузит модель за время прогрева",
   "runs the node at one-third speed": "замедляет узел втрое",
   "returns a slowed node to normal speed": "возвращает замедленному узлу обычную скорость",
