@@ -115,7 +115,7 @@ class Simulator {
         active: [], bq: [], nBatch: 0, cache: new Map(), cacheUsed: 0,
         cPrompt: 0, cCached: 0, sPrompt: 0, sCached: 0, cTok: 0, tokRate: 0,
         asleep: false, waking: false, idleFor: 0,
-        cost: 0, paidT: 0, slotT: 0, preT: 0, kvT: 0, dSlot: 0, dPre: 0, dKv: 0, eSlot: 0, ePre: 0, eKv: 0,
+        cost: 0, paidT: 0, slotT: 0, busyAt: null, preT: 0, kvT: 0, dSlot: 0, dPre: 0, dKv: 0, eSlot: 0, ePre: 0, eKv: 0,
         nCalls: 0, tIn: 0, tCached: 0, tOut: 0, nIn: 0, nErr: 0, ti: 0,
         spikeUntil: 0, bust: false, bloat: false,
         cHit: 0, cLook: 0, sHit: 0, sLook: 0,
@@ -350,7 +350,7 @@ class Simulator {
     this.t0 = this.t;
     this.tot = { arr: 0, ok: 0, fail: 0, bArr: 0, bOk: 0, bFail: 0, bWait: 0, errs: {} };
     this.resT = { a: [], n: 0 }; this.resE = { a: [], n: 0 }; this.resP = { a: [], n: 0 }; this.ring = []; this.peak = null;
-    for (const r of this.rt.values()) r.cost = r.paidT = r.slotT = r.preT = r.kvT = r.nCalls = r.tIn = r.tCached = r.tOut = r.nIn = r.nErr = r.nShed = 0;
+    for (const r of this.rt.values()) { r.cost = r.paidT = r.slotT = r.preT = r.kvT = r.nCalls = r.tIn = r.tCached = r.tOut = r.nIn = r.nErr = r.nShed = 0; r.busyAt = this.t; }
   }
   nodeReport() {                           // итоги прогона по каждому узлу
     const T = Math.max(1e-9, this.t - this.t0);
@@ -372,9 +372,10 @@ class Simulator {
   rec(m, id, a) { this.script.push({ t: this.t, m, id, a }); }
   kill(id) {
     const n = this.node(id); if (!n) return; const r = this.R(id); this.rec('kill', id);
-    r.down = true; r.epoch++; r.inflight = 0; r.busy = 0; r.nBatch = 0; r.asleep = false; r.waking = false;
+    r.down = true; r.epoch++; r.inflight = 0; r.nBatch = 0; r.asleep = false; r.waking = false;
     const type = this.registry.get(n.type);
-    if (type && type.onKill) type.onKill(this.ctx, n, r);   // до очистки работ: внешний API учитывает выход по момент падения, не дальше
+    if (type && type.onKill) type.onKill(this.ctx, n, r);   // до очистки работ: внешний API и сервисы учитывают занятость по момент падения
+    r.busy = 0;
     const jobs = r.active.concat(r.queue, r.bq, r.gen); r.active = []; r.queue = []; r.bq = []; r.gen = [];
     r.cache.clear(); r.cacheUsed = 0; r.bucket = null; r.loadingUntil = 0; r.sPrompt = r.sCached = r.cPrompt = r.cCached = 0;
     for (const j of jobs) j.fin(false, 'down');

@@ -1174,6 +1174,25 @@ test('a saturated service reports its utilization without joining the LLM pool o
   assert.equal(sim.summary(75, true).even, null);
 });
 
+// Sub-step services (e.g. 5 ms default) start and finish between 10 ms step boundaries, so sampling state.busy only on
+// step ticks would undercount them; occupancy must integrate across timer boundaries and respect resetStats and kill.
+test('a sub-step service accounts occupancy between timer events and across resetStats and kill', () => {
+  const short = new Sim(graph([N('c', 'source', { rps: 10, prompt: 100, out: 20, timeout: 60 }), N('s', 'service', { conc: 1, ms: 5 }, 10)], [['c', 's']]), 1);
+  steps(short, 10000);
+  const shortLoad = short.nodeReport().find((r) => r.id === 's').load;
+  assert.ok(shortLoad > 0.035 && shortLoad < 0.065, `10 rps × 5 ms on 1 slot should be ~5 %, got ${shortLoad}`);
+  // resetStats and kill boundaries: 500 ms occupied before resetStats is excluded; 300 ms occupied before kill counts.
+  const sim = new Sim(graph([N('s', 'service', { conc: 1, ms: 800 })], []), 1);
+  sim.call('s', ingressReq(0), () => {});
+  steps(sim, 50);                          // 0.5 s elapsed; job runs until 0.801 s
+  sim.resetStats();
+  steps(sim, 20);                          // 0.2 s into window, job still active
+  sim.kill('s');                           // killed at 0.7 s: 0.2 s of post-reset busy time
+  steps(sim, 30);                          // 0.3 s idle after kill
+  const row = sim.nodeReport().find((r) => r.id === 's');
+  assert.ok(Math.abs(row.load - 0.4) < 0.02, `expected ~0.2 s / 0.5 s = 0.40 load across reset and kill, got ${row.load}`);
+});
+
 // Before the type answered routeInfo at all, an external API looked like room for 1000 requests that is never full,
 // so a router without burst never counted its limit. It now answers the limit as its capacity and goes quiet once the
 // token bucket is empty, and a router that weighs load spreads requests over the exits that have room.

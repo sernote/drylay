@@ -23,15 +23,30 @@ function pump(node, state) {
   }
 }
 
+// Integrates slot occupancy over the exact interval since the previous state transition or step, so requests that
+// start and finish between 10 ms step boundaries (e.g. 5 ms services) are accounted accurately.
+function flush(ctx, node, state) {
+  const now = ctx.now();
+  if (state.busyAt == null) { state.busyAt = now; return; }
+  const dt = now - state.busyAt;
+  if (dt > 0) {
+    state.paidT += dt;
+    if (state.busy > 0) state.slotT += Math.min(1, state.busy / Math.max(1, node.p.conc)) * dt;
+    state.busyAt = now;
+  }
+}
+
 function behavior(definition) {
   const afterService = definition.afterService;
   if (afterService !== undefined && typeof afterService !== 'function') throw new Error('afterService must be a function');
   function onRequest(ctx, node, state, req, finish) {
     const p = node.p, epoch = state.epoch;
     const start = () => {
+      flush(ctx, node, state);
       state.busy++;
       ctx.after(p.ms / 1000 * ctx.lognormal(0.4) * ctx.slowFactor(state), () => {
         if (state.epoch !== epoch) return finish(false, 'down');
+        flush(ctx, node, state);
         state.busy--; pump(node, state);
         if (afterService) {
           const error = afterService(ctx, node, state, req);
@@ -44,16 +59,12 @@ function behavior(definition) {
     else if (state.queue.length < p.queueMax || purge(state, 'queue') < p.queueMax) state.queue.push({ req, start, fin: finish });
     else finish(false, 'queue_full');
   }
-  return { onRequest, onStep, routeInfo, report };
+  return { onRequest, onStep, onKill, routeInfo, report };
 }
 
-// The time the node is accounted for, and the share of its slots that were busy over it. The core bills a service
-// its hourly cost on every step, down or not, so the denominator is the whole run and paidT ends up equal to the
-// run's T. resetStats() zeroes both, so the counters measure the window after the warmup, as the LLM's do.
-function onStep(ctx, node, state, dt) {
-  state.paidT += dt;
-  if (state.busy > 0) state.slotT += Math.min(1, state.busy / Math.max(1, node.p.conc)) * dt;
-}
+// Advances paidT and slotT to the step end, and records occupancy up to the kill moment before core zeroes state.busy.
+function onStep(ctx, node, state) { flush(ctx, node, state); }
+function onKill(ctx, node, state) { flush(ctx, node, state); }
 
 // What a router weighs: conc slots, saturated once the busy slots and the requests in transit fill them. A service
 // keeps its running work in state.busy, so the demand of the autoscaler counts the busy slots, the queue and the
@@ -69,6 +80,7 @@ function routeInfo(ctx, node, state) {
 // The service's share of the run's reports: its load alone. A service is not part of the LLM pool, so it reports no
 // pool, no tokens and no prices, and the pool totals of summary() stay untouched.
 function report(ctx, node, state) {
+  flush(ctx, node, state);
   if (!(state.paidT > 0)) return null;
   const slot = state.slotT / state.paidT;
   return { load: { v: slot, slot, pre: null, by: 'slot' } };
