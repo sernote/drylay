@@ -834,12 +834,11 @@ function cmdShare(pos, opt) {
   const notes = [...warn];
   for (const t of made.traceFiles) notes.push(msg("Client \"{0}\" replays the trace file {1}. The link carries only its path, so the browser cannot replay it. To share the requests, embed them in the scenario as a trace array.", t.node.name, t.path));
   if (made.embedded) notes.push(msg("The link carries {0} embedded trace requests. Anyone with the link can read them.", made.embedded));
-  if (made.href.length > 8000) notes.push(msg("If a chat cuts off this link, send the JSON file instead."));
-  for (const n of notes) console.error(n);
   // A link made in Russian opens the editor in Russian; English is the default and needs no query. --base has none.
-  if (locale.lang !== 'ru') return made.href;
   const url = new URL(made.href);
-  url.searchParams.set('lang', 'ru');
+  if (locale.lang === 'ru') url.searchParams.set('lang', 'ru');
+  if (url.href.length > 8000) notes.push(msg("If a chat cuts off this link, send the JSON file instead."));
+  for (const n of notes) console.error(n);
   return url.href;
 }
 

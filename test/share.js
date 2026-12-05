@@ -236,3 +236,28 @@ test('share reports a missing file, a missing argument, a node type this build l
   assert.equal(agent.status, 2);
   assert.equal(JSON.parse(agent.stdout).error.code, 'unsupported_format');
 });
+
+// The chat warning judges the link as printed: a Russian link adds ?lang=ru, which can carry it past 8000 characters.
+test('share warns about a long link by the length of the link it prints, ?lang=ru included', () => {
+  const dir = temp(), g = JSON.parse(fs.readFileSync(path.join(repo, 'scenarios', 'gateway.json'), 'utf8'));
+  const CHAT = { en: 'If a chat cuts off this link, send the JSON file instead.', ru: require('../cli.ru.json')['If a chat cuts off this link, send the JSON file instead.'] };
+  // Embedded rows of pseudo-random sizes lengthen the link by about ten characters each, the client's name by about one
+  // per two characters up to its length limit: together they reach any English length.
+  let x = 7; const next = () => (x = (x * 1103515245 + 12345) % 2147483648);
+  const rows = Array.from({ length: 1000 }, (_, i) => ({ t: i / 4, prompt: 100 + next() % 5000, out: 10 + next() % 900 }));
+  let pad = '', h = 'drylay';
+  while (pad.length < 400) { h = require('node:crypto').createHash('sha256').update(h).digest('hex'); pad += h; }
+  const at = (n, name) => { g.nodes[0].trace = rows.slice(0, n); g.nodes[0].name = 'Client ' + pad.slice(0, name); const file = writeJSON(dir, 'long.json', g); const r = cliShare([file]); return { file, r, length: r.stdout.trim().length }; };
+  const target = (len) => len > 8000 - '?lang=ru'.length && len <= 8000;
+  let lo = 0, hi = rows.length;   // the most rows whose English link stays under the window
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (at(mid, 0).length <= 8000 - '?lang=ru'.length) lo = mid; else hi = mid; }
+  let found = null;
+  for (let name = 0; name <= pad.length && !found; name++) { const p = at(lo, name); if (target(p.length)) found = p; else if (p.length > 8000) break; }
+  assert.ok(found, 'a scenario whose English link has 7993 to 8000 characters');
+  assert.equal(found.r.status, 0, found.r.stderr);
+  assert.ok(!found.r.stderr.includes(CHAT.en), 'the English link is short enough');
+  const ru = cliShare([found.file], { lang: 'ru' });
+  assert.equal(ru.status, 0, ru.stderr);
+  assert.ok(ru.stdout.trim().length > 8000, `Russian link of ${ru.stdout.trim().length} characters`);
+  assert.ok(ru.stderr.includes(CHAT.ru), 'the Russian link is longer than 8000 characters, so it warns');
+});
