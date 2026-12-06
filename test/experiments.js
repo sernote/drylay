@@ -61,11 +61,17 @@ test('a metric that leaves zero is a change: no relative delta, but a direction 
   assert.deepEqual(compareMetric('ttft95', ttft([0, 0, 0]), ttft([0.5, 0, 1]), 3), { a: 0, b: 0.5, delta: null, sameSign: 2, pairs: 3, seeds: 3, status: 'mixed', direction: 'worse' });
 });
 
-test('a small shift the paired seeds do not hold apart from their spread is unchanged; a steady one stays consistent', () => {
+test('a small shift the paired seeds do not hold apart from their spread is unconfirmed; a steady one stays consistent', () => {
   const side = (v) => ({ mean: { tpot95: v.reduce((a, b) => a + b, 0) / v.length }, runs: v.map((x) => ({ s: { tpot95: x } })) });
   // rag.json with Reranker.conc=1, seeds 7–9: TPOT p95 +0.9 % with per-seed differences 0.14, 0.66, 0.44 (t = 2.8).
   const jitter = compareMetric('tpot95', side([40.0, 44.0, 48.0]), side([40.142, 44.658, 48.44]), 3);
-  assert.deepEqual([jitter.status, jitter.direction, jitter.sameSign], ['unchanged', null, 3]);
+  assert.deepEqual([jitter.status, jitter.direction, jitter.sameSign], ['unconfirmed', null, 3]);
+  // Under 0.5 % stays unchanged, whatever the spread.
+  assert.deepEqual([compareMetric('tpot95', side([40, 44, 48]), side([40.1, 44.1, 48.1]), 3).status], ['unchanged']);
+  // Two seeds: a 2.6 % drop that a paired test cannot hold apart is unconfirmed, not unchanged; 100 → 97 % over five too.
+  const ok = (v) => ({ mean: { okShare: v.reduce((a, b) => a + b, 0) / v.length }, runs: v.map((x) => ({ s: { okShare: x } })) });
+  assert.deepEqual([compareMetric('okShare', ok([1, 0.9992]), ok([0.99, 0.9562]), 2)].map((m) => [m.status, m.direction, m.sameSign]), [['unconfirmed', null, 2]]);
+  assert.equal(compareMetric('okShare', ok([1, 1, 1, 1, 1]), ok([0.99, 0.95, 1, 0.98, 0.93]), 5).status, 'unconfirmed');
   // Every seed moves by the same 0.5: a steady shift even under a large spread.
   const steady = compareMetric('tpot95', side([20, 22, 24]), side([20.5, 22.5, 24.5]), 3);
   assert.deepEqual([steady.status, steady.direction], ['consistent', 'worse']);
@@ -73,9 +79,9 @@ test('a small shift the paired seeds do not hold apart from their spread is unch
   assert.equal(compareMetric('tpot95', side([10, 20, 30]), side([12, 21, 36]), 3).status, 'consistent');
 });
 
-test('compare of rag.json with a single-slot reranker: TPOT p95 jitter is unchanged, the TTFT p95 shift stays', () => {
+test('compare of rag.json with a single-slot reranker: TPOT p95 jitter is unconfirmed, the TTFT p95 shift stays', () => {
   const g = scenario('rag.json'), r = compare(g, withSets(g, ['Reranker.conc=1']), { duration: null, warmup: null, seed: 7, seeds: 3, events: [] }, []);
-  assert.deepEqual([r.metrics.tpot95.status, r.metrics.tpot95.direction], ['unchanged', null]);
+  assert.deepEqual([r.metrics.tpot95.status, r.metrics.tpot95.direction], ['unconfirmed', null]);
   assert.deepEqual([r.metrics.ttft95.status, r.metrics.ttft95.direction], ['consistent', 'better']);
 });
 

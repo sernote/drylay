@@ -16,10 +16,10 @@ function heldApart(diffs) {
 // One metric of two runSeeds results. A missing value (TPOT without suitable answers is null) is not zero. The
 // difference compares the means; stability and direction need both sides on every seed. From a zero A the relative
 // difference is undefined (delta null), but the change still has a direction.
-//   status     'no data', 'partial' (sameSign of pairs comparable seeds), 'unchanged' (no change, under 0.5 %, or under
-//              5 % with per-seed differences that a paired t-test does not hold apart from their spread),
-//              'consistent' (every seed moves the same way) or 'mixed'
-//   direction  'better', 'worse' or null when unchanged, partial or the metric has no better direction
+//   status     'no data', 'partial' (sameSign of pairs comparable seeds), 'unchanged' (no change or under 0.5 %),
+//              'unconfirmed' (under 5 % with per-seed differences that a paired t-test does not hold apart from their
+//              spread), 'consistent' (every seed moves the same way) or 'mixed'
+//   direction  'better', 'worse' or null when unchanged, unconfirmed, partial or the metric has no better direction
 function compareMetric(k, a, b, seeds) {
   const A = a.mean[k], B = b.mean[k];
   if (!num(A) || !num(B)) return { a: A, b: B, delta: null, sameSign: null, pairs: 0, seeds, status: 'no data', direction: null };
@@ -31,9 +31,9 @@ function compareMetric(k, a, b, seeds) {
   }
   const pairs = diffs.length, better = getMetric(k).better;
   if (pairs < seeds) return { a: A, b: B, delta: d, sameSign: same, pairs, seeds, status: 'partial', direction: null };
-  const flat = d == null ? B === A : Math.abs(d) < 0.005 || (Math.abs(d) < 0.05 && seeds > 1 && !heldApart(diffs));
-  const status = flat ? 'unchanged' : same === seeds ? 'consistent' : 'mixed';
-  const direction = flat || !better ? null : (sg < 0) === (better === 'low') ? 'better' : 'worse';
+  const flat = d == null ? B === A : Math.abs(d) < 0.005, noise = !flat && d != null && Math.abs(d) < 0.05 && seeds > 1 && !heldApart(diffs);
+  const status = flat ? 'unchanged' : noise ? 'unconfirmed' : same === seeds ? 'consistent' : 'mixed';
+  const direction = flat || noise || !better ? null : (sg < 0) === (better === 'low') ? 'better' : 'worse';
   return { a: A, b: B, delta: d, sameSign: same, pairs, seeds, status, direction };
 }
 

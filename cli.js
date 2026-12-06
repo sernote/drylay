@@ -371,7 +371,7 @@ const num = (x) => x != null && isFinite(x);
 function wordComparison(m) {
   const out = { a: m.a, b: m.b, delta: m.delta, sameSign: m.sameSign, pairs: m.pairs };
   const verdict = m.status === 'no data' ? msg("no data") : m.status === 'partial' ? msg("partial data, {0}/{1} comparable pairs out of {2}", m.sameSign, m.pairs, m.seeds)
-    : m.status === 'unchanged' ? msg("unchanged") : m.status === 'consistent' ? msg("consistent, {0}/{1}", m.sameSign, m.seeds) : msg("mixed, {0}/{1}", m.sameSign, m.seeds);
+    : m.status === 'unchanged' ? msg("unchanged") : m.status === 'unconfirmed' ? msg("unconfirmed, {0}/{1}", m.sameSign, m.seeds) : m.status === 'consistent' ? msg("consistent, {0}/{1}", m.sameSign, m.seeds) : msg("mixed, {0}/{1}", m.sameSign, m.seeds);
   return { ...out, verdict, direction: m.direction === 'better' ? msg("better") : m.direction === 'worse' ? msg("worse") : '', ...('aAtLeast' in m ? { aAtLeast: m.aAtLeast, bAtLeast: m.bAtLeast } : {}) };
 }
 const compareMetric = (k, a, b, seeds) => wordComparison(X.compare.compareMetric(k, a, b, seeds));

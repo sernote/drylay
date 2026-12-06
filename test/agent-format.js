@@ -555,6 +555,17 @@ test('compare from a zero cache hit prints the change with a direction, not unch
   assert.deepEqual([hit.delta, hit.direction, hit.consistency.status], [null, 'better', 'consistent']);
 });
 
+test('compare names a nonzero shift that two seeds cannot confirm unconfirmed, beside the failed SLO, in both languages and agent-v1', () => {
+  const args = ['compare', GATEWAY, '--set-b', 'traffic=1.2', '--seeds', '2', '--slo', 'okShare>=99.5'];
+  const text = cli(args).stdout, row = text.split('\n').find((l) => /^\| Successful, %/.test(l));
+  assert.match(row, /^\| Successful, % \| 99\.96 \| 97\.31 \| -2\.6 % \| — \| unconfirmed, 2\/2 \|$/, row);
+  assert.match(text, /^SLO for B: failed — Successful, %: 97\.31/m);
+  assert.match(text, /queue full — 257/);
+  assert.match(cli(args, { lang: 'ru' }).stdout, /\| не подтверждено, 2\/2 \|/);
+  const ok = answer(cli([...args, ...AGENT])).result.metrics.okShare;
+  assert.deepEqual([ok.direction, ok.consistency.status, ok.consistency.sameSign], [null, 'unconfirmed', 2]);
+});
+
 // ---------- inputs, traces and privacy ----------
 
 // The bundled replay scenario beside a synthetic three-row trace whose rows carry a private session value.
