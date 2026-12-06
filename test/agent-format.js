@@ -44,6 +44,21 @@ test('run answers with one versioned JSON: assumed evidence, the 891 requests of
   assert.deepEqual(fs.readdirSync(dir), [file], 'the call writes nothing');
 });
 
+test('run reports break-even against the external API as the mean over seeds, and null without one', () => {
+  const day = path.join(repo, 'scenarios', 'day.json'), args = ['run', day, '--duration', '60', '--seed', '1', '--seeds', '2'];
+  const per = JSON.parse(cli([...args, '--json']).stdout).runs.map((x) => x.even);
+  const even = answer(cli([...args, ...AGENT])).result.even, mean = (k) => (per[0][k] + per[1][k]) / 2;
+  assert.deepEqual(Object.keys(even), ['u', 'apiCall', 'ownCall', 'apiName', 'nApi']);
+  assert.deepEqual([even.u, even.apiCall, even.ownCall, even.apiName, even.nApi], [mean('u'), mean('apiCall'), mean('ownCall'), 'External API', 1]);
+  const line = cli(args).stdout.split('\n').filter((l) => /^Break-even/.test(l));
+  assert.equal(line.length, 1);
+  assert.match(line[0], /^Break-even, mean over seeds: the LLM pool costs less than "External API" above 25\.8 % utilization\. A call costs \$0\.00171 on the pool and \$0\.00135 through the API\.$/, line[0]);
+  assert.match(cli(args, { lang: 'ru' }).stdout, /\nБезубыточность, среднее по seed: свои LLM-ноды дешевле «External API», когда пул загружен больше чем на 25\.8 %\./);
+  const none = answer(cli(['run', GATEWAY, ...SHORT, ...AGENT]));
+  assert.equal(none.result.even, null);
+  assert.doesNotMatch(cli(['run', GATEWAY, ...SHORT]).stdout, /Break-even/);
+});
+
 test('an unknown parameter and an unknown command are different machine errors with exit code 2', () => {
   const field = cli(['run', GATEWAY, ...SHORT, '--set', '@llm.noSuchField=1', ...AGENT]), f = answer(field);
   assert.equal(field.status, 2);
@@ -158,7 +173,7 @@ test('the catalog lists capacity among the commands that answer in agent-v1, wit
   assert.deepEqual(capacity.agent.result, ['find', 'pool', 'traffic', 'current', 'baseRps', 'seeds', 'conditions', 'search', 'budget', 'tested']);
   const run = answer(cli(['schema', '--json', '--topic', 'command.run']));
   assert.deepEqual(run.agent.flags.map((f) => f.flag), ['--format', '--report-file'], '--node-range belongs to capacity alone');
-  assert.deepEqual(run.agent.result, ['window', 'seeds', 'metrics', 'needAtLeast', 'errors', 'nodes']);
+  assert.deepEqual(run.agent.result, ['window', 'seeds', 'metrics', 'needAtLeast', 'errors', 'nodes', 'even']);
   assert.ok(run.writes.some((w) => w.flag === '--report-file'), 'the report is a discoverable write');
   for (const id of ['compare', 'check', 'case.run']) assert.ok(answer(cli(['schema', '--json', '--topic', 'command.' + id])).agent.result.length > 0, id);
 });
@@ -513,6 +528,53 @@ test('compare of two files fingerprints each side, and an override of B is named
   assert.deepEqual(out.recipe.variants.map((x) => x.scenario), [a, b]);
   refused(cli(['compare', a, '--set-b', '@llm.noSuchField=1', ...AGENT], { cwd: dir }), 'unknown_parameter', '--set-b');
   refused(cli(['compare', a, '--set', '@llm.noSuchField=1', '--set-b', 'traffic=2', ...AGENT], { cwd: dir }), 'unknown_parameter', '--set');
+});
+
+test('compare of a replay at twice the rate runs B in its own window and says so; one window keeps the legacy JSON', () => {
+  const replay = path.join(repo, 'scenarios', 'replay.json'), args = [replay, '--set-b', 'traffic=2', '--seed', '1', '--seeds', '1'];
+  const out = answer(cli(['compare', ...args, ...AGENT]));
+  assert.deepEqual(out.recipe.variants.map((x) => [x.id, x.duration, x.warmup]), [['a', 731, 0], ['b', 381, 0]]);
+  assert.deepEqual(out.result.window, { duration: 731, warmup: 0, unit: 's' }, 'the window of A; the recipe has both');
+  const json = JSON.parse(cli(['compare', ...args, '--json']).stdout);
+  assert.deepEqual([json.duration, json.warmup, json.windows], [731, 0, { a: { duration: 731, warmup: 0 }, b: { duration: 381, warmup: 0 } }]);
+  const text = cli(['compare', ...args]).stdout;
+  assert.match(text, /Each variant ran in its own window: A 731 s after 0 s of warmup, B 381 s after 0 s of warmup\./, text);
+  const ru = cli(['compare', ...args], { lang: 'ru' }).stdout;
+  assert.match(ru, /Каждый вариант прогнан в своём окне: A 731 с после прогрева 0 с, B 381 с после прогрева 0 с\./, ru);
+  // The same duration with another warmup is another window too.
+  assert.match(cli(['compare', GATEWAY, replay, '--duration', '100', '--seed', '1', '--seeds', '1']).stdout, /Each variant ran in its own window: A 100 s after 60 s of warmup, B 100 s after 0 s of warmup\./);
+  // An event after B has ended runs in A only, and the report says so; swapped order warns about B only; past both warns neither runs.
+  const late = 'Event at 500 s falls after variant B ends (381 s) and only runs in A.';
+  assert.ok(cli(['compare', ...args, '--event', '500:kill:LLM-1']).stdout.includes('> ' + late));
+  assert.deepEqual(JSON.parse(cli(['compare', ...args, '--event', '500:kill:LLM-1', '--json']).stdout).warnings, [late]);
+  assert.deepEqual(JSON.parse(cli(['compare', replay, GATEWAY, '--set', 'traffic=2', '--seed', '1', '--seeds', '1', '--event', '500:kill:LLM-1', '--json']).stdout).warnings,
+    ['Event at 500 s falls after variant A ends (381 s) and only runs in B.']);
+  assert.deepEqual(JSON.parse(cli(['compare', GATEWAY, replay, '--set-b', 'traffic=2', '--seed', '1', '--seeds', '1', '--event', '630:kill:LLM-1', '--json']).stdout).warnings,
+    ['Event at 630 s falls after both variants end (A: 600 s, B: 381 s) and does not run.']);
+  assert.equal('warnings' in JSON.parse(cli(['compare', ...args, '--event', '300:kill:LLM-1', '--json']).stdout), false, 'an event inside both windows');
+
+  const one = cli(['compare', GATEWAY, '--set-b', 'traffic=2', ...SHORT, '--json']), j = JSON.parse(one.stdout);
+  assert.equal('windows' in j, false, 'the same window keeps the legacy keys');
+  assert.doesNotMatch(cli(['compare', GATEWAY, '--set-b', 'traffic=2', ...SHORT]).stdout, /own window/);
+});
+
+test('compare from a zero cache hit prints the change with a direction, not unchanged', () => {
+  const args = ['compare', GATEWAY, '--set', '@source.sharedPct=0', '--set-b', '@source.sharedPct=70', '--duration', '120', '--warmup', '0', '--seed', '1', '--seeds', '2'];
+  const row = cli(args).stdout.split('\n').find((l) => /^\| Prompt served from cache/.test(l));
+  assert.match(row, /^\| Prompt served from cache, % \| 0\.0 \| [1-9]\d\.\d \| — \| better \| consistent, 2\/2 \|$/, row);
+  const hit = answer(cli([...args, ...AGENT])).result.metrics.hit;
+  assert.deepEqual([hit.delta, hit.direction, hit.consistency.status], [null, 'better', 'consistent']);
+});
+
+test('compare names a nonzero shift that two seeds cannot confirm unconfirmed, beside the failed SLO, in both languages and agent-v1', () => {
+  const args = ['compare', GATEWAY, '--set-b', 'traffic=1.2', '--seeds', '2', '--slo', 'okShare>=99.5'];
+  const text = cli(args).stdout, row = text.split('\n').find((l) => /^\| Successful, %/.test(l));
+  assert.match(row, /^\| Successful, % \| 99\.96 \| 97\.31 \| -2\.6 % \| — \| unconfirmed, 2\/2 \|$/, row);
+  assert.match(text, /^SLO for B: failed — Successful, %: 97\.31/m);
+  assert.match(text, /queue full — 257/);
+  assert.match(cli(args, { lang: 'ru' }).stdout, /\| не подтверждено, 2\/2 \|/);
+  const ok = answer(cli([...args, ...AGENT])).result.metrics.okShare;
+  assert.deepEqual([ok.direction, ok.consistency.status, ok.consistency.sameSign], [null, 'unconfirmed', 2]);
 });
 
 // ---------- inputs, traces and privacy ----------
@@ -1593,7 +1655,7 @@ const modeOf = (binds) => { const seen = binds.filter((b) => b != null); if (!se
 
 test('run --format agent-v1 lists every node in graph order with its id, name, type, mean load and modal bottleneck', () => {
   const out = answer(cli(['run', GATEWAY, ...SHORT, ...AGENT])), g = JSON.parse(fs.readFileSync(GATEWAY, 'utf8'));
-  assert.deepEqual(Object.keys(out.result), ['window', 'seeds', 'metrics', 'needAtLeast', 'errors', 'nodes']);
+  assert.deepEqual(Object.keys(out.result), ['window', 'seeds', 'metrics', 'needAtLeast', 'errors', 'nodes', 'even']);
   assert.deepEqual(out.result.nodes.map((n) => [n.id, n.type]), g.nodes.map((n) => [n.id, n.type]));
   for (const n of out.result.nodes) assert.deepEqual(Object.keys(n), ['id', 'name', 'type', 'load', 'bind'], n.id);
   const detail = JSON.parse(cli(['run', GATEWAY, ...SHORT, '--json']).stdout).nodes;

@@ -14,8 +14,12 @@ const buttons = (page) => page.evaluate(() => ['#undo', '#redo'].map((s) => { co
 // The page writes the keys of its platform: ⌘ on a Mac, Ctrl elsewhere.
 const isMac = (page) => page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
 const names = (page) => page.evaluate(() => window.__drylay.G.nodes.map((n) => n.name));
-// The node names of two built-in templates in each language.
+// The node names of built-in templates in each language.
 const NAMES = {
+  platform: {
+    en: ['Product teams', 'Assistant', 'API gateway', 'Agent', 'Tools', 'Router', 'LLM-1', 'LLM-2', 'External API'],
+    ru: ['Продуктовые команды', 'Ассистент', 'AI-шлюз', 'Агент', 'Инструменты', 'Роутер', 'LLM-1', 'LLM-2', 'Внешний API'],
+  },
   gateway: {
     en: ['Product teams', 'LLM gateway', 'Router', 'LLM-1', 'LLM-2', 'LLM-3'],
     ru: ['Продуктовые команды', 'LLM-шлюз', 'Роутер', 'LLM-1', 'LLM-2', 'LLM-3'],
@@ -110,7 +114,7 @@ export const checks = [
     async run({ open }) {
       const { page } = await open();
       const router = await page.evaluate(() => window.__drylay.G.nodes.find((n) => n.type === 'router').id);
-      const llms = await page.evaluate(() => window.__drylay.G.nodes.filter((n) => n.type === 'llm').map((n) => n.id));
+      const dests = await page.evaluate((id) => window.__drylay.G.edges.filter((e) => e.from === id).map((e) => e.to), router);
       const p = () => page.evaluate((id) => { const { strategy, primary, standby, spill } = window.__drylay.G.nodes.find((n) => n.id === id).p; return { strategy, primary, standby, spill }; }, router);
       const field = (k) => page.locator(`#insp [data-k="${k}"]`);
       const undo = async () => { await blur(page); await page.keyboard.press('Control+z'); };
@@ -155,18 +159,18 @@ export const checks = [
       await redo();
       // Primary / standby takes the first two destinations in the same step; each later pick of one is its own step.
       await field('strategy').selectOption('standby');
-      const filled = { ...start, strategy: 'standby', primary: llms[0], standby: llms[1] };
+      const filled = { ...start, strategy: 'standby', primary: dests[0], standby: dests[1] };
       assert.deepEqual(await p(), filled);
-      await field('primary').selectOption(llms[1]);
-      await field('primary').selectOption(llms[2]);
+      await field('primary').selectOption(dests[1]);
+      await field('primary').selectOption(dests[2]);
       await undo();
-      assert.deepEqual(await p(), { ...filled, primary: llms[1], standby: llms[0] }, 'the swap is a step of its own');
+      assert.deepEqual(await p(), { ...filled, primary: dests[1], standby: dests[0] }, 'the swap is a step of its own');
       await undo();
       assert.deepEqual(await p(), filled);
       await undo();
       assert.deepEqual(await p(), { ...start, strategy: 'affinity' }, 'the filled destinations go with the pick that filled them');
       await redo(); await redo(); await redo();
-      assert.deepEqual(await p(), { ...filled, primary: llms[2], standby: llms[0] });
+      assert.deepEqual(await p(), { ...filled, primary: dests[2], standby: dests[0] });
     },
   },
   {
@@ -214,8 +218,8 @@ export const checks = [
     async run({ open }) {
       const { page } = await open();
       const shape = (page) => page.evaluate(() => JSON.stringify({ nodes: window.__drylay.G.nodes.map((n) => [n.id, n.type, n.x, n.y, n.p]), edges: window.__drylay.G.edges }));
-      const gatewayShape = await shape(page);
-      assert.deepEqual(await names(page), NAMES.gateway.en);
+      const startShape = await shape(page);
+      assert.deepEqual(await names(page), NAMES.platform.en);
       await page.locator('#menu summary').click();
       await page.locator('[data-tpl="rag"]').click();
       const ragShape = await shape(page);
@@ -224,8 +228,8 @@ export const checks = [
       assert.deepEqual(await names(page), NAMES.rag.ru);
       await blur(page);
       await page.keyboard.press('Control+z');
-      assert.deepEqual(await names(page), NAMES.gateway.ru, 'undo brings back the earlier template in Russian');
-      assert.equal(await shape(page), gatewayShape, 'with its data as it was');
+      assert.deepEqual(await names(page), NAMES.platform.ru, 'undo brings back the earlier template in Russian');
+      assert.equal(await shape(page), startShape, 'with its data as it was');
       await page.keyboard.press('Control+Shift+z');
       assert.deepEqual(await names(page), NAMES.rag.ru, 'redo brings back RAG in Russian');
       assert.equal(await shape(page), ragShape);
@@ -233,7 +237,7 @@ export const checks = [
       assert.deepEqual(await names(page), NAMES.rag.en, 'the next switch renames the template again');
       await blur(page);
       await page.keyboard.press('Control+z');
-      assert.deepEqual(await names(page), NAMES.gateway.en);
+      assert.deepEqual(await names(page), NAMES.platform.en);
     },
   },
   {
@@ -242,20 +246,20 @@ export const checks = [
       const { page } = await open();
       const router = await page.evaluate(() => window.__drylay.G.nodes.find((n) => n.type === 'router').id);
       await node(page, router).click();
-      await page.locator('#insp [data-name]').fill('LLM gateway');
+      await page.locator('#insp [data-name]').fill('API gateway');
       await blur(page);
-      const custom = NAMES.gateway.en.map((n) => (n === 'Router' ? 'LLM gateway' : n));
+      const custom = NAMES.platform.en.map((n) => (n === 'Router' ? 'API gateway' : n));
       assert.deepEqual(await names(page), custom);
       await page.locator('#language').click();
       assert.deepEqual(await names(page), custom, 'the edited diagram keeps every name');
       await page.keyboard.press('Control+z');
-      assert.deepEqual(await names(page), NAMES.gateway.ru, 'the untouched template before the edit is in Russian');
+      assert.deepEqual(await names(page), NAMES.platform.ru, 'the untouched template before the edit is in Russian');
       await page.keyboard.press('Control+Shift+z');
       assert.deepEqual(await names(page), custom, 'redo brings the typed names back as typed');
       await page.locator('#language').click();
       assert.deepEqual(await names(page), custom);
       await page.keyboard.press('Control+z');
-      assert.deepEqual(await names(page), NAMES.gateway.en);
+      assert.deepEqual(await names(page), NAMES.platform.en);
     },
   },
   {

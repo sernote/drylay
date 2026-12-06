@@ -115,7 +115,7 @@ function load() {
 // template. An unknown case or variant is reported and the draft opens.
 const query = new URL(location.href).searchParams;
 const caseLink = query.has('case') ? { slug: query.get('case'), variant: query.get('variant') || 'a' } : null;
-let initial = template('gateway', narrow() ? 'v' : 'h');
+let initial = template('platform', narrow() ? 'v' : 'h');
 let startMessage = '';
 // A first visit: a plain visit to an installation with no saved draft yet. The page then shows how to start, at Run. A
 // ?case= link, a #s= share link or the shared copy this tab keeps opens a prepared diagram, not a first visit.
@@ -181,7 +181,7 @@ const selected = () => sel;
 // node and an undo or redo that removes the selected node both leave this way.
 const forget = () => { sel = null; diagram.restoreView(); };
 const diagram = createGraphView({
-  session, selected, forget, select, save: () => save(true), toast, undoUntil,
+  session, selected, forget, select, save: () => save(true), toast, undoUntil, isCase: () => !!openCase,
   renderInspector: () => inspector.render(), renderLive,
 });
 const results = createResults({
@@ -196,7 +196,9 @@ const inspector = createInspector({
 // On a small screen the node drawer moves the diagram to keep the node in view; leaving the node puts the view back.
 function select(s) {
   session.sealEdit(); sel = s; diagram.markSel(); inspector.render(); renderLive(true);
-  if (s && s.kind === 'node') { if (narrow()) requestAnimationFrame(() => diagram.reveal(s.id)); } else diagram.restoreView();
+  if (s && s.kind === 'node') { if (narrow()) requestAnimationFrame(() => diagram.reveal(s.id)); }
+  else if (s && s.kind === 'stand' && narrow()) diagram.fitAboveDrawer();
+  else diagram.restoreView();
 }
 // Import or a template: a new paused run of the new diagram, one undo step, returned. The step keeps the case it
 // replaced, so an undo opens that case again; a new diagram is never a case, whatever it holds.
@@ -251,9 +253,10 @@ function openKeys() {
 let runHint = firstVisit;
 function renderRunHint() {
   const runnable = session.graph.nodes.some((n) => kindOf(n.type) === 'source') && !unresolvedTraceSources(session.graph).length;
-  const show = runHint && runnable && !session.running && session.sim.t === 0;
+  const idle = runnable && !session.running && session.sim.t === 0;
+  const show = runHint && idle;
   $('#run-hint').hidden = !show;
-  $('#run').classList.toggle('nudge', show);
+  $('#run').classList.toggle('nudge', idle);
   if (show) format.setText($('#run-hint span'), tr('Press Run or Space to start the simulation. Then select a node and try Take node down.',
     'Нажмите «Пуск» или пробел, чтобы запустить симуляцию. Потом выберите узел и нажмите «Уронить узел».'));
 }
@@ -333,7 +336,7 @@ function setRunning(v) {
   renderLive(true);
 }
 $('#run').addEventListener('click', () => setRunning(!session.running));
-$('#reset').addEventListener('click', () => { setRunning(false); session.restart(); inspector.renderChaos(); renderLive(true); });
+$('#reset').addEventListener('click', () => { setRunning(false); session.restart(); renderRunHint(); inspector.renderChaos(); renderLive(true); });
 document.querySelector('.seg').addEventListener('click', (ev) => {
   const b = ev.target.closest('button'); if (!b) return; speed = +b.dataset.sp;
   document.querySelectorAll('.seg button').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
@@ -434,7 +437,7 @@ function labelLanguageButton() {
 }
 labelLanguageButton();
 // The built-in templates, whose names follow the language while the diagram is the template exactly as the editor wrote it.
-const TEMPLATES = ['gateway', 'rag', 'agent', 'day'];
+const TEMPLATES = ['platform', 'gateway', 'rag', 'agent', 'day'];
 languageButton.addEventListener('click', () => {
   const lang = languageButton.lang;
   // Each built-in template in both directions, in the language before the switch. A diagram renamed below is one of
@@ -532,7 +535,7 @@ if (document.fonts) {
 let lastTs = 0, lastLive = 0, fitted = diagram.measured;
 function frame(ts) {
   const dt = Math.min(0.1, (ts - lastTs) / 1000 || 0); lastTs = ts;
-  if (!fitted && diagram.measured) { fitted = true; diagram.fit(); }
+  if (!fitted && diagram.measured) { fitted = true; diagram.fit(); if (sel && sel.kind === 'stand' && narrow()) diagram.fitAboveDrawer(); }
   if (session.running) session.sim.advance(dt * speed, 90);
   if (ts - lastLive > 160) { lastLive = ts; if (session.running) renderLive(false); }
   requestAnimationFrame(frame);

@@ -2,7 +2,9 @@
 
 [![CI](https://github.com/sernote/drylay/actions/workflows/ci.yml/badge.svg)](https://github.com/sernote/drylay/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/@ser_no/drylay)](https://www.npmjs.com/package/@ser_no/drylay) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Drylay simulates LLM traffic, latency, capacity and cost in your browser or terminal. It is an **infrastructure model for agents**. Give a coding agent a JSON diagram of your LLM platform and a traffic trace. It can replay the same requests through two routing policies, take a replica offline, or find the smallest pool that meets your latency target. Open the same scenario in the browser to inspect the queues and edit the model.
+**Drylay — a runnable platform model: test changes before prod.**
+
+One JSON file describes the platform. Edit it on the browser board or with a coding agent, then run the same engine in the CLI to dry-test before/after queues, latency, failures and spend. Built-in nodes start with AI platforms: gateways, routers, prefix caches, LLM pools, external APIs, multi-step agents and queued services.
 
 [Open the simulator](https://drylay.tech/) · [npm](https://www.npmjs.com/package/@ser_no/drylay) · [Русский](README.ru.md)
 
@@ -19,15 +21,13 @@ Drylay simulates LLM traffic, latency, capacity and cost in your browser or term
 - **A/B on the same traffic.** With the same seed and the same traffic settings, both variants receive requests at the same times and sizes, so a change to gateways, caches, routers, tools or model replicas is measured on identical requests across several seeds. A variant that changes the traffic itself, such as `traffic=0.5`, receives a different request stream. It runs in Node.js or a browser tab, without Python or a GPU.
 - **Evidence on every result.** A scenario is `assumed` until you fit its nodes to measurements (`calibrated`) and check it against observed traffic (`validated`). Reports carry that label.
 
-## Try a case
+## Run a dry test
 
-How much can the position of a timestamp in a prompt matter? Run this case with Node.js 18 or later.
+How much can the position of a timestamp in a prompt matter? This bundled case runs both variants on the same requests. It needs Node.js 18 or later.
 
 ```sh
-npm exec --yes --package=github:sernote/drylay -- drylay case run timestamp-in-prompt
+npx @ser_no/drylay case run timestamp-in-prompt
 ```
-
-npm still serves version 0.1.0, which prints older numbers for this case (TTFT p95 0.22 → 2.00 s). Running from GitHub, as above, or from a checkout reproduces the table below.
 
 ```text
 | Metric | A: stable prefix | B: timestamp at the start | B vs. A |
@@ -40,9 +40,35 @@ npm still serves version 0.1.0, which prints older numbers for this case (TTFT p
 
 With a stable prefix, three rented replicas serve 69.8% of prompt tokens from cache. Put a fresh timestamp first and the cache drops to 0%. Across the same five seeds, p95 time to first token rises from **0.28 s to 2.57 s**. Both variants cost $15/hour, but peak load jumps past the 75% sizing target to 97.4%, requiring at least a fourth replica. The case uses assumed node speeds and prices. [Scenario and results](cases/timestamp-in-prompt) · [Open in the simulator](https://drylay.tech/?case=timestamp-in-prompt)
 
+## Test a change on your platform
+
+Start from a template or your own JSON, then dry-test the change before you make it. Here every LLM replica's KV cache pool shrinks from 400,000 to 50,000 tokens:
+
+```sh
+npx @ser_no/drylay init gateway -o gateway.json
+npx @ser_no/drylay compare gateway.json --set-b "@llm.cacheK=50" --slo "ttft95<=1.5,okShare>=99.5"
+```
+
+```text
+| Metric | A | B | Δ | Direction | Consistency |
+| Successful, % | 99.96 | 83.70 | -16.3 % | worse | consistent, 5/5 |
+| TTFT p95, s | 1.013 | 32.765 | +3133.4 % | worse | consistent, 5/5 |
+| $ per hour | 15.00 | 15.00 | 0.0 % | — | unchanged |
+| Prompt served from cache, % | 69.1 | 51.2 | -25.9 % | worse | consistent, 5/5 |
+SLO for B: failed — TTFT p95, s: 32.765 (requires <= 1.500); Successful, %: 83.70 (requires >= 99.50).
+```
+
+The bill stays the same, but active requests now wait for KV room, node queues fill and one request in six is refused. To see where, open `gateway.json` in the [simulator](https://drylay.tech/) with **Export or import JSON** and run both versions.
+
+To size the pool instead, search for the smallest one that meets the same targets at twice the traffic:
+
+```sh
+npx @ser_no/drylay capacity gateway.json --find nodes --pool "@llm" --traffic 2 --slo "ttft95<=1.5,okShare>=99.5" --node-range 1:8 --format agent-v1
+```
+
 ## Cases
 
-Seven cases compare variants A and B with assumed parameters. Six keep the traffic, so with the same seeds both variants receive the same requests. [Stream speed](cases/stream-speed-limit) compares two traffic levels instead: half of current traffic in A, current traffic in B. The GLM-5 case runs a single variant fitted to measurements and checks it against a held-out benchmark. CI checks the claims of all eight.
+Six cases ask platform questions. Four compare variants A and B on the same requests. [Stream speed](cases/stream-speed-limit) compares two traffic levels instead: half of current traffic in A, current traffic in B. The GLM-5 case runs a single variant fitted to measurements and checks it against a held-out benchmark. CI checks the claims of every case.
 
 | Case | Result | Demo |
 | --- | --- | --- |
@@ -51,11 +77,9 @@ Seven cases compare variants A and B with assumed parameters. Six keep the traff
 | [An agent with too little prefix cache](cases/agent-tight-cache) | A 20,000-token KV pool cuts the cached prompt from 86.4% to 31.1%, and only 1.20% of requests succeed | [Open](https://drylay.tech/?case=agent-tight-cache) |
 | [A classifier handles 30% of requests](cases/classifier-frees-capacity) | The bill rises 9.6%; peak pool load falls from 95.7% to 56.6%, freeing headroom without adding a fourth node | [Open](https://drylay.tech/?case=classifier-frees-capacity) |
 | [Stream speed hits its limit before TTFT](cases/stream-speed-limit) | TPOT p95 crosses 32 ms while TTFT p95 stays under 1.5 s (1.01 s) and 99.96% succeed | [Open](https://drylay.tech/?case=stream-speed-limit) |
-| [A second replica splits prefix cache reuse](cases/replica-prefix-cache) | Cached input halves, from 160 to 80 of 300 tokens | [Open](https://drylay.tech/?case=replica-prefix-cache) |
-| [Sampling percentiles preserves outcomes](cases/percentiles-keep-outcomes) | A slowdown on one stream leaves the other's success fraction at exactly 50.11% | [Open](https://drylay.tech/?case=percentiles-keep-outcomes) |
 | [GLM-5 decode time at 16 concurrent requests](cases/inferencex-glm5-decode) | Measured: 30.67 ms/token predicted against 33.61 in a held-out vLLM benchmark | [Open](https://drylay.tech/?case=inferencex-glm5-decode) |
 
-[Questions, results and evidence for every case](cases)
+Two more cases pin engine invariants: [a second replica splits prefix cache reuse](cases/replica-prefix-cache) ([open](https://drylay.tech/?case=replica-prefix-cache)) and [sampling percentiles preserves outcomes](cases/percentiles-keep-outcomes) ([open](https://drylay.tech/?case=percentiles-keep-outcomes)). [Questions, results and evidence for every case](cases)
 
 ## Give your agent the skill
 
@@ -73,16 +97,9 @@ curl -fsSL https://raw.githubusercontent.com/sernote/drylay/main/.claude/skills/
 cp .claude/skills/drylay/SKILL.md .agents/skills/drylay/SKILL.md
 ```
 
-Ask your agent *“With twice the traffic, how many replicas do we need for p95 time to first token under 1.5 seconds and at least 99.5% success? Show what happens with one fewer replica.”*
+Ask your agent: *“What happens to p95 latency if we drop the timestamp from the prompt prefix and switch the router to `affinity`? And how many replicas do we need at twice the traffic?”*
 
-The agent can run `npm exec --yes --package=github:sernote/drylay -- drylay schema --json` to discover the current CLI. [Read the skill](.claude/skills/drylay/SKILL.md)
-
-`--format agent-v1`, the skill file, the GLM-5 case and the primary / standby router arrived in 0.1.1. With 0.1.0, run them from GitHub as above or from a checkout. To reproduce the search from a checkout, run these commands.
-
-```sh
-node cli.js init gateway -o platform.json
-node cli.js capacity platform.json --find nodes --pool "@llm" --traffic 2 --slo "ttft95<=1.5,okShare>=99.5" --node-range 1:8 --format agent-v1
-```
+The agent edits the platform JSON, runs the dry test in the CLI and brings back before/after numbers before you touch prod. Open the same file on the board to see which queue or cache shifted. CLI catalog: `npx @ser_no/drylay schema --json`. [Read the skill](.claude/skills/drylay/SKILL.md)
 
 ## Use your own measurements
 

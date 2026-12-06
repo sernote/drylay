@@ -484,3 +484,74 @@ test('evidence modules depend only on the engine facades, replicas, the catalog 
 });
 
 function near(actual, expected, tolerance, what) { assert.ok(Math.abs(actual - expected) <= tolerance, `${what}: ${actual} is not within ${tolerance} of ${expected}`); }
+
+// Validated evidence holds for the scenario as measured: any override that changes it, a pool size, traffic or an
+// injected failure takes the run out of that scope. Calibrated evidence is a node fit and drops only when an override
+// changes a calibration field.
+test('an override or an --event takes a validated scenario to assumed; calibrated keeps its fit outside calibration fields', () => {
+  const dir = tmp(), gateway = JSON.parse(fs.readFileSync(path.join(repo, 'scenarios', 'gateway.json'), 'utf8'));
+  const write = (name, basis) => { const f = path.join(dir, name); fs.writeFileSync(f, JSON.stringify({ ...gateway, basis })); return f; };
+  const validated = write('validated.json', 'validated'), calibrated = write('calibrated.json', 'calibrated');
+  const SHORT = ['--duration', '10', '--warmup', '0', '--seed', '1', '--seeds', '1', '--json'];
+  const basis = (file, ...args) => { const r = run(['run', file, ...args, ...SHORT]); assert.equal(r.code, 0, r.err); return JSON.parse(r.out).basis; };
+  assert.equal(basis(validated), 'validated');
+  for (const args of [['--set', '@llm.cacheK=1'], ['--set', 'traffic=2'], ['--set', 'pool:@llm=4'], ['--set', '@router.strategy=rr'], ['--set', 'cfg.thr=80'], ['--event', '0:kill:LLM-2']])
+    assert.equal(basis(validated, ...args), 'assumed', args.join(' '));
+  for (const args of [['--set', '@llm.cacheK=400'], ['--set', 'traffic=1'], ['--set', 'pool:@llm=3']])
+    assert.equal(basis(validated, ...args), 'validated', `${args.join(' ')} changes nothing`);
+  assert.equal(basis(calibrated, '--set', 'traffic=2'), 'calibrated');
+  assert.equal(basis(calibrated, '--event', '0:kill:LLM-2'), 'calibrated');
+  assert.equal(basis(calibrated, '--set', '@llm.decodeTps=30'), 'assumed');
+
+  const compare = JSON.parse(run(['compare', validated, '--set-b', 'traffic=2', ...SHORT]).out);
+  assert.equal(compare.basis, 'assumed');
+  assert.equal(JSON.parse(run(['compare', validated, '--set-b', '@router.strategy=affinity', ...SHORT]).out).basis, 'validated', 'both sides as measured');
+  assert.equal(JSON.parse(run(['compare', validated, '--set', '@router.strategy=rr', '--set-b', '@router.strategy=least', ...SHORT]).out).basis, 'assumed', 'neither side as measured');
+  assert.equal(JSON.parse(run(['compare', validated, '--set-b', '@router.strategy=rr', '--event', '0:kill:LLM-2', ...SHORT]).out).basis, 'assumed');
+  const sweep = (...args) => JSON.parse(run(['sweep', validated, ...args, '--metrics', 'okShare', ...SHORT]).out).basis;
+  assert.equal(sweep('--vary', 'traffic=1,2'), 'assumed');
+  assert.equal(sweep('--vary', 'traffic=1'), 'validated');
+  assert.equal(sweep('--vary', 'traffic=1', '--event', '0:kill:LLM-2'), 'assumed');
+  assert.match(run(['run', validated, '--set', 'traffic=2', ...SHORT.slice(0, -1)]).out, /Evidence: assumed\..*The file specified "validated", but this run modified the scenario\./);
+});
+
+// Capacity reaches its answer through other traffic and pool sizes: a validated file stays validated only when every run
+// was the scenario as measured. A backtest with an injected failure neither keeps validated nor writes the mark, and a
+// mixed comparison prints the same basis it reports in JSON.
+test('capacity searches, backtest --event and mixed compare never claim validated beyond the scenario as measured', () => {
+  const dir = tmp(), gateway = JSON.parse(fs.readFileSync(path.join(repo, 'scenarios', 'gateway.json'), 'utf8'));
+  const write = (name, extra) => { const f = path.join(dir, name); fs.writeFileSync(f, JSON.stringify({ ...gateway, ...extra })); return f; };
+  const validated = write('validated.json', { basis: 'validated', basisNote: 'Checked by hand' });
+  const SHORT = ['--duration', '10', '--warmup', '0', '--seed', '1', '--seeds', '1'];
+  const cap = (...args) => { const r = run(['capacity', validated, ...args, ...SHORT]); assert.equal(r.code, 0, r.err); return r.out; };
+  const basis = (...args) => JSON.parse(cap(...args, '--json')).basis, agent = (...args) => JSON.parse(cap(...args, '--format', 'agent-v1')).basis;
+  for (const args of [['--slo', 'ttft95<=1.5'], ['--find', 'nodes', '--slo', 'ttft95<=1.5'], ['--find', 'nodes', '--traffic', '4', '--slo', 'ttft95<=1.5'],
+    ['--find', 'nodes', '--node-range', '3:3', '--slo', 'okShare>=0', '--event', '0:kill:LLM-2']]) {
+    assert.equal(basis(...args), 'assumed', args.join(' '));
+    assert.equal(agent(...args), 'assumed', `agent-v1 ${args.join(' ')}`);
+    assert.match(cap(...args), /Evidence: assumed\..*The file specified "validated", but this run modified the scenario\./, args.join(' '));
+  }
+  assert.equal(basis('--find', 'nodes', '--node-range', '3:3', '--slo', 'okShare>=0'), 'validated', 'only the measured pool at 1×');
+  assert.equal(agent('--find', 'nodes', '--node-range', '3:3', '--slo', 'okShare>=0'), 'validated', 'agent-v1: only the measured pool at 1×');
+
+  const calibrated = write('calibrated.json', { basis: 'calibrated', basisNote: 'Fitted' });
+  const mixed = run(['compare', validated, calibrated, ...SHORT]);
+  assert.equal(JSON.parse(run(['compare', validated, calibrated, ...SHORT, '--json']).out).basis, 'assumed');
+  assert.match(mixed.out, /^Evidence: assumed\./m);
+  assert.doesNotMatch(mixed.out, /Evidence: validated|Checked by hand|Fitted/);
+
+  const obs = path.join(dir, 'obs.json'), mark = path.join(dir, 'mark.json');
+  fs.copyFileSync(path.join(repo, 'scenarios', 'gateway.json'), mark);
+  assert.equal(run(['calibrate', '--obs', path.join(repo, 'examples', 'observed-node.json'), '--apply', mark]).code, 0);
+  fs.writeFileSync(obs, JSON.stringify({ metrics: { ttft95: 0.149, okShare: 100 } }));
+  const before = fs.readFileSync(mark, 'utf8');
+  for (const lang of ['en', 'ru']) {
+    const r = run(['backtest', mark, '--obs', obs, '--seeds', '1', '--duration', '120', '--event', '100:kill:LLM-2', '--mark'], { cwd: dir, lang });
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, lang === 'en' ? /Validation skipped: the run injected --event failures absent from the file\./ : /Метку не ставлю: в сверку добавлены события --event, а в файле их нет\./);
+  }
+  assert.equal(fs.readFileSync(mark, 'utf8'), before, 'the file keeps its calibrated evidence');
+  assert.deepEqual(proposeMark({ basis: 'calibrated' }, { metrics: { ttft95: {} }, worst: 0 }, [], [{ t: 1 }]), { allowed: false, reason: 'events' });
+  const bt = JSON.parse(run(['backtest', validated, '--obs', obs, '--seeds', '1', '--duration', '20', '--event', '10:kill:LLM-2', '--json']).out);
+  assert.equal(bt.basis, 'assumed');
+});

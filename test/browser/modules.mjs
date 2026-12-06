@@ -30,7 +30,7 @@ export const checks = [
     async run({ open }) {
       const { page } = await open({ viewport: { width: 430, height: 844 } });
       const source = 'https://github.com/sernote/drylay'; // rename: keep
-      const titles = { en: 'Drylay — AI platform simulator', ru: 'Drylay — стенд для AI-платформы' };
+      const titles = { en: 'Drylay — runnable platform model', ru: 'Drylay — модель платформы' };
       for (const [lang, heading] of [['en', 'About Drylay'], ['ru', 'О проекте Drylay']]) {
         if (lang === 'ru') await page.locator('#language').click();
         assert.equal(await page.locator('html').getAttribute('lang'), lang);

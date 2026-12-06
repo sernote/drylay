@@ -2,7 +2,7 @@
 // The node and call inspector and the palette: the form of the selected node with fields shown by their showIf,
 // its name, its fault buttons and its live numbers, and the list of types to add. A field edit is an input edit:
 // the run goes on and later work reads the new value. Editing a field its type marks as calibration resets
-// calibrated or validated evidence to assumed.
+// calibrated evidence to assumed; any edit but a name resets validated evidence (diagram.editModel).
 const { TYPES, TERMINAL, clamp } = require('../types.js');
 const { kindOf } = require('../sim.js');
 const { tr, message, esc, num, rate, pct, usd, cut } = require('./format.js');
@@ -24,7 +24,7 @@ function createInspector(ctx) {
     if (sel.kind === 'edge') {
       const e = session.graph.edges.find((x) => x.id === sel.id); if (!e) { ctx.forget(); return render(); }
       insp.innerHTML = `<h2>${tr('Call', 'Вызов')}<button class="x" data-act="close" aria-label="${tr('Close', 'Закрыть')}">×</button></h2>
-      <p>${message('“{0}” calls “{1}”.', '«{0}» вызывает «{1}».', esc(nodeById(e.from).name), esc(nodeById(e.to).name))}</p>
+      <p>${message('“{0}” calls “{1}”.', '«{0}» вызывает «{1}».', esc(diagram.displayName(nodeById(e.from))), esc(diagram.displayName(nodeById(e.to))))}</p>
       <div class="row actions"><button class="btn danger" data-act="del">${tr('Delete call', 'Удалить вызов')}</button></div>`;
       return;
     }
@@ -103,11 +103,11 @@ function createInspector(ctx) {
     else if (k === 'router' && n.p.strategy === 'standby') {
       // Each destination's own count of requests received since the run started, from all its callers.
       const role = (id) => (id === n.p.primary ? tr('primary', 'основной') : id === n.p.standby ? tr('standby', 'резервный') : tr('unused', 'не используется'));
-      for (const e of session.sim.kids(n.id)) rows.push([esc(cut(nodeById(e.to).name, 18)) + ' · ' + role(e.to), message('{0} requests', 'запросов: {0}', num(session.reading(e.to).received))]);
+      for (const e of session.sim.kids(n.id)) rows.push([esc(cut(diagram.displayName(nodeById(e.to)), 18)) + ' · ' + role(e.to), message('{0} requests', 'запросов: {0}', num(session.reading(e.to).received))]);
     }
     else if (k === 'router') {
       const ks = session.sim.kids(n.id), tot = ks.reduce((a, e) => a + session.edgeReading(e.id).rate, 0);
-      for (const e of ks) rows.push([esc(cut(nodeById(e.to).name, 18)), pct(tot > 0 ? session.edgeReading(e.id).rate / tot : null)]);
+      for (const e of ks) rows.push([esc(cut(diagram.displayName(nodeById(e.to)), 18)), pct(tot > 0 ? session.edgeReading(e.id).rate / tot : null)]);
       if (n.p.strategy === 'cascade') rows.push([tr('Escalations', 'Эскалаций'), rate(r.rateEsc) + tr('/s', ' /с')]);
     }
     const h = rows.map((x) => `<dt>${x[0]}</dt><dd>${x[1]}</dd>`).join(''); if (dl.innerHTML !== h) dl.innerHTML = h;
@@ -128,10 +128,10 @@ function createInspector(ctx) {
     // in a list or a checkbox is always a step of its own: one that redraws the form may lose its control before change.
     if (el.hasAttribute('data-name')) { session.editInputs(() => { n.name = el.value || TYPES[n.type].label; }, { key: 'name:' + n.id }); diagram.fitName(n); ctx.save(); return; }
     const k = el.dataset.k; if (!k) return; const f = TYPES[n.type].fields.find((x) => x.k === k), key = 'field:' + n.id + ':' + k;
-    if (f.bool) { session.editInputs(() => { n.p[k] = el.checked; }); if (TYPES[n.type].fields.some((x) => x.showIf)) render(); }   // флажок может показать или скрыть зависимые поля
+    if (f.bool) { diagram.editModel(() => { n.p[k] = el.checked; }); if (TYPES[n.type].fields.some((x) => x.showIf)) render(); }   // флажок может показать или скрыть зависимые поля
     else if (f.ref !== undefined) {
       // Two reference fields of a node never name the same node: picking the other field's node swaps the two.
-      session.editInputs(() => {
+      diagram.editModel(() => {
         const was = n.p[k];
         for (const o of TYPES[n.type].fields) if (o.ref !== undefined && o.k !== k && el.value !== '' && n.p[o.k] === el.value) n.p[o.k] = was;
         n.p[k] = el.value;
@@ -140,19 +140,14 @@ function createInspector(ctx) {
     }
     else if (f.options) {
       const hidden = TYPES[n.type].fields.filter((x) => x.ref !== undefined && x.showIf && !x.showIf(n.p));
-      session.editInputs(() => { n.p[k] = el.value; fillRefs(n, hidden); });
+      diagram.editModel(() => { n.p[k] = el.value; fillRefs(n, hidden); });
       diagram.renderEdges(); render();
     }
     else {
       const v = parseFloat(String(el.value).replace(',', '.')); if (!isFinite(v)) return;
-      const reset = session.editInputs((G) => {
-        n.p[k] = clamp(v, f);
-        if (!f.calibration || !G.basis || G.basis === 'assumed') return false;
-        G.basis = 'assumed'; delete G.basisNote; return true;
-      }, { key });
+      diagram.editModel(() => { n.p[k] = clamp(v, f); }, { key, calibration: f.calibration });
       if (f.rebuild) diagram.rebuildNode(n);
       diagram.markSel();
-      if (reset) ctx.toast(tr('Editing model parameters changed the evidence level to “assumed”.', 'Параметры модели ноды изменены вручную: основание чисел теперь «условно»'));
     }
     ctx.renderLive(true); ctx.save();
   });
@@ -165,9 +160,10 @@ function createInspector(ctx) {
     if (act === 'dup') return diagram.duplicate();
     if (act === 'link') { const id = sel.id; if (ctx.narrow()) ctx.select(null); diagram.setLink(id); return; }
     if (ch) {
-      // A fault is an input edit: it cancels a fast-forward first and reaches the run then shown, by its state then.
+      // A fault is not graph-undoable: it cancels a fast-forward first, mutates the run then shown, and lowers validated
+      // evidence across the open diagram and current run snapshots.
       const id = sel.id;
-      session.editInputs((G, sim) => {
+      diagram.applyFault((G, sim) => {
         const r = session.reading(id);
         if (ch === 'down') (r.down ? sim.restore(id) : sim.kill(id));
         if (ch === 'slow') sim.setSlow(id, !r.slow);
@@ -175,7 +171,7 @@ function createInspector(ctx) {
         if (ch === 'spike') sim.spike(id, 30);
         if (ch === 'bust' || ch === 'bloat') sim.flag(id, [ch, !r[ch]]);
       });
-      renderChaos(); ctx.renderLive(true);
+      renderChaos(); ctx.renderLive(true); ctx.save();
       if (!session.running && (ch === 'flush' || ch === 'spike')) ctx.toast(tr('Run the simulation to see the effect.', 'Поломка сработает, когда запустите симуляцию'));
     }
   });

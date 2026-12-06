@@ -73,6 +73,8 @@ test('the keywords cover the repository topics', () => {
 
 test('the publication steps use the package description, the preview image and the notes of this version', () => {
   assert.equal(field('Description'), pkg.description);
+  assert.ok(handoff().includes(`gh repo edit ${owner}/${name} --description "$(node -p "require('./package.json').description")"`), 'the About command reads the package description');
+  assert.doesNotMatch(handoff(), /gh repo edit[^\n]*--description "[^$]/, 'no second copy of the description to drift');
   assert.equal(field('Website'), SITE);
   const preview = /`([^`]+\.png)`/.exec(field('Social preview'))[1];
   assert.ok(fs.existsSync(path.join(repo, preview)), `${preview} exists`);

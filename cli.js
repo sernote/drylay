@@ -156,7 +156,7 @@ const applySet = (g, spec) => local(() => V.applySet(g, spec), '--set');
 const withSets = (g, sets, field = '--set') => local(() => V.withSets(g, sets), field);
 const isPlainObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 const sentence = (text) => text + (/[.!?…]$/.test(text) ? '' : '.');
-const basisLine = (g) => { const b = basisOf(g); return msg("Evidence: {0}. {1}.", T.BASIS[b], T.BASIS_HINT[b]) + (g.lowered && g.basis !== 'assumed' ? msg(" The file specified \"{0}\", but an override changed the node's model parameters.", T.BASIS[g.basis]) : '') + (g.basisNote && !g.lowered ? ' ' + sentence(g.basisNote) : ''); };
+const basisLine = (g) => { const b = basisOf(g); return msg("Evidence: {0}. {1}.", T.BASIS[b], T.BASIS_HINT[b]) + (g.lowered && g.basis !== 'assumed' ? msg(" The file specified \"{0}\", but this run modified the scenario.", T.BASIS[g.basis]) : '') + (g.basisNote && !g.lowered ? ' ' + sentence(g.basisNote) : ''); };
 const today = () => new Date().toISOString().slice(0, 10);
 // --event targets on the graphs a command evaluates, added one graph at a time so no command holds them all. A node
 // that none of them has stops the command; a node that only some of them have, and an event that changes nothing on its
@@ -246,7 +246,7 @@ const M = {                                   // ключ → [подпись, �
 };
 const KEYS = METRICS.map((m) => m.key);
 // Порог или факт для доли можно написать в процентах (99.5) или долей (0.995): больше 1 — значит проценты (evidence/backtest.js)
-const TPOT = msg("for each successful interactive response, compute the average generation time per token after the first, then take a percentile across responses. For an LLM node this is (last token time − first token time) / (token count − 1), including pauses such as warming up after restore. An external API records its first-token timestamp before emitting its output, so divide the time after that timestamp by all output tokens. An agent counts only model generation in the final answer. Calls before the agent and intermediate steps are excluded, and a final step without a model has no TPOT. Downstream service latency, failed attempts, batch requests, cache and classifier shortcuts, and one-token responses are excluded. The analogous vLLM metric is vllm:request_time_per_output_token_seconds. Stream gaps use a different metric, vllm:inter_token_latency_seconds. For a healthy LLM node, a full batch sets an upper bound of 1000 × (1 + batchPenalty/100 × (maxSeqs − 1)) / decodeTps ms. Check TTFT and success rate for saturation beyond that point. setSlow triples the bound, a pause during generation adds its duration, and an external API uses its configured tps regardless of batch size");
+const TPOT = msg("for each successful interactive response, compute the average generation time per token after the first, then take a percentile across responses. For an LLM node this is (last token time − first token time) / (token count − 1), including pauses such as warming up after restore. An external API records its first-token timestamp before emitting its output, so divide the time after that timestamp by all output tokens. An agent counts only model generation in the final answer. Calls before the agent and intermediate steps are excluded, and a final step without a model has no TPOT. Downstream service latency, failed attempts, batch requests, cache and classifier shortcuts, and one-token responses are excluded. The analogous vLLM metric is vllm:request_time_per_output_token_seconds. Stream gaps use a different metric, vllm:inter_token_latency_seconds. For a healthy LLM node on pure decode (maxBatchedTokens 0 or no prefill running), a full batch sets an upper bound of 1000 × (1 + batchPenalty/100 × (maxSeqs − 1)) / decodeTps ms. With maxBatchedTokens > 0, running prefill slows decode further and TPOT can exceed that bound. Check TTFT and success rate for saturation beyond that point. setSlow triples the bound, a pause during generation adds its duration, and an external API uses its configured tps regardless of batch size");
 const NOTE = {                                // пояснения к метрикам для схемы и под таблицей прогона
   tpot50: TPOT, tpot95: TPOT,
   perReq: msg("total cost during the measurement window divided by successful completions in that window. Cost includes work on failed requests and on requests that started before or finished after the window. Short windows with long requests can skew the result"),
@@ -284,6 +284,17 @@ function nodeMeans(runs) {
     return m;
   });
 }
+// Break-even against the external API averaged over the seeds, its name and API count from the first seed; null when
+// a seed has none (no external API, no calls on own nodes or zero prices)
+function evenMeans(runs) {
+  const e = runs.map((r) => r.s.even); if (!e.every(Boolean)) return null;
+  const mean = (k) => e.reduce((a, x) => a + x[k], 0) / e.length;
+  return { u: mean('u'), apiCall: mean('apiCall'), ownCall: mean('ownCall'), apiName: e[0].apiName, nApi: e[0].nApi };
+}
+const usd = (v) => '$' + short(v, 5);
+const evenLine = (e) => (e.u <= 1
+  ? msg("Break-even, mean over seeds: the LLM pool costs less than \"{0}\" above {1} % utilization. A call costs {2} on the pool and {3} through the API.", e.apiName, (e.u * 100).toFixed(1), usd(e.ownCall), usd(e.apiCall))
+  : msg("Break-even, mean over seeds: at these prices the LLM pool costs more than \"{0}\" even at full utilization. A call costs {1} on the pool and {2} through the API.", e.apiName, usd(e.ownCall), usd(e.apiCall)));
 // The primary / standby routers with each destination node's received requests averaged over the seeds; null when
 // there are none.
 function standbyMeans(runs) {
@@ -327,22 +338,28 @@ const planned = (r) => ({ duration: r.duration, warmup: r.warmup });
 const seedsOf = (o) => ({ first: o.seed, count: o.seeds });
 const conditionOf = (c) => ({ metric: c.k, op: c.op, threshold: c.v, unit: unitOf(c.k) });
 
+// Validated evidence holds for the scenario as measured: a failure injected with --event takes the run out of it
+const withEvents = (g, events) => { if (events.length && g.basis === 'validated') g.lowered = true; return g; };
+// A capacity answer rests on every run of its search: validated holds only when each ran the measured pool (cur nodes)
+// at 1× traffic. A copy of base, lowered when a run left that scenario
+const searched = (base, events, traffic, values, cur) => withEvents({ ...base, lowered: base.lowered || (base.basis === 'validated' && (traffic !== 1 || values.some((v) => v !== cur))) }, events);
+
 /* ---------- команды ---------- */
 function cmdRun(pos, opt, agent) {
   if (!pos[0]) die(msg("Supply a scenario file, e.g. node cli.js run scenarios/gateway.json"), missing('scenario'));
-  const { g: g0, warn } = loadMeasured(pos[0]), o = common(opt), g = withSets(g0, opt.set);
+  const { g: g0, warn } = loadMeasured(pos[0]), o = common(opt), g = withEvents(withSets(g0, opt.set), o.events);
   warn.push(...inspectEvents([g], o.events), ...standbyProblems(g).map((x) => x.message));
-  const r = runSeeds(g, o), nodes = nodeMeans(r.runs), standby = standbyMeans(r.runs);
+  const r = runSeeds(g, o), nodes = nodeMeans(r.runs), standby = standbyMeans(r.runs), even = evenMeans(r.runs);
   const doc = () => ({ command: 'run', scenario: pos[0], set: opt.set || [], duration: r.duration, warmup: r.warmup, seeds: o.seeds, basis: basisOf(g), warnings: warn, needAtLeast: r.needAtLeast, mean: r.mean, min: r.min, max: r.max, errors: r.errs, nodes, ...(standby ? { standby } : {}), runs: r.runs.map((x) => x.s) });
   if (agent) return { status: 'ok', basis: basisOf(g), warnings: warn, detail: doc(),
     result: { window: windowOf(r), seeds: seedsOf(o), metrics: metricTable(KEYS, r), needAtLeast: r.needAtLeast, errors: r.errs,
-      nodes: nodes.map((n) => ({ id: n.id, name: n.name, type: n.type, load: orNull(n.load), bind: orNull(n.bind) })) },
+      nodes: nodes.map((n) => ({ id: n.id, name: n.name, type: n.type, load: orNull(n.load), bind: orNull(n.bind) })), even },
     recipe: { seed: o.seed, seeds: o.seeds, windows: { run: planned(r) }, scenarios: { run: path.resolve(pos[0]) }, overrides: { run: opt.set || [] }, events: { run: o.events }, metrics: KEYS } };
   if (opt.json) return JSON.stringify(doc(), null, 1);
   const keys = KEYS.filter((k) => r.mean[k] != null && !((k === 'bOk' || k === 'bFail') && !r.runs[0].s.bArr));
   const pc = (v) => (v == null ? '—' : (v * 100).toFixed(1));
   return [msg("# Run: {0}", pos[0]), '', basisLine(g), head(pos[0], r, o) + (opt.set ? msg(" Overrides: ") + opt.set.join('; ') + '.' : ''), ...warn.map((w) => '> ' + w), '',
-    table([msg("Metric"), msg("Mean"), msg("Min"), msg("Max")], keys.map((k) => [M[k][0], fmtR(r, k, r.mean[k]), fmtR(r, k, r.min[k]), fmtR(r, k, r.max[k])])), '', ...(keys.includes('perReq') ? [`${quote(M.perReq[0])} — ${NOTE.perReq}.`, ''] : []), ...(r.needAtLeast ? [needNote(r, pos[0], opt.set), ''] : []), errLine(r.errs), '',
+    table([msg("Metric"), msg("Mean"), msg("Min"), msg("Max")], keys.map((k) => [M[k][0], fmtR(r, k, r.mean[k]), fmtR(r, k, r.min[k]), fmtR(r, k, r.max[k])])), '', ...(keys.includes('perReq') ? [`${quote(M.perReq[0])} — ${NOTE.perReq}.`, ''] : []), ...(r.needAtLeast ? [needNote(r, pos[0], opt.set), ''] : []), ...(even ? [evenLine(even), ''] : []), errLine(r.errs), '',
     table([msg("Node"), msg("Type"), msg("Input, rps"), msg("Errors, %"), msg("Utilization, %"), msg("Bottleneck"), msg("From cache, %"), msg("Awake, %"), msg("$ per run")],
       nodes.map((n) => [n.name, n.type, n.rps.toFixed(2), pc(n.errShare), pc(n.load), n.bind ? (n.bind === 'kv' ? msg("KV cache") : n.bind === 'pre' ? 'prefill' : msg("slots")) : '—', pc(n.hit), n.awake != null && n.awake < 0.9995 ? pc(n.awake) : '—', n.cost ? n.cost.toFixed(4) : '—'])),
     ...(standby ? ['', ...standbyTable(standby)] : []),
@@ -354,7 +371,7 @@ const num = (x) => x != null && isFinite(x);
 function wordComparison(m) {
   const out = { a: m.a, b: m.b, delta: m.delta, sameSign: m.sameSign, pairs: m.pairs };
   const verdict = m.status === 'no data' ? msg("no data") : m.status === 'partial' ? msg("partial data, {0}/{1} comparable pairs out of {2}", m.sameSign, m.pairs, m.seeds)
-    : m.status === 'unchanged' ? msg("unchanged") : m.status === 'consistent' ? msg("consistent, {0}/{1}", m.sameSign, m.seeds) : msg("mixed, {0}/{1}", m.sameSign, m.seeds);
+    : m.status === 'unchanged' ? msg("unchanged") : m.status === 'unconfirmed' ? msg("unconfirmed, {0}/{1}", m.sameSign, m.seeds) : m.status === 'consistent' ? msg("consistent, {0}/{1}", m.sameSign, m.seeds) : msg("mixed, {0}/{1}", m.sameSign, m.seeds);
   return { ...out, verdict, direction: m.direction === 'better' ? msg("better") : m.direction === 'worse' ? msg("worse") : '', ...('aAtLeast' in m ? { aAtLeast: m.aAtLeast, bAtLeast: m.bAtLeast } : {}) };
 }
 const compareMetric = (k, a, b, seeds) => wordComparison(X.compare.compareMetric(k, a, b, seeds));
@@ -365,10 +382,16 @@ function cmdCompare(pos, opt, agent) {
   if (!pos[1] && !opt['set-b']) die(msg("Supply a second scenario or overrides for variant B, e.g. --set-b \"@router.strategy=least\""), missing('b'));
   const A0 = loadMeasured(pos[0], pos[1] ? { input: { variant: 'a' } } : {}), B0 = pos[1] ? loadMeasured(pos[1], { input: { variant: 'b' } }) : A0, o = common(opt);
   const setsB = (opt.set || []).concat(opt['set-b'] || []);
-  const gA = withSets(A0.g, opt.set), gB = withSets(B0.g, setsB, () => { try { V.withSets(B0.g, opt.set); return '--set-b'; } catch (e) { return '--set'; } });
+  const gA = withEvents(withSets(A0.g, opt.set), o.events), gB = withEvents(withSets(B0.g, setsB, () => { try { V.withSets(B0.g, opt.set); return '--set-b'; } catch (e) { return '--set'; } }), o.events);
   const sideless = (e, lacking) => { const [no, yes] = lacking[0] === 0 ? ['A', 'B'] : ['B', 'A']; return msg("Variant {0} has no node \"{1}\", so the event at {2} s applies only to variant {3}.", no, e.node, e.t, yes); };
   const evWarn = unique(A0.warn, B0.warn, inspectEvents([gA, gB], o.events, { partial: sideless }));
   const slo = parseSlo(opt.slo), res = X.compare.compare(gA, gB, o, slo), { a, b } = res;
+  for (const e of o.events) {
+    const inA = e.t < a.duration, inB = e.t < b.duration;
+    if (inA && !inB) evWarn.push(msg("Event at {0} s falls after variant B ends ({1} s) and only runs in A.", e.t, b.duration));
+    else if (inB && !inA) evWarn.push(msg("Event at {0} s falls after variant A ends ({1} s) and only runs in B.", e.t, a.duration));
+    else if (!inA && !inB) evWarn.push(msg("Event at {0} s falls after both variants end (A: {1} s, B: {2} s) and does not run.", e.t, a.duration, b.duration));
+  }
   const rows = [], out = {};
   for (const [k, c] of Object.entries(res.metrics)) {
     const m = wordComparison(c), d = m.delta;
@@ -378,15 +401,17 @@ function cmdCompare(pos, opt, agent) {
   const { mean: effMean, min: effMin, max: effMax } = res.annualEffect, volume = res.volumeDiffers;
   const sloA = res.slo ? violationTexts(res.slo.a) : [], sloB = res.slo ? violationTexts(res.slo.b) : [];
   const basis = basisOf(gB) === basisOf(gA) ? basisOf(gA) : 'assumed';
-  const doc = () => ({ command: 'compare', a: pos[0], b: pos[1] || pos[0], set: opt.set || [], setB: opt['set-b'] || [], basis, duration: a.duration, warmup: a.warmup, seeds: o.seeds, metrics: out,
+  const ownWindows = a.duration !== b.duration || a.warmup !== b.warmup;   // no --duration and B planned to another window
+  const doc = () => ({ command: 'compare', a: pos[0], b: pos[1] || pos[0], set: opt.set || [], setB: opt['set-b'] || [], basis, duration: a.duration, warmup: a.warmup, ...(ownWindows ? { windows: { a: planned(a), b: planned(b) } } : {}), seeds: o.seeds, metrics: out,
     annualEffect: { mean: effMean, min: effMin, max: effMax }, volumeDiffers: volume, slo: slo.length ? { a: sloA, b: sloB } : null, errors: { a: a.errs, b: b.errs }, ...(evWarn.length ? { warnings: evWarn } : {}) });
   if (agent) return compareOutcome(pos, opt, o, slo, res, { basis, setsB, sloA, sloB, detail: doc(), warnings: evWarn });
   if (opt.json) return JSON.stringify(doc(), null, 1);
-  const lines = [msg("# Before and after"), '', msg("A (baseline): {0}", pos[0]) + (opt.set ? ' + ' + opt.set.join('; ') : ''), `B: ${pos[1] || pos[0]}` + (opt['set-b'] ? ' + ' + opt['set-b'].join('; ') : ''), basisLine(basisOf(gB) === 'assumed' ? gB : gA), head(pos[0], a, o), ...quoted(evWarn), '',
+  const lines = [msg("# Before and after"), '', msg("A (baseline): {0}", pos[0]) + (opt.set ? ' + ' + opt.set.join('; ') : ''), `B: ${pos[1] || pos[0]}` + (opt['set-b'] ? ' + ' + opt['set-b'].join('; ') : ''), basisLine(basis === basisOf(gA) ? gA : { ...gB, basis: 'assumed', lowered: true, basisNote: undefined }), head(pos[0], a, o),
+    ...(ownWindows ? [msg("Each variant ran in its own window: A {0} s after {1} s of warmup, B {2} s after {3} s of warmup.", a.duration, a.warmup, b.duration, b.warmup)] : []), ...quoted(evWarn), '',
     table([msg("Metric"), 'A', 'B', 'Δ', msg("Direction"), msg("Consistency")], rows), '', changeNote('Δ'), '',
     Math.abs(effMean) < 1 ? msg("Spending stayed the same.") : msg("Annual effect at this load: {0} of ${1} (across seeds, {2} to {3}, positive means savings).", effMean > 0 ? msg("savings") : msg("a cost increase"), Math.abs(effMean).toFixed(0), effMin.toFixed(0), effMax.toFixed(0))];
   if (volume) lines.push(msg("Arrival counts differ. Traffic volume explains part of the cost difference."));
-  if (slo.length) lines.push('', msg("SLO for A: {0}.", sloA.length ? msg("failed — ") + sloA.join('; ') : msg("met")), msg("SLO for B: {0}.", sloB.length ? msg("failed — ") + sloB.join('; ') : msg("met")));
+  if (slo.length) lines.push('', msg("SLO conditions compare the seed means."), msg("SLO for A: {0}.", sloA.length ? msg("failed — ") + sloA.join('; ') : msg("met")), msg("SLO for B: {0}.", sloB.length ? msg("failed — ") + sloB.join('; ') : msg("met")));
   for (const [x, nm] of [[a, 'A'], [b, 'B']]) if (x.needAtLeast) lines.push('', nm + ': ' + needNote(x, pos[0], nm === 'A' ? opt.set : (opt.set || []).concat(opt['set-b'] || [])));
   lines.push('', 'A. ' + errLine(a.errs), 'B. ' + errLine(b.errs));
   return lines.join('\n');
@@ -405,7 +430,7 @@ function compareOutcome(pos, opt, o, slo, res, x) {
     ...(failed ? { error: { code: 'slo_violated', field: '--slo', message: [msg("SLO for A: {0}.", met(x.sloA)), msg("SLO for B: {0}.", met(x.sloB))].join(' ') } } : {}),
     result: { window: windowOf(res), seeds: seedsOf(o), metrics, annualEffect: { unit: 'USD/year', ...res.annualEffect }, volumeDiffers: res.volumeDiffers,
       slo: conditions ? { conditions, a: side(res.slo.a), b: side(res.slo.b) } : null },
-    recipe: { seed: o.seed, seeds: o.seeds, windows: { a: planned(res), b: planned(res) }, scenarios: { a: path.resolve(pos[0]), b: path.resolve(pos[1] || pos[0]) },
+    recipe: { seed: o.seed, seeds: o.seeds, windows: { a: planned(a), b: planned(b) }, scenarios: { a: path.resolve(pos[0]), b: path.resolve(pos[1] || pos[0]) },
       overrides: { a: opt.set || [], b: x.setsB }, events: { a: o.events, b: o.events }, conditions, metrics: Object.keys(metrics) } };
 }
 
@@ -423,18 +448,22 @@ function parseVary(list) {
 function cmdSweep(pos, opt) {
   if (!pos[0]) die(msg("Supply a scenario file"));
   const vary = parseVary(opt.vary); if (!vary.length) die(msg("Supply at least one --vary, e.g. --vary \"traffic=1,1.5,2\" --vary \"pool:@llm=3,4,5\""));
-  const { g: g0, warn: loaded } = loadMeasured(pos[0]), o = common(opt), base = withSets(g0, opt.set), slo = parseSlo(opt.slo);
+  const { g: g0, warn: loaded } = loadMeasured(pos[0]), o = common(opt), base = withEvents(withSets(g0, opt.set), o.events), slo = parseSlo(opt.slo);
   const size = local(() => X.sweep.checkSweepSize(vary, o.seeds));   // предел числа прогонов по размерам — до проверки метрик, как раньше
   const keys = (opt.metrics ? opt.metrics.split(',').map((x) => x.trim()) : ['okShare', 'ttft95', 'e2e95', 'perReq', 'perHour', 'util', 'peak', 'need']);
   for (const k of keys) if (!getMetric(k)) die(msg("Unknown metric {0}. Available: {1}", k, KEYS.join(', ')));
-  const bestKey = opt.best || 'perReq'; if (!getMetric(bestKey)) die(msg("--best: unknown metric {0}", bestKey));
+  const [bestKey, ...suffix] = (opt.best || 'perReq').split(':'), bestDir = suffix.join(':'); if (!getMetric(bestKey)) die(msg("--best: unknown metric {0}", bestKey));
+  if (suffix.length && !['high', 'low'].includes(bestDir)) die(msg("--best: invalid direction \"{0}\". Use :high or :low.", bestDir));
+  const better = bestDir || getMetric(bestKey).better;
+  if (!['high', 'low'].includes(better)) die(msg("--best: {0} has no better direction. Add :high or :low, e.g. --best {0}:high", bestKey));
   // Every combination as sweep builds it, one at a time, so an --event node is checked before any run
   const check = eventCheck(o.events, { partial: (e, lacking) => msg("Event at {0} s: node \"{1}\" is missing from {2} of {3} combinations. They run without this event.", e.t, e.node, lacking.length, size) });
   if (o.events.length) local(() => { for (const c of X.sweep.combinations(vary)) { const g = V.cloneGraph(base); c.forEach((v, i) => V.applySet(g, vary[i].lhs + '=' + v)); check.add(g); } });
   const warn = unique(loaded, check.warnings());
-  const res = local(() => X.sweep.sweep(base, vary, o, slo, bestKey)), best = res.best;
-  const rows = res.rows.map((r) => ({ values: r.values, mean: r.mean, min: r.min, max: r.max, needAtLeast: r.needAtLeast, slo: r.slo, violations: violationTexts(r.violations) }));
-  if (opt.json) return JSON.stringify({ command: 'sweep', scenario: pos[0], basis: basisOf(base), vary, seeds: o.seeds, rows, best: best ? best.values : null, bestBy: bestKey, ...(warn.length ? { warnings: warn } : {}) }, null, 1);
+  const res = local(() => X.sweep.sweep(base, vary, o, slo, bestKey, better)), best = res.best;
+  const judged = { ...base, lowered: base.lowered || res.rows.some((r) => r.lowered) };   // the basis of every row
+  const rows = res.rows.map((r) => ({ values: r.values, mean: r.mean, min: r.min, max: r.max, needAtLeast: r.needAtLeast, slo: r.slo, violations: violationTexts(r.violations).map((t) => msg("Seed {0}: {1}", r.violationSeed, t)) }));
+  if (opt.json) return JSON.stringify({ command: 'sweep', scenario: pos[0], basis: basisOf(judged), vary, seeds: o.seeds, rows, best: best ? best.values : null, bestBy: bestKey, ...(warn.length ? { warnings: warn } : {}) }, null, 1);
   const hd = vary.map((v) => v.lhs).concat(keys.map((k) => M[k][0]), slo.length ? ['SLO'] : []);
   const body = rows.map((r) => r.values.concat(keys.map((k) => fmtR(r, k, r.mean[k])), slo.length ? [r.slo ? msg("yes") : msg("no")] : []));
   if (opt.csv) {
@@ -444,7 +473,9 @@ function cmdSweep(pos, opt) {
     for (const w of warn) console.error(w);
     return [hd.concat(need ? ['need_lower_bound'] : []), ...rows.map(cells)].map(csvLine).join('\n');
   }
-  return [msg("# Parameter sweep: {0}", pos[0]), '', basisLine(base), msg("{0} combinations, {1} seeds each. The table shows means.", rows.length, o.seeds), ...quoted(warn), '', table(hd, body), '',
+  const failing = rows.filter((r) => r.violations.length).map((r) => `- ${vary.map((v, i) => v.lhs + '=' + r.values[i]).join(', ')} — ${r.violations.join('; ')}`);
+  return [msg("# Parameter sweep: {0}", pos[0]), '', basisLine(judged), msg("{0} combinations, {1} seeds each. The table shows means.", rows.length, o.seeds), ...(slo.length ? [msg("Conditions are checked on every seed.")] : []), ...quoted(warn), '', table(hd, body), '',
+    ...(failing.length ? [...failing, ''] : []),
     ...(keys.includes('need') && rows.some((r) => r.needAtLeast) ? [msg("A ≥ in the node count column marks a saturated pool. It gives a lower bound. Use capacity --find nodes for SLO-based sizing."), ''] : []),
     best ? msg("Best by {0}{1}: {2}.", M[bestKey][0], slo.length ? msg(" among variants meeting the SLO") : '', vary.map((v, i) => v.lhs + '=' + best.values[i]).join(', ')) : msg("No variant meets the SLO.")].join('\n');
 }
@@ -465,10 +496,10 @@ function cmdCapacity(pos, opt, agent) {
   if (mode === 'traffic') {
     const warn = unique(loaded, capacityEvents(base, o.events, null));
     const res = local(() => X.capacity.capacity(base, { find: 'traffic' }, o, slo)), lo = res.maxFactor, hi = res.failsAt, rps = res.baseRps;
-    const rLo = res.atLimit, bad = violationTexts(res.firstViolation);
-    if (opt.json) return JSON.stringify({ command: 'capacity', find: 'traffic', scenario: pos[0], basis: basisOf(base), slo: opt.slo, seeds: o.seeds, maxFactor: lo, failsAt: hi, baseRps: rps, atLimit: rLo ? rLo.mean : null, firstViolation: bad, ...warned(warn) }, null, 1);
+    const rLo = res.atLimit, bad = violationTexts(res.firstViolation), judged = searched(base, o.events, 1, res.probes.map((p) => p.value), 1);
+    if (opt.json) return JSON.stringify({ command: 'capacity', find: 'traffic', scenario: pos[0], basis: basisOf(judged), slo: opt.slo, seeds: o.seeds, maxFactor: lo, failsAt: hi, baseRps: rps, atLimit: rLo ? rLo.mean : null, firstViolation: bad, ...warned(warn) }, null, 1);
     if (lo == null) return after(msg("# Traffic headroom: {0}\n\nThe SLO fails even at 1/64 of current traffic: {1}.", pos[0], bad.join('; ')), warn);
-    return [msg("# Traffic headroom: {0}", pos[0]), '', basisLine(base), msg("Condition: {0}. Each of the {1} seeds must pass.", opt.slo, o.seeds), ...quoted(warn), '',
+    return [msg("# Traffic headroom: {0}", pos[0]), '', basisLine(judged), msg("Condition: {0}. Each of the {1} seeds must pass.", opt.slo, o.seeds), ...quoted(warn), '',
       hi == null ? msg("No limit found through {0}× current traffic.", lo) : msg("Limit: {0}× current traffic", lo.toFixed(2)) + (rps ? msg(" ({0} rps across clients{1})", (rps * lo).toFixed(1), base.nodes.some((n) => n.p.profile === 'day') ? msg(" at peak") : '') : '') + '.',
       hi != null ? msg("At {0}× the following condition fails: {1}.", hi.toFixed(2), bad.join('; ')) : null, '', msg("At the limit:"), '', show(rLo)].filter((x) => x !== null).join('\n');
   }
@@ -480,10 +511,10 @@ function cmdCapacity(pos, opt, agent) {
   if (range) return capacityRange(pos[0], opt, { base, sel, f, cur, o, slo, range, show, warn });
   const res = local(() => X.capacity.capacity(base, { find: 'nodes', pool: sel, traffic: f }, o, slo)), hi = res.minNodes, rHi = res.atMin;
   warn.push(...testedEvents(base, o.events, sel, res.probes.map((p) => p.value)));
-  const lo = res.below ? res.below.nodes : null, below = res.below ? violationTexts(res.below.violations) : [];
-  if (opt.json) return JSON.stringify({ command: 'capacity', find: 'nodes', scenario: pos[0], basis: basisOf(base), slo: opt.slo, pool: sel, traffic: f, seeds: o.seeds, current: cur, minNodes: hi, atMin: rHi ? rHi.mean : null, belowViolation: below, ...warned(warn) }, null, 1);
+  const lo = res.below ? res.below.nodes : null, below = res.below ? violationTexts(res.below.violations) : [], judged = searched(base, o.events, f, res.probes.map((p) => p.value), cur);
+  if (opt.json) return JSON.stringify({ command: 'capacity', find: 'nodes', scenario: pos[0], basis: basisOf(judged), slo: opt.slo, pool: sel, traffic: f, seeds: o.seeds, current: cur, minNodes: hi, atMin: rHi ? rHi.mean : null, belowViolation: below, ...warned(warn) }, null, 1);
   if (hi == null) return after(msg("# Minimum nodes: {0}\n\nEven {1} nodes are insufficient at {2}× traffic: {3}. The bottleneck may be elsewhere.", pos[0], lo, f, below.join('; ')), warn);
-  return [msg("# Minimum nodes: {0}", pos[0]), '', basisLine(base), msg("Pool: {0}, traffic {1}×. Condition: {2} on each of {3} seeds.", sel, f, opt.slo, o.seeds), ...quoted(warn), '',
+  return [msg("# Minimum nodes: {0}", pos[0]), '', basisLine(judged), msg("Pool: {0}, traffic {1}×. Condition: {2} on each of {3} seeds.", sel, f, opt.slo, o.seeds), ...quoted(warn), '',
     msg("Nodes needed: {0}. Nodes in the scenario: {1}.", hi, cur) + (hi < cur ? msg(" Spare nodes: {0}.", cur - hi) : hi > cur ? msg(" Additional nodes needed: {0}.", hi - cur) : msg(" The current pool is exactly this size.")),
     res.below ? msg("With {0} {1}, the following condition fails: {2}.", lo, lo === 1 ? msg("node") : msg("nodes"), below.join('; ')) : null, '', msg("With {0} {1}:", hi, hi === 1 ? msg("node") : msg("nodes")), '', show(rHi)].filter((x) => x !== null).join('\n');
 }
@@ -498,10 +529,11 @@ function capacityRange(file, opt, { base, sel, f, cur, o, slo, range, show, warn
   const meanAt = (n) => aggregate(at(n).map((x) => ({ s: x.summary })));
   const lastBad = min != null ? (min > range.min ? min - 1 : null) : res.status === 'infeasible' ? range.max : null;
   const below = lastBad != null ? violationTexts(failed(lastBad).violations) : [], rMin = min != null ? meanAt(min) : null;
-  if (opt.json) return JSON.stringify({ command: 'capacity', find: 'nodes', scenario: file, basis: basisOf(base), slo: opt.slo, pool: sel, traffic: f, seeds: o.seeds, current: cur,
+  const judged = searched(base, o.events, f, res.observations.map((x) => x.nodes), cur);
+  if (opt.json) return JSON.stringify({ command: 'capacity', find: 'nodes', scenario: file, basis: basisOf(judged), slo: opt.slo, pool: sel, traffic: f, seeds: o.seeds, current: cur,
     range: res.range, status: res.status, minNodes: min, atMin: rMin ? rMin.mean : null, belowViolation: below, ...(warn.length ? { warnings: warn } : {}) }, null, 1);
   const nodesWord = (n) => (n === 1 ? msg("node") : msg("nodes"));
-  const L = [msg("# Minimum nodes: {0}", file), '', basisLine(base), msg("Pool: {0}, traffic {1}×. Condition: {2} on each of {3} seeds.", sel, f, opt.slo, o.seeds), ...quoted(warn), ''];
+  const L = [msg("# Minimum nodes: {0}", file), '', basisLine(judged), msg("Pool: {0}, traffic {1}×. Condition: {2} on each of {3} seeds.", sel, f, opt.slo, o.seeds), ...quoted(warn), ''];
   if (min == null) {
     L.push(res.status === 'infeasible' ? msg("Every pool size from {0} to {1} violates a condition on at least one seed.", range.min, range.max)
       : msg("No checked pool size met the conditions on every seed, and some sizes from {0} to {1} were not checked.", range.min, range.max) + stopText(res));
@@ -569,6 +601,7 @@ function capacityOutcome(pos, opt) {
   warn.push(...capacityEvents(base, o.events, nodes ? { sel, lo: range ? range.min : L.minNodes, hi: range ? range.max : L.maxNodes } : null));
   const res = local(() => (nodes ? X.capacity.searchNodes(base, { pool: sel, traffic: f, range }, o, slo) : X.capacity.searchTraffic(base, o, slo)));
   if (nodes) warn.push(...testedEvents(base, o.events, sel, res.observations.map((x) => x.nodes)));
+  const judged = nodes ? searched(base, o.events, f, res.observations.map((x) => x.nodes), cur) : searched(base, o.events, 1, res.observations.map((x) => x.factor), 1);
 
   // Одна строка на проверенный размер или множитель, условия — по номеру в result.conditions. Отказ — один нарушивший
   // seed с нарушенными условиями. Иначе — сводка по каждому условию с худшим значением и первые L.samples seed поштучно;
@@ -599,9 +632,9 @@ function capacityOutcome(pos, opt) {
     else if (res.status === 'no_pass_observed') error = { code: 'no_passing_multiplier', field: '--slo', message: msg("Every tested traffic multiplier violates a condition on at least one seed, down to {0}× the current traffic.", res.lowestFailing) };
     else error = { code: 'search_incomplete', field: nodes ? '--node-range' : null, message: (nodes ? msg("No checked pool size met the conditions on every seed, and some sizes from {0} to {1} were not checked.", res.range.min, res.range.max) : msg("No tested traffic multiplier met the conditions on every seed.")) + stop };
   }
-  const detail = { command: 'capacity', scenario: pos[0], basis: basisOf(base), slo: opt.slo, set: opt.set || [], seed: o.seed, seeds: o.seeds, ...head, search, budget,
+  const detail = { command: 'capacity', scenario: pos[0], basis: basisOf(judged), slo: opt.slo, set: opt.set || [], seed: o.seed, seeds: o.seeds, ...head, search, budget,
     observations: res.observations.map((x) => ({ [key]: x[key], seed: x.seed, ok: x.ok, window: windowOf(x.window), violations: x.violations.map((v) => ({ ...conditionOf(v), value: orNull(v.value) })), metrics: x.summary })) };
-  return { status: error ? 'failed' : 'ok', basis: basisOf(base), warnings: unique(warn), detail, ...(error ? { error } : {}),
+  return { status: error ? 'failed' : 'ok', basis: basisOf(judged), warnings: unique(warn), detail, ...(error ? { error } : {}),
     result: { ...head, seeds: seedsOf(o), conditions, search, budget, tested },
     recipe: { seed: o.seed, seeds: o.seeds, windows: { search: planned(plan(base, o)) }, scenarios: { search: path.resolve(pos[0]) }, overrides: { search: opt.set || [] }, events: { search: o.events },
       conditions, metrics: [...new Set(slo.map((c) => c.k))], budget: { pairs: res.budget.pairs, steps: res.budget.steps } } };
@@ -660,6 +693,7 @@ const replicaJSON = (names, rep, windows) => ({ intervalSeconds: rep.intervalSec
   windows: windows.map((w) => ({ index: w.index, start: w.start, end: w.end, rows: w.rows.map((x) => ({ ...x, name: names.get(x.id) })), worst: w.worst, error: w.error, ok: w.ok, verdict: windowVerdict(w) })) });
 const MARK = {                                 // причина не ставить «сверено» → строка
   overrides: () => msg("Validation skipped: the run used --set overrides absent from the file."),
+  events: () => msg("Validation skipped: the run injected --event failures absent from the file."),
   idle: (p) => msg("Validation skipped: observations were idle during {0}–{1} s, while the simulated replicas were busy.", p.window.start, p.window.end),
   error: (p) => msg("Validation skipped: error exceeds 15 %") + (p.replicas ? msg(" in replica load or aggregate metrics.") : '.'),
   assumed: () => msg("Validation skipped: calibrate the node with calibrate --apply first. An uncalibrated match may be coincidental."),
@@ -669,12 +703,12 @@ function cmdBacktest(pos, opt) {
   if (!pos[0] || !opt.obs) die(msg("Usage: node cli.js backtest scenario.json --obs examples/observed-window.json [--mark]"));
   const obs = readEvidence(opt, isPrometheus, pos[0]); const { g: g0, warn: loaded } = loadMeasured(pos[0]);
   if (!isPlainObj(obs)) die(msg("{0}: expected an object with metrics and/or replicas", opt.obs));
-  const o = common(opt), g = withSets(g0, opt.set), warn = unique(loaded, inspectEvents([g], o.events));
+  const o = common(opt), g = withEvents(withSets(g0, opt.set), o.events), warn = unique(loaded, inspectEvents([g], o.events));
   const res = local(() => backtestGraph(g, obs, o)), { run: r, metrics, replicas: rep, windows, worst, idle } = res, rows = factRows(metrics);
   const verdict = backtestVerdict(worst, idle), names = new Map(g.nodes.map((n) => [n.id, n.name]));
   let mark = '';
   if (opt.mark) {
-    const p = proposeMark(g0, res, opt.set);
+    const p = proposeMark(g0, res, opt.set, o.events);
     if (!p.allowed) mark = MARK[p.reason](p);
     else { const { g: w } = loadMeasured(pos[0], { noTraces: true }); w.basis = 'validated'; w.basisNote = msg("Validated on {0} against {1}, worst error {2} %", today(), path.basename(opt.obs), (p.worst * 100).toFixed(0)); writeOutput(pos[0], dumpScenario(w), opt.protectedObservations); mark = msg("Evidence in {0} is now validated.", pos[0]); }
   }
@@ -718,7 +752,8 @@ const caseNote = (k, r) => (r.proven && r.basis === k.g.basis && r.basis !== 'as
 const evidenceLine = (r) => (r.basis !== 'assumed' && !r.proven ? msg("Evidence: {0} (UNCONFIRMED — see the evidence check below).", T.BASIS[r.basis])
   : msg("Evidence: {0}. {1}.", T.BASIS[r.basis], T.BASIS_HINT[r.basis]));
 function caseText(r) {
-  const { k, a, b } = r, keys = GOLD.concat(['need']).filter((m) => a.mean[m] != null), note = caseNote(k, r);
+  const { k, a, b } = r, note = caseNote(k, r);
+  const keys = [...new Set([...GOLD, ...r.claims.map((q) => q.metric), 'need'])].filter((m) => a.mean[m] != null || (b && b.mean[m] != null));   // claimed metrics too
   const rel = (m) => change(b && a.mean[m] && num(b.mean[m]) ? b.mean[m] / a.mean[m] - 1 : null);
   const L = [msg("# Case: {0}", k.c.title), '', msg("Question: {0}", k.c.question), ...(k.c.answer ? [msg("Author’s answer: {0}", k.c.answer)] : []), '',
     evidenceLine(r) + (note ? ' ' + sentence(note) : ''), head(k.file, { duration: r.duration, warmup: r.warmup }, { ...k.o, events: [] }), ...k.warn.map((w) => '> ' + w), '',
@@ -911,14 +946,14 @@ function cmdSchema(pos, opt) {
     '```bash', documentName() + ' compare scenarios/gateway.json --set-b "@router.spillGap=4" --set-b "@router.spillRatio=1.2"', '```', '',
     msg("Compare TTFT p95 and the share of prompt tokens served from cache."), '');
   L.push(msg("## Metrics"), '', table([msg("Key"), msg("Description")], KEYS.map((k) => ['`' + k + '`', M[k][0] + (NOTE[k] ? ': ' + NOTE[k] : '')])), '',
-    msg("Break-even is available per seed in `run --json` as `runs[].even` = `{ u, apiCall, ownCall, apiName, nApi }`. It is a pool-wide estimate. `u` is the utilization above which the LLM pool is cheaper than the external API. `ownCall` estimates cost per call on your pool and `apiCall` prices those tokens on the API. The first external API in `nodes[]` supplies prices. Its name is `apiName`, and `nApi` counts the APIs on the graph. The estimate assumes the provider would cache the same fraction of the prompt and charge `priceCached` for those tokens. Missing external API, no calls on your nodes, or zero prices give `even` = null. No cross-seed mean, SLO or `--metrics` selector is available for break-even."), '',
+    msg("Break-even is available per seed in `run --json` as `runs[].even` = `{ u, apiCall, ownCall, apiName, nApi }`. It is a pool-wide estimate. `u` is the utilization above which the LLM pool is cheaper than the external API. `ownCall` estimates cost per call on your pool and `apiCall` prices those tokens on the API. The first external API in `nodes[]` supplies prices. Its name is `apiName`, and `nApi` counts the APIs on the graph. The estimate assumes the provider would cache the same fraction of the prompt and charge `priceCached` for those tokens. Missing external API, no calls on your nodes, or zero prices give `even` = null. `run --format agent-v1` gives the mean over seeds as `result.even`, null when a seed has none, and the `run` report prints it in one line. No SLO or `--metrics` selector is available for break-even."), '',
     msg("## Command-line overrides"), '', msg("- `--set \"node.parameter=value\"`: select a node by name, ID, wildcard (`LLM-*`) or type (`@llm`, `@source`, `@router`)."),
     msg("- `--set \"traffic=1.5\"`: scale traffic from all sources."), msg("- `--set \"pool:@llm=6\"`: resize the pool to six nodes by cloning the first node or removing extra nodes."), msg("- `--set \"cfg.thr=80\"`: set the target peak utilization for sizing."));
   return L.join('\n');
 }
 // init writes a new file with -o and replaces one only with --force: a repeated init keeps an edited scenario.
 function cmdInit(pos, opt) {
-  const name = pos[0]; if (!['gateway', 'rag', 'agent', 'day'].includes(name)) die(msg("Templates: gateway, rag, agent, day. Example: node cli.js init gateway -o my.json"));
+  const name = pos[0]; if (!['platform', 'gateway', 'rag', 'agent', 'day'].includes(name)) die(msg("Templates: platform, gateway, rag, agent, day. Example: node cli.js init platform -o my.json"));
   if (opt.force && !opt.out) die(msg("--force replaces the file named by -o. Add -o <file>, or drop --force to print the template."));
   if (opt.out && !opt.force) opt.newFile = msg("{0} already exists. Choose another file name, or add --force to replace it with the template.", opt.out);
   return dumpScenario(T.template(name, 'h'));

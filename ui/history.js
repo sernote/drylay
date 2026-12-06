@@ -55,6 +55,22 @@ function createHistory(limit = 100) {
     redo() { open = null; const s = undone.pop() || null; if (s) done.push(s); return s; },
     has: (step) => done.includes(step),
     states: () => [...new Set([...done, ...undone].flatMap((s) => [s.before, s.after]))],
+    // States of the current run only: stops at any replace step because undoing/redoing across it installs a fresh run.
+    currentRunStates() {
+      const out = [];
+      for (let i = done.length - 1; i >= 0; i--) {
+        const s = done[i];
+        out.push(s.after);
+        if (s.replace) break;
+        out.push(s.before);
+      }
+      for (let i = undone.length - 1; i >= 0; i--) {
+        const s = undone[i];
+        if (s.replace) break;
+        out.push(s.before, s.after);
+      }
+      return [...new Set(out)];
+    },
     get canUndo() { return done.length > 0; },
     get canRedo() { return undone.length > 0; },
   };

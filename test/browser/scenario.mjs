@@ -113,7 +113,7 @@ export const checks = [
       const stored = JSON.stringify({ graph: privateGateway() });
       const { page } = await open({ init: `if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('drylay.v1', ${JSON.stringify(stored)}); }` });
       for (let pass = 0; pass < 2; pass++) {
-        assert.deepEqual(await page.evaluate(() => window.__drylay.G.nodes.map((n) => n.name)), T.template('gateway', 'h').nodes.map((n) => n.name), 'the template is open');
+        assert.deepEqual(await page.evaluate(() => window.__drylay.G.nodes.map((n) => n.name)), T.template('platform', 'h').nodes.map((n) => n.name), 'the template is open');
         const toast = await page.locator('#toast span').textContent();
         assert.match(toast, /^Could not open the saved draft\. /);
         assert.match(toast, NAMES_TYPE);

@@ -1,6 +1,6 @@
 'use strict';
 // The READMEs and the case catalogs say what the code does: the output excerpts are lines the CLI prints today, every
-// bundled case is listed with its simulator link, local links resolve, and the checkout commands run as written.
+// bundled case is listed with its simulator link, local links resolve, and the npx commands run as written.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { spawnSync } = require('node:child_process');
@@ -32,17 +32,14 @@ for (const [file, lang] of [['README.md', 'en'], ['README.ru.md', 'ru']]) {
   });
 }
 
-// npm still serves 0.1.0, which prints older numbers for this case (0.22 → 2.00 s). The quickstart runs the GitHub
-// source the excerpt comes from and says why, between the command and the excerpt.
-for (const [file, command] of [['README.md', 'npm exec --yes --package=github:sernote/drylay -- drylay case run timestamp-in-prompt'],
-  ['README.ru.md', 'npm exec --yes --package=github:sernote/drylay -- drylay --lang ru case run timestamp-in-prompt']]) {
-  test(`${file} runs the quickstart from the source its excerpt comes from`, () => {
-    const text = read(file), fence = '```sh\n' + command + '\n```\n';
-    assert.ok(text.includes(fence), 'the quickstart command');
-    assert.doesNotMatch(text, /npx @ser_no\/drylay/, 'npm serves 0.1.0 with older numbers');
-    const between = text.slice(text.indexOf(fence) + fence.length, text.indexOf('```text', text.indexOf(fence)));
-    assert.match(between, /0\.1\.0/, 'names the version npm serves');
-    assert.match(between, /0[.,]22 → 2[.,]00/, 'and the numbers it prints');
+// The quickstart runs the published package by its npm name, without the GitHub workaround 0.1.0 needed.
+const NPX = `npx ${JSON.parse(read('package.json')).name} `;
+for (const file of ['README.md', 'README.ru.md']) {
+  test(`${file} runs the quickstart from the published package`, () => {
+    const text = read(file);
+    assert.ok(blocks(text).some((b) => b.lang === 'sh' && b.body.split('\n').some((l) => l.startsWith(NPX) && /case run timestamp-in-prompt$/.test(l))), 'the quickstart command');
+    assert.doesNotMatch(text, /github:sernote|npm exec --yes --package=/, 'no GitHub workaround');
+    assert.doesNotMatch(text, /0\.1\.[01]\b/, 'no note about an older version');
   });
 }
 
@@ -65,7 +62,7 @@ const trafficCases = cases.filter((c) => { const v = JSON.parse(read(`cases/${c}
 for (const file of ['README.md', 'README.ru.md', 'cases/README.md', 'cases/README.ru.md']) {
   test(`${file} names the comparisons that change the traffic`, () => {
     assert.deepEqual(trafficCases, ['stream-speed-limit']);
-    const prefix = file.startsWith('cases/') ? '' : 'cases/', intro = read(file).split('\n\n').find((p) => /Seven cases|Семь кейсов/.test(p));
+    const prefix = file.startsWith('cases/') ? '' : 'cases/', intro = read(file).split('\n\n').find((p) => /(?:Seven|Six) cases|(?:Семь|Шесть) кейсов/.test(p));
     assert.ok(intro, 'the paragraph that counts the comparisons');
     for (const c of trafficCases) assert.ok(intro.includes(`](${prefix}${c})`), `${c} is named where the comparisons are counted`);
   });
@@ -88,18 +85,32 @@ test('local links in the edited documents resolve, including heading anchors', (
   }
 });
 
-test('the checkout commands in both READMEs run as written', (t) => {
+// Every npx command of a README runs in order in one empty directory, as a reader copies them. An output excerpt that
+// follows a block holds only lines its last command prints, and the capacity search finds a minimum.
+test('the npx commands in both READMEs run as written and print their excerpts', (t) => {
   for (const [file, lang] of [['README.md', 'en'], ['README.ru.md', 'ru']]) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drylay-docs-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-    const commands = blocks(read(file)).filter((b) => b.lang === 'sh').flatMap((b) => b.body.trim().split('\n')).filter((l) => l.startsWith('node cli.js '));
-    assert.equal(commands.length, 2, file);
-    let last;
-    for (const line of commands) {
-      const args = line.slice('node cli.js '.length).match(/"[^"]*"|\S+/g).map((a) => a.replace(/^"|"$/g, ''));
-      last = cli(dir, lang, args);
+    const all = blocks(read(file)), outputs = new Map();
+    let capacity;
+    all.forEach((b, i) => {
+      if (b.lang !== 'sh') return;
+      for (const line of b.body.trim().split('\n').filter((l) => l.startsWith(NPX))) {
+        const args = line.slice(NPX.length).match(/"[^"]*"|\S+/g).map((a) => a.replace(/^"|"$/g, ''));
+        outputs.set(i, cli(dir, lang, args));
+        if (args.includes('capacity')) capacity = outputs.get(i);
+      }
+    });
+    assert.ok(outputs.size >= 3, `${file}: the case, the compare and the capacity blocks`);
+    let excerpts = 0;
+    for (const [i, printed] of outputs) {
+      if (!all[i + 1] || all[i + 1].lang !== 'text') continue;
+      excerpts++;
+      for (const line of all[i + 1].body.trimEnd().split('\n')) assert.ok(printed.split('\n').includes(line), `${file}: not printed: ${line}`);
     }
-    const answer = JSON.parse(last);
+    assert.equal(excerpts, 2, `${file}: the case and the compare excerpts`);
+    assert.ok(all.some((b) => b.lang === 'sh' && / compare .*--set-b /.test(b.body)), `${file} shows a compare dry test`);
+    const answer = JSON.parse(capacity);
     assert.equal(answer.status, 'ok', file);
     assert.equal(answer.result.search.status, 'minimum', file);
   }

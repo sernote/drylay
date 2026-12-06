@@ -94,6 +94,18 @@ function createEditorSession(graph, makeSim, options = {}) {
       lastStep = steps.record(before, snapshot(graph), { key }) || lastStep;
       return out;
     },
+    // A fault injected into the live run: not undoable in graph history, so it downgrades validated evidence across the
+    // open diagram and all snapshots reachable within the current run before an earlier edit's undo can restore it.
+    applyFault(change) {
+      cancelReplay();
+      const out = change(graph, sim);
+      sim.touch();
+      let lowered = false;
+      for (const s of [graph, ...steps.currentRunStates()]) {
+        if (s.basis === 'validated') { s.basis = 'assumed'; delete s.basisNote; lowered = true; }
+      }
+      return { out, lowered };
+    },
     // The editable state now, for a change that ends later.
     snapshot: () => snapshot(graph),
     sealEdit() { steps.seal(); },

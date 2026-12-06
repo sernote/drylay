@@ -11,7 +11,7 @@ body:
     attributes:
       label: Version
       description: The output of `drylay schema --json` starts with the edition and build ID. Paste them with the npm version or the commit you ran.
-      placeholder: "@ser_no/drylay 0.1.1, build 73236617e119"
+      placeholder: "@ser_no/drylay 0.2.0, build 73236617e119"
     validations:
       required: true
   - type: dropdown

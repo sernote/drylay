@@ -6,6 +6,7 @@ const blur = (page) => page.evaluate(() => document.activeElement && document.ac
 // The page writes the keys of its platform: ⌘ on a Mac, Ctrl elsewhere.
 const isMac = (page) => page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
 const hint = (page) => page.evaluate(() => { const h = document.querySelector('#run-hint'); return h && !h.hidden && h.getClientRects().length > 0 ? h.querySelector('span').textContent : null; });
+const nudged = (page) => page.evaluate(() => document.querySelector('#run').classList.contains('nudge'));
 
 export const checks = [
   {
@@ -38,6 +39,9 @@ export const checks = [
     name: 'a first visit shows how to start at Run until the run starts; a saved draft shows no hint',
     async run({ open }) {
       const { page } = await open();
+      assert.deepEqual(await page.evaluate(() => ({ nodes: window.__drylay.G.nodes.length, t: window.__drylay.sim.t, pressed: document.querySelector('#run').getAttribute('aria-pressed') })),
+        { nodes: 9, t: 0, pressed: 'false' }, 'opens paused at 0:00 with the 9-node starter platform diagram');
+      assert.equal(await nudged(page), true, 'Run is highlighted while paused at 0:00');
       assert.equal(await hint(page), 'Press Run or Space to start the simulation. Then select a node and try Take node down.');
       await page.locator('#language').click();
       assert.equal(await hint(page), 'Нажмите «Пуск» или пробел, чтобы запустить симуляцию. Потом выберите узел и нажмите «Уронить узел».');
@@ -45,20 +49,25 @@ export const checks = [
       await blur(page);
       await page.keyboard.press(' ');
       assert.equal(await hint(page), null, 'gone once the run starts');
+      assert.equal(await nudged(page), false, 'Run stops pulsing once the run starts');
       await page.keyboard.press(' ');
       assert.equal(await hint(page), null, 'and stays gone');
       const { page: blank } = await open();
       await blank.locator('#menu summary').click();
       await blank.locator('[data-tpl=""]').click();
       assert.equal(await hint(blank), null, 'a blank canvas has nothing to run');
+      assert.equal(await nudged(blank), false, 'a blank canvas does not highlight Run');
       await blank.keyboard.press('Control+z');
       assert.match(await hint(blank) || '', /^Press Run/, 'the template is back, and with it the hint');
+      assert.equal(await nudged(blank), true, 'and Run is highlighted again');
       const { page: closed } = await open();
       await closed.locator('#run-hint button').click();
       assert.equal(await hint(closed), null, 'its close button hides it');
+      assert.equal(await nudged(closed), true, 'Run stays highlighted while paused at 0:00');
       const saved = { dir: 'h', cfg: { thr: 75 }, nodes: [{ id: 'c', type: 'source', name: 'Saved', x: 40, y: 40 }], edges: [] };
       const { page: returning } = await open({ init: `localStorage.setItem('drylay.v1', ${JSON.stringify(JSON.stringify({ graph: saved }))})` });
       assert.equal(await hint(returning), null, 'a returning visitor with a draft sees no hint');
+      assert.equal(await nudged(returning), true, 'a paused runnable draft still highlights Run at 0:00');
     },
   },
   {
@@ -66,6 +75,9 @@ export const checks = [
     async run({ open }) {
       const { page: linkedCase } = await open({ hash: '?case=timestamp-in-prompt' });
       assert.equal(await hint(linkedCase), null, 'a ?case= link opens a prepared case, not a first visit');
+      assert.equal(await nudged(linkedCase), true, 'a ?case= link highlights Run while paused at 0:00');
+      await linkedCase.locator('#run').click();
+      assert.equal(await nudged(linkedCase), false, 'starting the case run clears the Run highlight');
       const missingCase = await open({ hash: '?case=no-such-case' });
       assert.equal(await hint(missingCase.page), null, 'an unknown ?case= is still a link visit');
       const graph = { dir: 'h', cfg: { thr: 75 }, nodes: [{ id: 'c', type: 'source', name: 'Shared', x: 40, y: 40 }, { id: 'd', type: 'source', name: 'Extra', x: 40, y: 240 }], edges: [] };

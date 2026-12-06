@@ -4,14 +4,14 @@ These are the maintainer steps for publishing a version. CI tests every change, 
 
 ## This release
 
-- **Version:** 0.1.1, tag `v0.1.1`. Version 0.1.0 is on npm and cannot be published again.
-- **Release notes:** `docs/releases/v0.1.1.md`, with the Russian translation in `docs/releases/v0.1.1.ru.md`
-- **Description:** Simulate LLM traffic, latency, capacity and cost in your browser or terminal.
+- **Version:** 0.2.0, tag `v0.2.0`. Version 0.1.0 is on npm and cannot be published again. Version 0.1.1 was never published; 0.2.0 includes its changes.
+- **Release notes:** `docs/releases/v0.2.0.md`, with the Russian translation in `docs/releases/v0.2.0.ru.md`
+- **Description:** Runnable platform model: test changes in browser or CLI on the same JSON before prod.
 - **Website:** https://drylay.tech/
 - **Topics:** `capacity-planning`, `discrete-event-simulation`, `inference`, `llm`, `llmops`, `prefix-caching`, `simulation`
 - **Social preview:** `docs/social-preview.png`, a 1200 × 630 PNG under 1 MB. The site serves the same image at https://drylay.tech/og.png.
 
-The description is the repository's current About text, the first line of both READMEs, the `description` of `package.json` and the page's meta description. The topics are the repository's current topics; `package.json` keywords include them. `npm test` checks that these values match.
+The description is the `description` of `package.json` and the page's meta description, and it states the headline of both READMEs; step 5 sets it as the repository's About text. The topics are the repository's current topics; `package.json` keywords include them. `npm test` checks that these values match.
 
 ## 1. Check the release from a clean checkout
 
@@ -23,10 +23,10 @@ node build.js --check
 node cli.js schema | diff -u docs/SCHEMA.md -
 DRYLAY_LANG=ru node cli.js schema | diff -u docs/SCHEMA.ru.md -
 node test/browser.mjs
-node scripts/release-assets.js v0.1.1 "$(mktemp -d)/downloads"
+node scripts/release-assets.js v0.2.0 "$(mktemp -d)/downloads"
 ```
 
-The last command refuses any tag other than `v` plus the version in `package.json`. It writes the downloads the GitHub release will get, `drylay.html` and `ser_no-drylay-0.1.1.tgz`, and prints their sizes and SHA-256 digests.
+The last command refuses any tag other than `v` plus the version in `package.json`. It writes the downloads the GitHub release will get, `drylay.html` and `ser_no-drylay-0.2.0.tgz`, and prints their sizes and SHA-256 digests.
 
 ## 2. Merge to main
 
@@ -39,26 +39,32 @@ Tag the merged commit and publish from it. The `prepare` step builds the page in
 ```sh
 git switch --detach <merged commit>
 git status --short
-git tag -a v0.1.1 -m "Drylay 0.1.1"
+git tag -a v0.2.0 -m "Drylay 0.2.0"
 npm publish --access public --dry-run
 npm publish --access public
-git push origin v0.1.1
-npm view @ser_no/drylay@0.1.1 version homepage
+git push origin v0.2.0
+npm view @ser_no/drylay@0.2.0 version homepage
 ```
 
-`git status --short` must print nothing. `npm view` should print 0.1.1 and https://drylay.tech/.
+`git status --short` must print nothing. `npm view` should print 0.2.0 and https://drylay.tech/.
 
 ## 4. Publish the GitHub release
 
 ```sh
-gh release create v0.1.1 --verify-tag --title "Drylay 0.1.1" --notes-file docs/releases/v0.1.1.md
+gh release create v0.2.0 --verify-tag --title "Drylay 0.2.0" --notes-file docs/releases/v0.2.0.md
 ```
 
 The `release` workflow run checks the tag with `scripts/release-assets.js` and attaches `drylay.html` and the npm archive. If the tag and the version differ, the run fails and attaches nothing.
 
 ## 5. Update the repository page
 
-The About description, website and topics above are already set. The issue forms in `.github/ISSUE_TEMPLATE` apply the `bug`, `enhancement` and `case` labels; GitHub applies only labels that exist, so create the new one once:
+The website and topics above are already set. Set the About description to the one above:
+
+```sh
+gh repo edit sernote/drylay --description "$(node -p "require('./package.json').description")"
+```
+
+The issue forms in `.github/ISSUE_TEMPLATE` apply the `bug`, `enhancement` and `case` labels; GitHub applies only labels that exist, so create the new one once:
 
 ```sh
 gh label create case --repo sernote/drylay --description "A case or a measurement"

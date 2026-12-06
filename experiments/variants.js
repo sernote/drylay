@@ -50,31 +50,41 @@ function nodeRef(g, target, raw) {
   return named[0].id;
 }
 
-// One override in place: "node.parameter=value", "traffic=1.5", "pool:@llm=6" or "cfg.thr=80".
+// One override in place: "node.parameter=value", "traffic=1.5", "pool:@llm=6" or "cfg.thr=80". An override that changes
+// the graph lowers its evidence to assumed when the evidence covers what it changes: validated evidence holds only for the
+// scenario as measured, calibrated evidence for the calibration fields of its nodes.
 function applySet(g, spec) {
   const eq = spec.indexOf('='); if (eq < 1) fail('override_syntax', { spec });
-  const lhs = spec.slice(0, eq).trim(), raw = spec.slice(eq + 1).trim();
+  const lhs = spec.slice(0, eq).trim(), raw = spec.slice(eq + 1).trim(), measured = g.basis === 'validated';
   if (lhs === 'traffic') {
     const f = +raw; if (!(f > 0)) fail('traffic_factor', { value: raw });
     for (const n of g.nodes) if (kindOf(n.type) === 'source') { if (n.trace) n.traceRate = (n.traceRate || 1) * f; else n.p.rps *= f; }
+    if (measured && f !== 1) g.lowered = true;
     return;
   }
-  if (lhs.startsWith('pool:')) return setPool(g, lhs.slice(5), parseInt(raw, 10));
-  if (lhs.startsWith('cfg.')) { const v = +raw; if (!isFinite(v)) fail('expected_number', { target: lhs }); g.cfg[lhs.slice(4)] = v; return; }
+  if (lhs.startsWith('pool:')) {
+    const sel = lhs.slice(5), N = parseInt(raw, 10), before = selectNodes(g, sel).length;
+    setPool(g, sel, N); if (measured && N !== before) g.lowered = true;
+    return;
+  }
+  if (lhs.startsWith('cfg.')) {
+    const v = +raw, k = lhs.slice(4); if (!isFinite(v)) fail('expected_number', { target: lhs });
+    if (measured && g.cfg[k] !== v) g.lowered = true;
+    g.cfg[k] = v; return;
+  }
   const dot = lhs.lastIndexOf('.'); if (dot < 1) fail('override_target', { spec });
   const sel = lhs.slice(0, dot), key = lhs.slice(dot + 1), nodes = selectNodes(g, sel);
   if (!nodes.length) fail('node_not_found', { selector: sel, available: nodeNames(g) });
   for (const n of nodes) {
     const f = T.TYPES[n.type].fields.find((x) => x.k === key);
     if (!f) fail('unknown_parameter', { node: n.name, type: n.type, key, available: T.TYPES[n.type].fields.map((x) => x.k) });
-    if (f.ref !== undefined) n.p[key] = nodeRef(g, lhs, raw);
-    else if (f.bool) { if (raw !== 'true' && raw !== 'false') fail('expected_boolean', { target: lhs }); n.p[key] = raw === 'true'; }
-    else if (f.options) { if (!f.options.some((o) => o[0] === raw)) fail('allowed_values', { target: lhs, allowed: f.options.map((o) => o[0]) }); n.p[key] = raw; }
-    else {
-      const v = +raw; if (!isFinite(v)) fail('expected_number', { target: lhs }); const nv = T.clamp(v, f);
-      if (f.calibration && nv !== n.p[key]) g.lowered = true;   // a manual edit of a calibrated field drops calibration
-      n.p[key] = nv;
-    }
+    let v;
+    if (f.ref !== undefined) v = nodeRef(g, lhs, raw);
+    else if (f.bool) { if (raw !== 'true' && raw !== 'false') fail('expected_boolean', { target: lhs }); v = raw === 'true'; }
+    else if (f.options) { if (!f.options.some((o) => o[0] === raw)) fail('allowed_values', { target: lhs, allowed: f.options.map((o) => o[0]) }); v = raw; }
+    else { const x = +raw; if (!isFinite(x)) fail('expected_number', { target: lhs }); v = T.clamp(x, f); }
+    if (v !== n.p[key] && (measured || f.calibration)) g.lowered = true;
+    n.p[key] = v;
   }
 }
 

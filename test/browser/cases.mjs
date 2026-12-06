@@ -342,6 +342,24 @@ export const checks = [
       assert.ok(gap >= 4, `A and B are visibly apart, side by side or one under the other: ${JSON.stringify(items)}`);
       assert.equal(a.current, 'true');
       assert.ok(a.weight > b.weight, `the current variant stands out from the link: ${a.weight} vs ${b.weight}`);
+      // Every node of the case diagram (including LLM-3) stays visible above the drawer without overlapping #insp.
+      const nodesBox = await page.evaluate(() => {
+        const insp = document.querySelector('#insp').getBoundingClientRect();
+        const cv = document.querySelector('#cv').getBoundingClientRect();
+        return [...document.querySelectorAll('#nodes .node')].map((g) => {
+          const r = g.querySelector('.body').getBoundingClientRect();
+          return { id: g.dataset.id, shown: g.querySelector('.nm').textContent, top: r.top, bottom: r.bottom, left: r.left, right: r.right, inspTop: insp.top, cvTop: cv.top, cvLeft: cv.left, cvRight: cv.right };
+        });
+      });
+      assert.equal(nodesBox.length, 6);
+      assert.deepEqual(nodesBox.map((n) => n.shown), ['Продуктовые команды', 'LLM-шлюз', 'Роутер', 'LLM-1', 'LLM-2', 'LLM-3'], 'RU case shows Russian display names on canvas');
+      for (const n of nodesBox) {
+        assert.ok(n.top >= n.cvTop - 0.5, `node ${n.shown} is below top edge of canvas: ${JSON.stringify(n)}`);
+        assert.ok(n.bottom <= n.inspTop + 0.5, `node ${n.shown} does not overlap #insp: ${JSON.stringify(n)}`);
+        assert.ok(n.left >= n.cvLeft - 0.5 && n.right <= n.cvRight + 0.5, `node ${n.shown} fits horizontally: ${JSON.stringify(n)}`);
+      }
+      // Underlying scenario JSON keeps original English names so --set/--event and isOriginalCase() stay unbroken.
+      assert.deepEqual(await page.evaluate(() => window.__drylay.G.nodes.map((n) => n.name)), ['Product teams', 'LLM gateway', 'Router', 'LLM-1', 'LLM-2', 'LLM-3']);
       await page.locator('#insp .x').click();
       assert.equal(await page.locator('#insp').isVisible(), false, 'the close button hides the drawer');
       assert.equal(await page.locator('#cv').isVisible(), true, 'the canvas stays');

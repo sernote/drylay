@@ -1,7 +1,7 @@
 'use strict';
 // Experiment operations take prepared graphs and return numbers and objects. Each operation keeps its own window rule:
-// compare runs both sides in the window of A, sweep and capacity plan each candidate after its change, and capacity
-// checks the condition on every seed. Expected numbers come from the CLI at the revision before the extraction.
+// compare plans each side on its own unless a duration is given, sweep and capacity plan each candidate after its
+// change, and capacity checks the condition on every seed. Expected numbers come from the CLI at the revision before the extraction.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');
@@ -36,26 +36,68 @@ test('a replay sweep over traffic plans each candidate after its change and repl
   near(r.rows[2].mean.tokPerSec, 1409.412, 0.001, 'traffic ×2');
 });
 
-test('compare runs B in the window of A, unlike B planned on its own', () => {
+test('compare plans each side on its own when no duration is given, so B is not padded with idle time', () => {
   const g = scenario('replay.json'), gB = withSets(g, ['traffic=2']);
   const r = compare(g, gB, { duration: null, warmup: null, seed: 1, seeds: 1, events: [] }, []);
-  assert.deepEqual([r.duration, r.a.duration, r.b.duration], [731, 731, 731]);
+  assert.deepEqual([r.duration, r.a.duration, r.b.duration], [731, 731, 381]);
   assert.deepEqual([r.a.mean.arr, r.b.mean.arr], [1851, 1851]);
-  near(r.b.mean.tokPerSec, 734.591, 0.001, 'B in the window of A');
-  near(r.metrics.tokPerSec.b, 734.591, 0.001, 'compared B');
-
-  // The same B planned on its own replays the trace twice as fast.
+  near(r.a.mean.tokPerSec, 734.591, 0.001, 'A in its own window');
+  near(r.b.mean.tokPerSec, 1409.412, 0.001, 'B in its own window');
+  near(r.metrics.tokPerSec.b, 1409.412, 0.001, 'compared B');
   assert.deepEqual(plan(gB, {}), { duration: 381, warmup: 0 });
-  const alone = runSeeds(gB, { duration: null, warmup: null, seed: 1, seeds: 1, events: [] });
-  assert.equal(alone.mean.arr, 1851);
-  near(alone.mean.tokPerSec, 1409.412, 0.001, 'B on its own');
+
+  // An explicit duration still runs both sides in the same window.
+  const same = compare(g, gB, { duration: 731, warmup: null, seed: 1, seeds: 1, events: [] }, []);
+  assert.deepEqual([same.a.duration, same.b.duration], [731, 731]);
+  near(same.b.mean.tokPerSec, 734.591, 0.001, 'B in the given window');
+});
+
+test('a metric that leaves zero is a change: no relative delta, but a direction and a consistency', () => {
+  const side = (v) => ({ mean: { hit: v.reduce((a, b) => a + b, 0) / v.length }, runs: v.map((x) => ({ s: { hit: x } })) });
+  assert.deepEqual(compareMetric('hit', side([0, 0]), side([0.69, 0.692]), 2), { a: 0, b: 0.691, delta: null, sameSign: 2, pairs: 2, seeds: 2, status: 'consistent', direction: 'better' });
+  assert.deepEqual(compareMetric('hit', side([0.69, 0.692]), side([0, 0]), 2), { a: 0.691, b: 0, delta: -1, sameSign: 2, pairs: 2, seeds: 2, status: 'consistent', direction: 'worse' });
+  assert.equal(compareMetric('hit', side([0, 0]), side([0, 0]), 2).status, 'unchanged');
+  const ttft = (v) => ({ mean: { ttft95: v.reduce((a, b) => a + b, 0) / v.length }, runs: v.map((x) => ({ s: { ttft95: x } })) });
+  assert.deepEqual(compareMetric('ttft95', ttft([0, 0, 0]), ttft([0.5, 0, 1]), 3), { a: 0, b: 0.5, delta: null, sameSign: 2, pairs: 3, seeds: 3, status: 'mixed', direction: 'worse' });
+});
+
+test('a small shift the paired seeds do not hold apart from their spread is unconfirmed; a steady one stays consistent', () => {
+  const side = (v) => ({ mean: { tpot95: v.reduce((a, b) => a + b, 0) / v.length }, runs: v.map((x) => ({ s: { tpot95: x } })) });
+  // rag.json with Reranker.conc=1, seeds 7–9: TPOT p95 +0.9 % with per-seed differences 0.14, 0.66, 0.44 (t = 2.8).
+  const jitter = compareMetric('tpot95', side([40.0, 44.0, 48.0]), side([40.142, 44.658, 48.44]), 3);
+  assert.deepEqual([jitter.status, jitter.direction, jitter.sameSign], ['unconfirmed', null, 3]);
+  // Under 0.5 % stays unchanged, whatever the spread.
+  assert.deepEqual([compareMetric('tpot95', side([40, 44, 48]), side([40.1, 44.1, 48.1]), 3).status], ['unchanged']);
+  // Two seeds: a 2.6 % drop that a paired test cannot hold apart is unconfirmed, not unchanged; 100 → 97 % over five too.
+  const ok = (v) => ({ mean: { okShare: v.reduce((a, b) => a + b, 0) / v.length }, runs: v.map((x) => ({ s: { okShare: x } })) });
+  assert.deepEqual([compareMetric('okShare', ok([1, 0.9992]), ok([0.99, 0.9562]), 2)].map((m) => [m.status, m.direction, m.sameSign]), [['unconfirmed', null, 2]]);
+  assert.equal(compareMetric('okShare', ok([1, 1, 1, 1, 1]), ok([0.99, 0.95, 1, 0.98, 0.93]), 5).status, 'unconfirmed');
+  // Every seed moves by the same 0.5: a steady shift even under a large spread.
+  const steady = compareMetric('tpot95', side([20, 22, 24]), side([20.5, 22.5, 24.5]), 3);
+  assert.deepEqual([steady.status, steady.direction], ['consistent', 'worse']);
+  // A large change is never called noise.
+  assert.equal(compareMetric('tpot95', side([10, 20, 30]), side([12, 21, 36]), 3).status, 'consistent');
+});
+
+test('compare of rag.json with a single-slot reranker: TPOT p95 jitter is unconfirmed, the TTFT p95 shift stays', () => {
+  const g = scenario('rag.json'), r = compare(g, withSets(g, ['Reranker.conc=1']), { duration: null, warmup: null, seed: 7, seeds: 3, events: [] }, []);
+  assert.deepEqual([r.metrics.tpot95.status, r.metrics.tpot95.direction], ['unconfirmed', null]);
+  assert.deepEqual([r.metrics.ttft95.status, r.metrics.ttft95.direction], ['consistent', 'better']);
+});
+
+test('compare of gateway.json with no shared prefix against 70 % shared: the cache hit leaves zero', () => {
+  const g = scenario('gateway.json');
+  const r = compare(withSets(g, ['@source.sharedPct=0']), withSets(g, ['@source.sharedPct=70']), { duration: 120, warmup: 0, seed: 1, seeds: 2, events: [] }, []);
+  assert.equal(r.metrics.hit.a, 0);
+  assert.ok(r.metrics.hit.b > 0.5, String(r.metrics.hit.b));
+  assert.deepEqual([r.metrics.hit.delta, r.metrics.hit.status, r.metrics.hit.direction], [null, 'consistent', 'better']);
 });
 
 test('a condition the mean meets fails on the first seed that violates it, and capacity stops there', () => {
   const okShare = [{ k: 'okShare', op: '>=', v: 0.99 }], seeds = [{ s: { okShare: 0.98 } }, { s: { okShare: 1 } }];
   const mean = aggregate(seeds).mean;
   assert.equal(mean.okShare, 0.99);
-  assert.deepEqual(violations(okShare, mean), [], 'compare and sweep judge the mean');
+  assert.deepEqual(violations(okShare, mean), [], 'compare judges the mean');
   const asked = [];
   const r = checkSeeds(2, (i) => { asked.push(i); return seeds[i]; }, okShare);
   assert.equal(r.ok, false);
@@ -317,12 +359,42 @@ test('combinations change the last variation fastest and the first best row wins
   assert.equal(r.best, r.rows[0]);
 });
 
+test('sweep checks the conditions on every seed: a mean that passes does not hide a seed that fails', () => {
+  // gateway.json at traffic ×1.3, seeds 1–3: success 100 %, 96.6 % and 92.7 %, a mean of 96.4 %.
+  const r = sweep(scenario('gateway.json'), [{ lhs: 'traffic', values: ['1.3', '0.5'] }], { duration: 120, warmup: null, seed: 1, seeds: 3, events: [] }, [{ k: 'okShare', op: '>=', v: 0.95 }], 'perReq');
+  near(r.rows[0].mean.okShare, 0.96421, 0.0001, 'the mean meets the condition');
+  assert.equal(r.rows[0].slo, false);
+  assert.equal(r.rows[0].violations.length, 1);
+  assert.deepEqual([r.rows[0].violations[0].k, r.rows[0].violations[0].op, r.rows[0].violations[0].v], ['okShare', '>=', 0.95]);
+  near(r.rows[0].violations[0].value, 0.92687, 0.0001, 'the value of the first seed that fails');
+  assert.deepEqual([r.rows[1].slo, r.rows[1].violations], [true, []]);
+  assert.equal(r.best, r.rows[1], 'only a row that passes on every seed can be best');
+});
+
+test('sweep picks the best row in the direction it is given, and each row says whether an override lowered its basis', () => {
+  const grid = [{ lhs: '@llm.maxSeqs', values: ['16', '32', '64'] }], o = { duration: 120, warmup: 0, seed: 1, seeds: 1, events: [] };
+  assert.deepEqual(sweep(scenario('gateway.json'), grid, o, [], 'tokPerSec', 'high').best.values, ['32']);
+  assert.deepEqual(sweep(scenario('gateway.json'), grid, o, [], 'tokPerSec', 'low').best.values, ['16']);
+  assert.deepEqual(sweep(scenario('gateway.json'), grid, o, [], 'perReq').best.values, sweep(scenario('gateway.json'), grid, o, [], 'perReq', 'low').best.values, 'the catalog direction by default');
+  const calibrated = { ...scenario('gateway.json'), basis: 'calibrated' };
+  const rows = sweep(calibrated, [{ lhs: '@llm.decodeTps', values: ['60', '70'] }], { ...o, duration: 10 }, [], 'perReq').rows;
+  assert.deepEqual(rows.map((r) => r.lowered), [false, true], '60 is the value already there');
+});
+
 test('the CLI reports too many runs before an unknown metric, with the old wording and exit code', () => {
   const cli = (...args) => { try { execFileSync(process.execPath, [path.join(repo, 'cli.js'), ...args], { cwd: repo, env: { ...process.env, DRYLAY_LANG: 'en' }, encoding: 'utf8', stdio: 'pipe' }); return null; } catch (e) { return [e.status, e.stderr]; } };
   assert.deepEqual(cli('sweep', 'scenarios/gateway.json', '--vary', 'traffic=1:61:1', '--vary', 'pool:@llm=1:50:1', '--seeds', '1', '--metrics', 'nope'),
     [2, 'Error: Too many runs: 3050 combinations × 1 seeds. Reduce the combinations or --seeds\n']);
   assert.deepEqual(cli('sweep', 'scenarios/gateway.json', '--vary', 'traffic=1:60:1', '--vary', 'pool:@llm=1:50:1', '--seeds', '1', '--metrics', 'nope'),
     [2, 'Error: Unknown metric nope. Available: ' + require('../metrics/catalog.js').METRICS.map((m) => m.key).join(', ') + '\n']);
+  // A metric with no better direction needs one on --best rather than a silent pick of the lowest value.
+  const [code, text] = cli('sweep', 'scenarios/gateway.json', '--vary', 'traffic=1', '--seeds', '1', '--duration', '10', '--best', 'tokPerSec');
+  assert.equal(code, 2);
+  assert.match(text, /--best tokPerSec:high/);
+  // Only :high or :low may follow the metric.
+  for (const [best, direction] of [['perReq:up', 'up'], ['perReq:high:low', 'high:low'], ['perReq:', '']])
+    assert.deepEqual(cli('sweep', 'scenarios/gateway.json', '--vary', 'traffic=1', '--seeds', '1', '--duration', '10', '--best', best),
+      [2, `Error: --best: invalid direction "${direction}". Use :high or :low.\n`], best);
 });
 
 // Operations stay portable: no files, process, locale or CLI formatting, and the dependency points one way.

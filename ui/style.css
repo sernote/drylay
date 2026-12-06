@@ -179,9 +179,20 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 }
 #run-hint[hidden] { display: none; }
 #run-hint button { flex: none; width: 24px; height: 24px; padding: 0; background: none; border: 0; font-size: 18px; line-height: 1; color: var(--ink-2); }
-#run.nudge { animation: nudge 1.6s ease-in-out 3; }
-@keyframes nudge { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--flow) 35%, transparent); } }
-@media (prefers-reduced-motion: reduce) { #run.nudge { animation: none; } }
+#run.nudge {
+  box-shadow: 0 0 0 2px var(--flow), 0 0 0 6px color-mix(in srgb, var(--flow) 28%, transparent);
+  animation: nudge 1.8s ease-in-out infinite;
+}
+@keyframes nudge {
+  0%, 100% { box-shadow: 0 0 0 2px var(--flow), 0 0 0 4px color-mix(in srgb, var(--flow) 22%, transparent); }
+  50% { box-shadow: 0 0 0 2.5px var(--flow), 0 0 0 8px color-mix(in srgb, var(--flow) 38%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #run.nudge {
+    animation: none;
+    box-shadow: 0 0 0 2.5px var(--flow), 0 0 0 5px color-mix(in srgb, var(--flow) 28%, transparent);
+  }
+}
 .hist { min-width: 34px; padding-inline: 7px; }
 .hist:disabled { opacity: .4; cursor: default; }
 table.keys { border-collapse: collapse; font-size: 13.5px; margin-bottom: 4px; }
@@ -295,9 +306,12 @@ dialog .row { margin-top: 10px; }
   #pal p { display: none; }
   #pal button { width: auto; flex: none; background: var(--card); border-color: var(--line); padding: 6px 9px; gap: 6px; }
   #insp {
-    grid-area: stage; align-self: end; z-index: 3; max-height: 48%; display: none; flex-direction: column;
-    border-left: 0; border-top: 1.5px solid var(--ink); padding: 10px 12px 14px;
+    grid-area: stage; align-self: end; z-index: 3; max-height: 44%; display: none; flex-direction: column;
+    border-left: 0; border-top: 1.5px solid var(--ink); padding: 8px 12px 12px;
   }
+  #insp .case-card h3 { margin: 8px 0 4px; }
+  #insp .case-card .q { margin: 0 0 6px; font-size: 13px; line-height: 1.3; }
+  #insp .case-card .variants { margin: 6px 0; gap: 6px 8px; }
   body.has-sel #insp { display: flex; }
   #insp > * { flex: none; }
   body.started #insp .s-chaos { order: 1; } body.started #insp .s-live { order: 2; }
@@ -310,11 +324,13 @@ dialog .row { margin-top: 10px; }
   .menu .pop .hist-m { display: block; }
   .menu .pop .col + .col { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 4px; }
   #met { flex-direction: column; flex-wrap: nowrap; }
-  .kpis { flex-wrap: nowrap; }
+  .kpis { flex-wrap: wrap; overflow-x: visible; }
   .chartbox { flex: none; width: auto; min-width: 0; height: 40px; border-left: 0; border-bottom: 1px solid var(--line); order: -1; }
   body.has-sel .chartbox { display: none; }
-  .kpi { padding: 6px 12px; }
-  .kpi b { font-size: 18px; }
+  .kpi { padding: 4px 8px; border-bottom: 1px solid var(--grid-strong); }
+  .kpi b { font-size: 15px; line-height: 1.1; }
+  .kpi span { font-size: 11px; margin-top: 1px; }
+  .kpi.errs b, .kpi.basis b { font-size: 13px; line-height: 1.25; }
   .zoom { display: none; }
   body.has-sel #toast { display: none; }
 }
