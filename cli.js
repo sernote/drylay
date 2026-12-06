@@ -284,6 +284,17 @@ function nodeMeans(runs) {
     return m;
   });
 }
+// Break-even against the external API averaged over the seeds, its name and API count from the first seed; null when
+// a seed has none (no external API, no calls on own nodes or zero prices)
+function evenMeans(runs) {
+  const e = runs.map((r) => r.s.even); if (!e.every(Boolean)) return null;
+  const mean = (k) => e.reduce((a, x) => a + x[k], 0) / e.length;
+  return { u: mean('u'), apiCall: mean('apiCall'), ownCall: mean('ownCall'), apiName: e[0].apiName, nApi: e[0].nApi };
+}
+const usd = (v) => '$' + short(v, 5);
+const evenLine = (e) => (e.u <= 1
+  ? msg("Break-even, mean over seeds: the LLM pool costs less than \"{0}\" above {1} % utilization. A call costs {2} on the pool and {3} through the API.", e.apiName, (e.u * 100).toFixed(1), usd(e.ownCall), usd(e.apiCall))
+  : msg("Break-even, mean over seeds: at these prices the LLM pool costs more than \"{0}\" even at full utilization. A call costs {1} on the pool and {2} through the API.", e.apiName, usd(e.ownCall), usd(e.apiCall)));
 // The primary / standby routers with each destination node's received requests averaged over the seeds; null when
 // there are none.
 function standbyMeans(runs) {
@@ -327,22 +338,25 @@ const planned = (r) => ({ duration: r.duration, warmup: r.warmup });
 const seedsOf = (o) => ({ first: o.seed, count: o.seeds });
 const conditionOf = (c) => ({ metric: c.k, op: c.op, threshold: c.v, unit: unitOf(c.k) });
 
+// Validated evidence holds for the scenario as measured: a failure injected with --event takes the run out of it
+const withEvents = (g, events) => { if (events.length && g.basis === 'validated') g.lowered = true; return g; };
+
 /* ---------- команды ---------- */
 function cmdRun(pos, opt, agent) {
   if (!pos[0]) die(msg("Supply a scenario file, e.g. node cli.js run scenarios/gateway.json"), missing('scenario'));
-  const { g: g0, warn } = loadMeasured(pos[0]), o = common(opt), g = withSets(g0, opt.set);
+  const { g: g0, warn } = loadMeasured(pos[0]), o = common(opt), g = withEvents(withSets(g0, opt.set), o.events);
   warn.push(...inspectEvents([g], o.events), ...standbyProblems(g).map((x) => x.message));
-  const r = runSeeds(g, o), nodes = nodeMeans(r.runs), standby = standbyMeans(r.runs);
+  const r = runSeeds(g, o), nodes = nodeMeans(r.runs), standby = standbyMeans(r.runs), even = evenMeans(r.runs);
   const doc = () => ({ command: 'run', scenario: pos[0], set: opt.set || [], duration: r.duration, warmup: r.warmup, seeds: o.seeds, basis: basisOf(g), warnings: warn, needAtLeast: r.needAtLeast, mean: r.mean, min: r.min, max: r.max, errors: r.errs, nodes, ...(standby ? { standby } : {}), runs: r.runs.map((x) => x.s) });
   if (agent) return { status: 'ok', basis: basisOf(g), warnings: warn, detail: doc(),
     result: { window: windowOf(r), seeds: seedsOf(o), metrics: metricTable(KEYS, r), needAtLeast: r.needAtLeast, errors: r.errs,
-      nodes: nodes.map((n) => ({ id: n.id, name: n.name, type: n.type, load: orNull(n.load), bind: orNull(n.bind) })) },
+      nodes: nodes.map((n) => ({ id: n.id, name: n.name, type: n.type, load: orNull(n.load), bind: orNull(n.bind) })), even },
     recipe: { seed: o.seed, seeds: o.seeds, windows: { run: planned(r) }, scenarios: { run: path.resolve(pos[0]) }, overrides: { run: opt.set || [] }, events: { run: o.events }, metrics: KEYS } };
   if (opt.json) return JSON.stringify(doc(), null, 1);
   const keys = KEYS.filter((k) => r.mean[k] != null && !((k === 'bOk' || k === 'bFail') && !r.runs[0].s.bArr));
   const pc = (v) => (v == null ? '—' : (v * 100).toFixed(1));
   return [msg("# Run: {0}", pos[0]), '', basisLine(g), head(pos[0], r, o) + (opt.set ? msg(" Overrides: ") + opt.set.join('; ') + '.' : ''), ...warn.map((w) => '> ' + w), '',
-    table([msg("Metric"), msg("Mean"), msg("Min"), msg("Max")], keys.map((k) => [M[k][0], fmtR(r, k, r.mean[k]), fmtR(r, k, r.min[k]), fmtR(r, k, r.max[k])])), '', ...(keys.includes('perReq') ? [`${quote(M.perReq[0])} — ${NOTE.perReq}.`, ''] : []), ...(r.needAtLeast ? [needNote(r, pos[0], opt.set), ''] : []), errLine(r.errs), '',
+    table([msg("Metric"), msg("Mean"), msg("Min"), msg("Max")], keys.map((k) => [M[k][0], fmtR(r, k, r.mean[k]), fmtR(r, k, r.min[k]), fmtR(r, k, r.max[k])])), '', ...(keys.includes('perReq') ? [`${quote(M.perReq[0])} — ${NOTE.perReq}.`, ''] : []), ...(r.needAtLeast ? [needNote(r, pos[0], opt.set), ''] : []), ...(even ? [evenLine(even), ''] : []), errLine(r.errs), '',
     table([msg("Node"), msg("Type"), msg("Input, rps"), msg("Errors, %"), msg("Utilization, %"), msg("Bottleneck"), msg("From cache, %"), msg("Awake, %"), msg("$ per run")],
       nodes.map((n) => [n.name, n.type, n.rps.toFixed(2), pc(n.errShare), pc(n.load), n.bind ? (n.bind === 'kv' ? msg("KV cache") : n.bind === 'pre' ? 'prefill' : msg("slots")) : '—', pc(n.hit), n.awake != null && n.awake < 0.9995 ? pc(n.awake) : '—', n.cost ? n.cost.toFixed(4) : '—'])),
     ...(standby ? ['', ...standbyTable(standby)] : []),
@@ -365,7 +379,7 @@ function cmdCompare(pos, opt, agent) {
   if (!pos[1] && !opt['set-b']) die(msg("Supply a second scenario or overrides for variant B, e.g. --set-b \"@router.strategy=least\""), missing('b'));
   const A0 = loadMeasured(pos[0], pos[1] ? { input: { variant: 'a' } } : {}), B0 = pos[1] ? loadMeasured(pos[1], { input: { variant: 'b' } }) : A0, o = common(opt);
   const setsB = (opt.set || []).concat(opt['set-b'] || []);
-  const gA = withSets(A0.g, opt.set), gB = withSets(B0.g, setsB, () => { try { V.withSets(B0.g, opt.set); return '--set-b'; } catch (e) { return '--set'; } });
+  const gA = withEvents(withSets(A0.g, opt.set), o.events), gB = withEvents(withSets(B0.g, setsB, () => { try { V.withSets(B0.g, opt.set); return '--set-b'; } catch (e) { return '--set'; } }), o.events);
   const sideless = (e, lacking) => { const [no, yes] = lacking[0] === 0 ? ['A', 'B'] : ['B', 'A']; return msg("Variant {0} has no node \"{1}\", so the event at {2} s applies only to variant {3}.", no, e.node, e.t, yes); };
   const evWarn = unique(A0.warn, B0.warn, inspectEvents([gA, gB], o.events, { partial: sideless }));
   const slo = parseSlo(opt.slo), res = X.compare.compare(gA, gB, o, slo), { a, b } = res;
@@ -425,7 +439,7 @@ function parseVary(list) {
 function cmdSweep(pos, opt) {
   if (!pos[0]) die(msg("Supply a scenario file"));
   const vary = parseVary(opt.vary); if (!vary.length) die(msg("Supply at least one --vary, e.g. --vary \"traffic=1,1.5,2\" --vary \"pool:@llm=3,4,5\""));
-  const { g: g0, warn: loaded } = loadMeasured(pos[0]), o = common(opt), base = withSets(g0, opt.set), slo = parseSlo(opt.slo);
+  const { g: g0, warn: loaded } = loadMeasured(pos[0]), o = common(opt), base = withEvents(withSets(g0, opt.set), o.events), slo = parseSlo(opt.slo);
   const size = local(() => X.sweep.checkSweepSize(vary, o.seeds));   // предел числа прогонов по размерам — до проверки метрик, как раньше
   const keys = (opt.metrics ? opt.metrics.split(',').map((x) => x.trim()) : ['okShare', 'ttft95', 'e2e95', 'perReq', 'perHour', 'util', 'peak', 'need']);
   for (const k of keys) if (!getMetric(k)) die(msg("Unknown metric {0}. Available: {1}", k, KEYS.join(', ')));
@@ -723,7 +737,8 @@ const caseNote = (k, r) => (r.proven && r.basis === k.g.basis && r.basis !== 'as
 const evidenceLine = (r) => (r.basis !== 'assumed' && !r.proven ? msg("Evidence: {0} (UNCONFIRMED — see the evidence check below).", T.BASIS[r.basis])
   : msg("Evidence: {0}. {1}.", T.BASIS[r.basis], T.BASIS_HINT[r.basis]));
 function caseText(r) {
-  const { k, a, b } = r, keys = GOLD.concat(['need']).filter((m) => a.mean[m] != null), note = caseNote(k, r);
+  const { k, a, b } = r, note = caseNote(k, r);
+  const keys = [...new Set([...GOLD, ...r.claims.map((q) => q.metric), 'need'])].filter((m) => a.mean[m] != null);   // claimed metrics too
   const rel = (m) => change(b && a.mean[m] && num(b.mean[m]) ? b.mean[m] / a.mean[m] - 1 : null);
   const L = [msg("# Case: {0}", k.c.title), '', msg("Question: {0}", k.c.question), ...(k.c.answer ? [msg("Author’s answer: {0}", k.c.answer)] : []), '',
     evidenceLine(r) + (note ? ' ' + sentence(note) : ''), head(k.file, { duration: r.duration, warmup: r.warmup }, { ...k.o, events: [] }), ...k.warn.map((w) => '> ' + w), '',
@@ -916,7 +931,7 @@ function cmdSchema(pos, opt) {
     '```bash', documentName() + ' compare scenarios/gateway.json --set-b "@router.spillGap=4" --set-b "@router.spillRatio=1.2"', '```', '',
     msg("Compare TTFT p95 and the share of prompt tokens served from cache."), '');
   L.push(msg("## Metrics"), '', table([msg("Key"), msg("Description")], KEYS.map((k) => ['`' + k + '`', M[k][0] + (NOTE[k] ? ': ' + NOTE[k] : '')])), '',
-    msg("Break-even is available per seed in `run --json` as `runs[].even` = `{ u, apiCall, ownCall, apiName, nApi }`. It is a pool-wide estimate. `u` is the utilization above which the LLM pool is cheaper than the external API. `ownCall` estimates cost per call on your pool and `apiCall` prices those tokens on the API. The first external API in `nodes[]` supplies prices. Its name is `apiName`, and `nApi` counts the APIs on the graph. The estimate assumes the provider would cache the same fraction of the prompt and charge `priceCached` for those tokens. Missing external API, no calls on your nodes, or zero prices give `even` = null. No cross-seed mean, SLO or `--metrics` selector is available for break-even."), '',
+    msg("Break-even is available per seed in `run --json` as `runs[].even` = `{ u, apiCall, ownCall, apiName, nApi }`. It is a pool-wide estimate. `u` is the utilization above which the LLM pool is cheaper than the external API. `ownCall` estimates cost per call on your pool and `apiCall` prices those tokens on the API. The first external API in `nodes[]` supplies prices. Its name is `apiName`, and `nApi` counts the APIs on the graph. The estimate assumes the provider would cache the same fraction of the prompt and charge `priceCached` for those tokens. Missing external API, no calls on your nodes, or zero prices give `even` = null. `run --format agent-v1` gives the mean over seeds as `result.even`, null when a seed has none, and the `run` report prints it in one line. No SLO or `--metrics` selector is available for break-even."), '',
     msg("## Command-line overrides"), '', msg("- `--set \"node.parameter=value\"`: select a node by name, ID, wildcard (`LLM-*`) or type (`@llm`, `@source`, `@router`)."),
     msg("- `--set \"traffic=1.5\"`: scale traffic from all sources."), msg("- `--set \"pool:@llm=6\"`: resize the pool to six nodes by cloning the first node or removing extra nodes."), msg("- `--set \"cfg.thr=80\"`: set the target peak utilization for sizing."));
   return L.join('\n');

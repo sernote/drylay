@@ -44,6 +44,21 @@ test('run answers with one versioned JSON: assumed evidence, the 891 requests of
   assert.deepEqual(fs.readdirSync(dir), [file], 'the call writes nothing');
 });
 
+test('run reports break-even against the external API as the mean over seeds, and null without one', () => {
+  const day = path.join(repo, 'scenarios', 'day.json'), args = ['run', day, '--duration', '60', '--seed', '1', '--seeds', '2'];
+  const per = JSON.parse(cli([...args, '--json']).stdout).runs.map((x) => x.even);
+  const even = answer(cli([...args, ...AGENT])).result.even, mean = (k) => (per[0][k] + per[1][k]) / 2;
+  assert.deepEqual(Object.keys(even), ['u', 'apiCall', 'ownCall', 'apiName', 'nApi']);
+  assert.deepEqual([even.u, even.apiCall, even.ownCall, even.apiName, even.nApi], [mean('u'), mean('apiCall'), mean('ownCall'), 'External API', 1]);
+  const line = cli(args).stdout.split('\n').filter((l) => /^Break-even/.test(l));
+  assert.equal(line.length, 1);
+  assert.match(line[0], /^Break-even, mean over seeds: the LLM pool costs less than "External API" above 25\.8 % utilization\. A call costs \$0\.00171 on the pool and \$0\.00135 through the API\.$/, line[0]);
+  assert.match(cli(args, { lang: 'ru' }).stdout, /\nБезубыточность, среднее по seed: свои LLM-ноды дешевле «External API», когда пул загружен больше чем на 25\.8 %\./);
+  const none = answer(cli(['run', GATEWAY, ...SHORT, ...AGENT]));
+  assert.equal(none.result.even, null);
+  assert.doesNotMatch(cli(['run', GATEWAY, ...SHORT]).stdout, /Break-even/);
+});
+
 test('an unknown parameter and an unknown command are different machine errors with exit code 2', () => {
   const field = cli(['run', GATEWAY, ...SHORT, '--set', '@llm.noSuchField=1', ...AGENT]), f = answer(field);
   assert.equal(field.status, 2);
@@ -158,7 +173,7 @@ test('the catalog lists capacity among the commands that answer in agent-v1, wit
   assert.deepEqual(capacity.agent.result, ['find', 'pool', 'traffic', 'current', 'baseRps', 'seeds', 'conditions', 'search', 'budget', 'tested']);
   const run = answer(cli(['schema', '--json', '--topic', 'command.run']));
   assert.deepEqual(run.agent.flags.map((f) => f.flag), ['--format', '--report-file'], '--node-range belongs to capacity alone');
-  assert.deepEqual(run.agent.result, ['window', 'seeds', 'metrics', 'needAtLeast', 'errors', 'nodes']);
+  assert.deepEqual(run.agent.result, ['window', 'seeds', 'metrics', 'needAtLeast', 'errors', 'nodes', 'even']);
   assert.ok(run.writes.some((w) => w.flag === '--report-file'), 'the report is a discoverable write');
   for (const id of ['compare', 'check', 'case.run']) assert.ok(answer(cli(['schema', '--json', '--topic', 'command.' + id])).agent.result.length > 0, id);
 });
@@ -1618,7 +1633,7 @@ const modeOf = (binds) => { const seen = binds.filter((b) => b != null); if (!se
 
 test('run --format agent-v1 lists every node in graph order with its id, name, type, mean load and modal bottleneck', () => {
   const out = answer(cli(['run', GATEWAY, ...SHORT, ...AGENT])), g = JSON.parse(fs.readFileSync(GATEWAY, 'utf8'));
-  assert.deepEqual(Object.keys(out.result), ['window', 'seeds', 'metrics', 'needAtLeast', 'errors', 'nodes']);
+  assert.deepEqual(Object.keys(out.result), ['window', 'seeds', 'metrics', 'needAtLeast', 'errors', 'nodes', 'even']);
   assert.deepEqual(out.result.nodes.map((n) => [n.id, n.type]), g.nodes.map((n) => [n.id, n.type]));
   for (const n of out.result.nodes) assert.deepEqual(Object.keys(n), ['id', 'name', 'type', 'load', 'bind'], n.id);
   const detail = JSON.parse(cli(['run', GATEWAY, ...SHORT, '--json']).stdout).nodes;

@@ -137,6 +137,12 @@ test('the headline answer reports the measured peaks and the sizing target they 
   assert.ok(caseRun('timestamp-in-prompt', 'ru').includes(`Ответ автора: ${ru}\n`));
 });
 
+test('case run shows each claimed metric in its table: stream-speed-limit prints TPOT p95', () => {
+  const tpot = rows(cli('en', 'case', 'run', 'stream-speed-limit'), 'Metric').find((r) => r[0] === 'TPOT p95, ms per token');
+  assert.ok(tpot, 'a TPOT p95 row');
+  assert.deepEqual([value(tpot[1]), value(tpot[2]), tpot[3]], [29.89, 36.58, '+22.4 %']);
+});
+
 test('compare prints the same changes as case run', () => {
   const text = cli('en', 'compare', 'scenarios/gateway.json', '--set-b', 'traffic=1.3', '--seed', '1', '--seeds', '5', '--duration', '300');
   assert.doesNotMatch(text, /-0\.0 %/);

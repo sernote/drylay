@@ -71,7 +71,7 @@ const CAPACITY = {
 };
 const OPERATIONS = freeze([
   agent(op('run', msg("Run a scenario and report cost, latency, load and per-node metrics"), scenario, [...RUN(), json], [markdown, asJson], [],
-    { usage: msg("{name} <scenario>"), text: msg("Report cost, latency, load and per-node metrics") }), ['window', 'seeds', 'metrics', 'needAtLeast', 'errors', 'nodes']),
+    { usage: msg("{name} <scenario>"), text: msg("Report cost, latency, load and per-node metrics") }), ['window', 'seeds', 'metrics', 'needAtLeast', 'errors', 'nodes', 'even']),
   agent(op('compare', msg("Compare variants A and B on the same traffic and seeds"), [{ name: 'a', required: true }, { name: 'b', required: false }],
     [...RUN(), multi('set-b', 'node.key=value', msg("Override for variant B only, after the --set overrides")), slo(), json], [markdown, asJson], [],
     { usage: '{name} <A> [B] [{--set-b} ...]', text: msg("Compare variants on the same traffic"), options: msg("{--set-b} \"override\" (variant B), {--slo} \"ttft95<=1.5,okShare>=99.5\"") }),

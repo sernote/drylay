@@ -484,3 +484,33 @@ test('evidence modules depend only on the engine facades, replicas, the catalog 
 });
 
 function near(actual, expected, tolerance, what) { assert.ok(Math.abs(actual - expected) <= tolerance, `${what}: ${actual} is not within ${tolerance} of ${expected}`); }
+
+// Validated evidence holds for the scenario as measured: any override that changes it, a pool size, traffic or an
+// injected failure takes the run out of that scope. Calibrated evidence is a node fit and drops only when an override
+// changes a calibration field.
+test('an override or an --event takes a validated scenario to assumed; calibrated keeps its fit outside calibration fields', () => {
+  const dir = tmp(), gateway = JSON.parse(fs.readFileSync(path.join(repo, 'scenarios', 'gateway.json'), 'utf8'));
+  const write = (name, basis) => { const f = path.join(dir, name); fs.writeFileSync(f, JSON.stringify({ ...gateway, basis })); return f; };
+  const validated = write('validated.json', 'validated'), calibrated = write('calibrated.json', 'calibrated');
+  const SHORT = ['--duration', '10', '--warmup', '0', '--seed', '1', '--seeds', '1', '--json'];
+  const basis = (file, ...args) => { const r = run(['run', file, ...args, ...SHORT]); assert.equal(r.code, 0, r.err); return JSON.parse(r.out).basis; };
+  assert.equal(basis(validated), 'validated');
+  for (const args of [['--set', '@llm.cacheK=1'], ['--set', 'traffic=2'], ['--set', 'pool:@llm=4'], ['--set', '@router.strategy=rr'], ['--set', 'cfg.thr=80'], ['--event', '0:kill:LLM-2']])
+    assert.equal(basis(validated, ...args), 'assumed', args.join(' '));
+  for (const args of [['--set', '@llm.cacheK=400'], ['--set', 'traffic=1'], ['--set', 'pool:@llm=3']])
+    assert.equal(basis(validated, ...args), 'validated', `${args.join(' ')} changes nothing`);
+  assert.equal(basis(calibrated, '--set', 'traffic=2'), 'calibrated');
+  assert.equal(basis(calibrated, '--event', '0:kill:LLM-2'), 'calibrated');
+  assert.equal(basis(calibrated, '--set', '@llm.decodeTps=30'), 'assumed');
+
+  const compare = JSON.parse(run(['compare', validated, '--set-b', 'traffic=2', ...SHORT]).out);
+  assert.equal(compare.basis, 'assumed');
+  assert.equal(JSON.parse(run(['compare', validated, '--set-b', '@router.strategy=affinity', ...SHORT]).out).basis, 'validated', 'both sides as measured');
+  assert.equal(JSON.parse(run(['compare', validated, '--set', '@router.strategy=rr', '--set-b', '@router.strategy=least', ...SHORT]).out).basis, 'assumed', 'neither side as measured');
+  assert.equal(JSON.parse(run(['compare', validated, '--set-b', '@router.strategy=rr', '--event', '0:kill:LLM-2', ...SHORT]).out).basis, 'assumed');
+  const sweep = (...args) => JSON.parse(run(['sweep', validated, ...args, '--metrics', 'okShare', ...SHORT]).out).basis;
+  assert.equal(sweep('--vary', 'traffic=1,2'), 'assumed');
+  assert.equal(sweep('--vary', 'traffic=1'), 'validated');
+  assert.equal(sweep('--vary', 'traffic=1', '--event', '0:kill:LLM-2'), 'assumed');
+  assert.match(run(['run', validated, '--set', 'traffic=2', ...SHORT.slice(0, -1)]).out, /Evidence: assumed\..*The file specified "validated", but an override changed the node's model parameters\./);
+});

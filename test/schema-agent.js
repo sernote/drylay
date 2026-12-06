@@ -97,7 +97,7 @@ test('command.capacity describes its inputs, defaults, units, conditions, format
 
 test('the run topic declares the result fields an installed run answers with, per-node load and bottleneck included', () => {
   const declared = topic('command.run').agent.result;
-  assert.deepEqual(declared, ['window', 'seeds', 'metrics', 'needAtLeast', 'errors', 'nodes']);
+  assert.deepEqual(declared, ['window', 'seeds', 'metrics', 'needAtLeast', 'errors', 'nodes', 'even']);
   const gateway = path.join(official.pkg, 'scenarios', 'gateway.json');
   const out = json(ask(official.bin, ['run', gateway, '--duration', '60', '--warmup', '0', '--seed', '1', '--seeds', '1', '--format', 'agent-v1']));
   assert.deepEqual(Object.keys(out.result), declared);
