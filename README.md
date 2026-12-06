@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/sernote/drylay/actions/workflows/ci.yml/badge.svg)](https://github.com/sernote/drylay/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/@ser_no/drylay)](https://www.npmjs.com/package/@ser_no/drylay) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Drylay — a runnable platform model where a change is seen whole. On the model first, then in prod.**
+**Drylay — a runnable platform model: test changes before prod.**
 
 One JSON file describes the platform. Edit it on the browser board or with a coding agent, then run the same engine in the CLI to dry-test before/after queues, latency, failures and spend. Built-in nodes start with AI platforms: gateways, routers, prefix caches, LLM pools, external APIs, multi-step agents and queued services.
 
@@ -45,8 +45,8 @@ With a stable prefix, three rented replicas serve 69.8% of prompt tokens from ca
 Start from a template or your own JSON, then dry-test the change before you make it. Here every LLM replica's KV cache pool shrinks from 400,000 to 50,000 tokens:
 
 ```sh
-npx @ser_no/drylay init gateway -o platform.json
-npx @ser_no/drylay compare platform.json --set-b "@llm.cacheK=50" --slo "ttft95<=1.5,okShare>=99.5"
+npx @ser_no/drylay init gateway -o gateway.json
+npx @ser_no/drylay compare gateway.json --set-b "@llm.cacheK=50" --slo "ttft95<=1.5,okShare>=99.5"
 ```
 
 ```text
@@ -58,12 +58,12 @@ npx @ser_no/drylay compare platform.json --set-b "@llm.cacheK=50" --slo "ttft95<
 SLO for B: failed — TTFT p95, s: 32.765 (requires <= 1.500); Successful, %: 83.70 (requires >= 99.50).
 ```
 
-The bill stays the same, but active requests now wait for KV room, node queues fill and one request in six is refused. To see where, open `platform.json` in the [simulator](https://drylay.tech/) with **Export or import JSON** and run both versions.
+The bill stays the same, but active requests now wait for KV room, node queues fill and one request in six is refused. To see where, open `gateway.json` in the [simulator](https://drylay.tech/) with **Export or import JSON** and run both versions.
 
 To size the pool instead, search for the smallest one that meets the same targets at twice the traffic:
 
 ```sh
-npx @ser_no/drylay capacity platform.json --find nodes --pool "@llm" --traffic 2 --slo "ttft95<=1.5,okShare>=99.5" --node-range 1:8 --format agent-v1
+npx @ser_no/drylay capacity gateway.json --find nodes --pool "@llm" --traffic 2 --slo "ttft95<=1.5,okShare>=99.5" --node-range 1:8 --format agent-v1
 ```
 
 ## Cases

@@ -45,8 +45,8 @@ npx @ser_no/drylay --lang ru case run timestamp-in-prompt
 Возьмите шаблон или свой JSON и прогоните правку до того, как её делать. Здесь KV-пул каждой реплики LLM уменьшается с 400 000 до 50 000 токенов:
 
 ```sh
-npx @ser_no/drylay --lang ru init gateway -o platform.json
-npx @ser_no/drylay --lang ru compare platform.json --set-b "@llm.cacheK=50" --slo "ttft95<=1.5,okShare>=99.5"
+npx @ser_no/drylay --lang ru init gateway -o gateway.json
+npx @ser_no/drylay --lang ru compare gateway.json --set-b "@llm.cacheK=50" --slo "ttft95<=1.5,okShare>=99.5"
 ```
 
 ```text
@@ -58,12 +58,12 @@ npx @ser_no/drylay --lang ru compare platform.json --set-b "@llm.cacheK=50" --sl
 SLO у B: нарушено — TTFT p95, с: 32.765 (нужно <= 1.500); Успешных, %: 83.70 (нужно >= 99.50).
 ```
 
-Счёт тот же, но активные запросы теперь ждут места в KV-памяти, очереди нод заполняются, и каждый шестой запрос получает отказ. Чтобы увидеть, где именно, откройте `platform.json` в [симуляторе](https://drylay.tech/?lang=ru) через «Экспорт и импорт JSON» и прогоните оба варианта.
+Счёт тот же, но активные запросы теперь ждут места в KV-памяти, очереди нод заполняются, и каждый шестой запрос получает отказ. Чтобы увидеть, где именно, откройте `gateway.json` в [симуляторе](https://drylay.tech/?lang=ru) через «Экспорт и импорт JSON» и прогоните оба варианта.
 
 Чтобы подобрать размер пула, найдите наименьший, который держит те же цели при вдвое большем трафике:
 
 ```sh
-npx @ser_no/drylay --lang ru capacity platform.json --find nodes --pool "@llm" --traffic 2 --slo "ttft95<=1.5,okShare>=99.5" --node-range 1:8 --format agent-v1
+npx @ser_no/drylay --lang ru capacity gateway.json --find nodes --pool "@llm" --traffic 2 --slo "ttft95<=1.5,okShare>=99.5" --node-range 1:8 --format agent-v1
 ```
 
 ## Кейсы

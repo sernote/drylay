@@ -61,7 +61,7 @@ The `release` workflow run checks the tag with `scripts/release-assets.js` and a
 The website and topics above are already set. Set the About description to the one above:
 
 ```sh
-gh repo edit sernote/drylay --description "A runnable platform model where every change is visible end to end: browser board and CLI on one JSON."
+gh repo edit sernote/drylay --description "$(node -p "require('./package.json').description")"
 ```
 
 The issue forms in `.github/ISSUE_TEMPLATE` apply the `bug`, `enhancement` and `case` labels; GitHub applies only labels that exist, so create the new one once:
