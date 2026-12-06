@@ -114,6 +114,8 @@ function liveText(n, r, t) {
   }
 }
 
+const LOWERED = () => tr('Editing model parameters changed the evidence level to “assumed”.', 'Параметры модели ноды изменены вручную: основание чисел теперь «условно»');
+
 // ctx: session; selected() → {kind:'node'|'edge', id} | {kind:'stand'} | null; select(s); forget(): drop the selection
 // without redrawing; renderInspector(); renderLive(force); save(); toast(text, action, fn); undoUntil(step): undoes a
 // step of the session's history and the steps after it.
@@ -128,6 +130,19 @@ function createGraphView(ctx) {
   const nodeById = (id) => graph().nodes.find((n) => n.id === id);
   const displayName = (n) => (n ? (ctx.isCase && ctx.isCase() && i18n.lang === 'ru' && Object.hasOwn(CASE_NODE_RU, n.name) ? CASE_NODE_RU[n.name] : n.name) : '');
   const V = () => graph().dir === 'v';
+  // An edit of a node's model, of the topology or a fault, in one undo step with its evidence: validated evidence holds
+  // for the diagram as measured and drops to assumed, as an override does in the CLI; calibration: true (a calibration
+  // field) drops calibrated evidence too. A name or a position keeps it. → what change returns
+  function editModel(change, { key, calibration = false } = {}) {
+    let lowered = false;
+    const out = session.editInputs((G, sim) => {
+      const r = change(G, sim);
+      if (G.basis === 'validated' || (calibration && G.basis === 'calibrated')) { G.basis = 'assumed'; delete G.basisNote; lowered = true; }
+      return r;
+    }, { key });
+    if (lowered) ctx.toast(LOWERED);
+    return out;
+  }
   const outPt = (n) => (V() ? { x: n.x + W / 2, y: n.y + nodeH(n) } : { x: n.x + W, y: n.y + nodeH(n) / 2 });
   const inPt = (n) => (V() ? { x: n.x + W / 2, y: n.y } : { x: n.x, y: n.y + nodeH(n) / 2 });
 
@@ -322,29 +337,31 @@ function createGraphView(ctx) {
       x: Math.round((c.x - W / 2) / 10) * 10, y: Math.round((c.y - 30) / 10) * 10 };
     const h = nodeH(n), hits = () => G.nodes.some((m) => Math.abs(m.x - n.x) < W + 10 && n.y < m.y + nodeH(m) + 10 && m.y < n.y + h + 10);
     for (let i = 0; i < 60 && hits(); i++) { if (V()) n.x += 20; else n.y += 20; }   // не кладём новый узел поверх старых
-    session.editInputs((g) => g.nodes.push(n)); renderNodes(); ctx.select({ kind: 'node', id: n.id }); ctx.save();
+    editModel((g) => g.nodes.push(n)); renderNodes(); ctx.select({ kind: 'node', id: n.id }); ctx.save();
   }
   function addEdge(from, to) {
     const why = edgeProblem(graph(), from, to); if (why) return ctx.toast(why);
-    session.editInputs((g) => g.edges.push({ id: newId('e'), from, to })); renderEdges(); ctx.renderLive(true); ctx.save();
+    editModel((g) => g.edges.push({ id: newId('e'), from, to })); renderEdges(); ctx.renderLive(true); ctx.save();
   }
   function removeSel() {
     const sel = ctx.selected();
     if (!sel || sel.kind === 'stand') return;
-    session.editInputs((g) => {
+    const was = graph().basis;
+    editModel((g) => {
       if (sel.kind === 'node') { g.nodes = g.nodes.filter((n) => n.id !== sel.id); g.edges = g.edges.filter((e) => e.from !== sel.id && e.to !== sel.id); }
       else g.edges = g.edges.filter((e) => e.id !== sel.id);
     });
     ctx.forget(); renderNodes(); renderEdges(); ctx.renderInspector(); ctx.save();
     // A deletion can take calls with it: the toast offers the way back as well as Ctrl+Z.
     const step = session.lastStep;
-    ctx.toast(() => (sel.kind === 'node' ? tr('Node deleted with its calls', 'Узел удалён вместе с вызовами') : tr('Call deleted', 'Вызов удалён')),
+    const note = graph().basis !== was ? () => '. ' + LOWERED() : () => '';
+    ctx.toast(() => (sel.kind === 'node' ? tr('Node deleted with its calls', 'Узел удалён вместе с вызовами') : tr('Call deleted', 'Вызов удалён')) + note(),
       () => tr('Undo', 'Отменить'), () => ctx.undoUntil(step));
   }
   function duplicate() {
     const sel = ctx.selected(), n = sel && sel.kind === 'node' && nodeById(sel.id); if (!n) return;
     const base = n.name.replace(/[-\s]?\d+$/, '');
-    const copy = session.editInputs((G) => {
+    const copy = editModel((G) => {
       const same = G.nodes.filter((m) => m.type === n.type).length;
       const c = { id: newId('n'), type: n.type, name: base + (n.type === 'llm' ? '-' : ' ') + (same + 1), x: V() ? n.x + W + 20 : n.x, y: V() ? n.y : n.y + nodeH(n) + 30, p: { ...n.p } };
       G.nodes.push(c);
@@ -485,7 +502,7 @@ function createGraphView(ctx) {
 
   return {
     renderNodes, renderEdges, rebuildNode, fitName, markSel, fit, fitAboveDrawer, reveal, restoreView, renderLive, displayName,
-    addNode, addEdge, removeSel, duplicate, setLink, forgetLink,
+    addNode, addEdge, removeSel, duplicate, setLink, forgetLink, editModel,
     get linking() { return linkFrom; },
     get measured() { return svg.getBoundingClientRect().width > 0; },
   };

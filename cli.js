@@ -156,7 +156,7 @@ const applySet = (g, spec) => local(() => V.applySet(g, spec), '--set');
 const withSets = (g, sets, field = '--set') => local(() => V.withSets(g, sets), field);
 const isPlainObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 const sentence = (text) => text + (/[.!?…]$/.test(text) ? '' : '.');
-const basisLine = (g) => { const b = basisOf(g); return msg("Evidence: {0}. {1}.", T.BASIS[b], T.BASIS_HINT[b]) + (g.lowered && g.basis !== 'assumed' ? msg(" The file specified \"{0}\", but an override changed the node's model parameters.", T.BASIS[g.basis]) : '') + (g.basisNote && !g.lowered ? ' ' + sentence(g.basisNote) : ''); };
+const basisLine = (g) => { const b = basisOf(g); return msg("Evidence: {0}. {1}.", T.BASIS[b], T.BASIS_HINT[b]) + (g.lowered && g.basis !== 'assumed' ? msg(" The file specified \"{0}\", but this run modified the scenario.", T.BASIS[g.basis]) : '') + (g.basisNote && !g.lowered ? ' ' + sentence(g.basisNote) : ''); };
 const today = () => new Date().toISOString().slice(0, 10);
 // --event targets on the graphs a command evaluates, added one graph at a time so no command holds them all. A node
 // that none of them has stops the command; a node that only some of them have, and an event that changes nothing on its
@@ -340,6 +340,9 @@ const conditionOf = (c) => ({ metric: c.k, op: c.op, threshold: c.v, unit: unitO
 
 // Validated evidence holds for the scenario as measured: a failure injected with --event takes the run out of it
 const withEvents = (g, events) => { if (events.length && g.basis === 'validated') g.lowered = true; return g; };
+// A capacity answer rests on every run of its search: validated holds only when each ran the measured pool (cur nodes)
+// at 1× traffic. A copy of base, lowered when a run left that scenario
+const searched = (base, events, traffic, values, cur) => withEvents({ ...base, lowered: base.lowered || (base.basis === 'validated' && (traffic !== 1 || values.some((v) => v !== cur))) }, events);
 
 /* ---------- команды ---------- */
 function cmdRun(pos, opt, agent) {
@@ -397,7 +400,7 @@ function cmdCompare(pos, opt, agent) {
     annualEffect: { mean: effMean, min: effMin, max: effMax }, volumeDiffers: volume, slo: slo.length ? { a: sloA, b: sloB } : null, errors: { a: a.errs, b: b.errs }, ...(evWarn.length ? { warnings: evWarn } : {}) });
   if (agent) return compareOutcome(pos, opt, o, slo, res, { basis, setsB, sloA, sloB, detail: doc(), warnings: evWarn });
   if (opt.json) return JSON.stringify(doc(), null, 1);
-  const lines = [msg("# Before and after"), '', msg("A (baseline): {0}", pos[0]) + (opt.set ? ' + ' + opt.set.join('; ') : ''), `B: ${pos[1] || pos[0]}` + (opt['set-b'] ? ' + ' + opt['set-b'].join('; ') : ''), basisLine(basisOf(gB) === 'assumed' ? gB : gA), head(pos[0], a, o),
+  const lines = [msg("# Before and after"), '', msg("A (baseline): {0}", pos[0]) + (opt.set ? ' + ' + opt.set.join('; ') : ''), `B: ${pos[1] || pos[0]}` + (opt['set-b'] ? ' + ' + opt['set-b'].join('; ') : ''), basisLine(basis === basisOf(gA) ? gA : { ...gB, basis: 'assumed', lowered: true, basisNote: undefined }), head(pos[0], a, o),
     ...(ownWindows ? [msg("Each variant ran in its own window: A {0} s, B {1} s.", a.duration, b.duration)] : []), ...quoted(evWarn), '',
     table([msg("Metric"), 'A', 'B', 'Δ', msg("Direction"), msg("Consistency")], rows), '', changeNote('Δ'), '',
     Math.abs(effMean) < 1 ? msg("Spending stayed the same.") : msg("Annual effect at this load: {0} of ${1} (across seeds, {2} to {3}, positive means savings).", effMean > 0 ? msg("savings") : msg("a cost increase"), Math.abs(effMean).toFixed(0), effMin.toFixed(0), effMax.toFixed(0))];
@@ -484,10 +487,10 @@ function cmdCapacity(pos, opt, agent) {
   if (mode === 'traffic') {
     const warn = unique(loaded, capacityEvents(base, o.events, null));
     const res = local(() => X.capacity.capacity(base, { find: 'traffic' }, o, slo)), lo = res.maxFactor, hi = res.failsAt, rps = res.baseRps;
-    const rLo = res.atLimit, bad = violationTexts(res.firstViolation);
-    if (opt.json) return JSON.stringify({ command: 'capacity', find: 'traffic', scenario: pos[0], basis: basisOf(base), slo: opt.slo, seeds: o.seeds, maxFactor: lo, failsAt: hi, baseRps: rps, atLimit: rLo ? rLo.mean : null, firstViolation: bad, ...warned(warn) }, null, 1);
+    const rLo = res.atLimit, bad = violationTexts(res.firstViolation), judged = searched(base, o.events, 1, res.probes.map((p) => p.value), 1);
+    if (opt.json) return JSON.stringify({ command: 'capacity', find: 'traffic', scenario: pos[0], basis: basisOf(judged), slo: opt.slo, seeds: o.seeds, maxFactor: lo, failsAt: hi, baseRps: rps, atLimit: rLo ? rLo.mean : null, firstViolation: bad, ...warned(warn) }, null, 1);
     if (lo == null) return after(msg("# Traffic headroom: {0}\n\nThe SLO fails even at 1/64 of current traffic: {1}.", pos[0], bad.join('; ')), warn);
-    return [msg("# Traffic headroom: {0}", pos[0]), '', basisLine(base), msg("Condition: {0}. Each of the {1} seeds must pass.", opt.slo, o.seeds), ...quoted(warn), '',
+    return [msg("# Traffic headroom: {0}", pos[0]), '', basisLine(judged), msg("Condition: {0}. Each of the {1} seeds must pass.", opt.slo, o.seeds), ...quoted(warn), '',
       hi == null ? msg("No limit found through {0}× current traffic.", lo) : msg("Limit: {0}× current traffic", lo.toFixed(2)) + (rps ? msg(" ({0} rps across clients{1})", (rps * lo).toFixed(1), base.nodes.some((n) => n.p.profile === 'day') ? msg(" at peak") : '') : '') + '.',
       hi != null ? msg("At {0}× the following condition fails: {1}.", hi.toFixed(2), bad.join('; ')) : null, '', msg("At the limit:"), '', show(rLo)].filter((x) => x !== null).join('\n');
   }
@@ -499,10 +502,10 @@ function cmdCapacity(pos, opt, agent) {
   if (range) return capacityRange(pos[0], opt, { base, sel, f, cur, o, slo, range, show, warn });
   const res = local(() => X.capacity.capacity(base, { find: 'nodes', pool: sel, traffic: f }, o, slo)), hi = res.minNodes, rHi = res.atMin;
   warn.push(...testedEvents(base, o.events, sel, res.probes.map((p) => p.value)));
-  const lo = res.below ? res.below.nodes : null, below = res.below ? violationTexts(res.below.violations) : [];
-  if (opt.json) return JSON.stringify({ command: 'capacity', find: 'nodes', scenario: pos[0], basis: basisOf(base), slo: opt.slo, pool: sel, traffic: f, seeds: o.seeds, current: cur, minNodes: hi, atMin: rHi ? rHi.mean : null, belowViolation: below, ...warned(warn) }, null, 1);
+  const lo = res.below ? res.below.nodes : null, below = res.below ? violationTexts(res.below.violations) : [], judged = searched(base, o.events, f, res.probes.map((p) => p.value), cur);
+  if (opt.json) return JSON.stringify({ command: 'capacity', find: 'nodes', scenario: pos[0], basis: basisOf(judged), slo: opt.slo, pool: sel, traffic: f, seeds: o.seeds, current: cur, minNodes: hi, atMin: rHi ? rHi.mean : null, belowViolation: below, ...warned(warn) }, null, 1);
   if (hi == null) return after(msg("# Minimum nodes: {0}\n\nEven {1} nodes are insufficient at {2}× traffic: {3}. The bottleneck may be elsewhere.", pos[0], lo, f, below.join('; ')), warn);
-  return [msg("# Minimum nodes: {0}", pos[0]), '', basisLine(base), msg("Pool: {0}, traffic {1}×. Condition: {2} on each of {3} seeds.", sel, f, opt.slo, o.seeds), ...quoted(warn), '',
+  return [msg("# Minimum nodes: {0}", pos[0]), '', basisLine(judged), msg("Pool: {0}, traffic {1}×. Condition: {2} on each of {3} seeds.", sel, f, opt.slo, o.seeds), ...quoted(warn), '',
     msg("Nodes needed: {0}. Nodes in the scenario: {1}.", hi, cur) + (hi < cur ? msg(" Spare nodes: {0}.", cur - hi) : hi > cur ? msg(" Additional nodes needed: {0}.", hi - cur) : msg(" The current pool is exactly this size.")),
     res.below ? msg("With {0} {1}, the following condition fails: {2}.", lo, lo === 1 ? msg("node") : msg("nodes"), below.join('; ')) : null, '', msg("With {0} {1}:", hi, hi === 1 ? msg("node") : msg("nodes")), '', show(rHi)].filter((x) => x !== null).join('\n');
 }
@@ -517,10 +520,11 @@ function capacityRange(file, opt, { base, sel, f, cur, o, slo, range, show, warn
   const meanAt = (n) => aggregate(at(n).map((x) => ({ s: x.summary })));
   const lastBad = min != null ? (min > range.min ? min - 1 : null) : res.status === 'infeasible' ? range.max : null;
   const below = lastBad != null ? violationTexts(failed(lastBad).violations) : [], rMin = min != null ? meanAt(min) : null;
-  if (opt.json) return JSON.stringify({ command: 'capacity', find: 'nodes', scenario: file, basis: basisOf(base), slo: opt.slo, pool: sel, traffic: f, seeds: o.seeds, current: cur,
+  const judged = searched(base, o.events, f, res.observations.map((x) => x.nodes), cur);
+  if (opt.json) return JSON.stringify({ command: 'capacity', find: 'nodes', scenario: file, basis: basisOf(judged), slo: opt.slo, pool: sel, traffic: f, seeds: o.seeds, current: cur,
     range: res.range, status: res.status, minNodes: min, atMin: rMin ? rMin.mean : null, belowViolation: below, ...(warn.length ? { warnings: warn } : {}) }, null, 1);
   const nodesWord = (n) => (n === 1 ? msg("node") : msg("nodes"));
-  const L = [msg("# Minimum nodes: {0}", file), '', basisLine(base), msg("Pool: {0}, traffic {1}×. Condition: {2} on each of {3} seeds.", sel, f, opt.slo, o.seeds), ...quoted(warn), ''];
+  const L = [msg("# Minimum nodes: {0}", file), '', basisLine(judged), msg("Pool: {0}, traffic {1}×. Condition: {2} on each of {3} seeds.", sel, f, opt.slo, o.seeds), ...quoted(warn), ''];
   if (min == null) {
     L.push(res.status === 'infeasible' ? msg("Every pool size from {0} to {1} violates a condition on at least one seed.", range.min, range.max)
       : msg("No checked pool size met the conditions on every seed, and some sizes from {0} to {1} were not checked.", range.min, range.max) + stopText(res));
@@ -588,6 +592,7 @@ function capacityOutcome(pos, opt) {
   warn.push(...capacityEvents(base, o.events, nodes ? { sel, lo: range ? range.min : L.minNodes, hi: range ? range.max : L.maxNodes } : null));
   const res = local(() => (nodes ? X.capacity.searchNodes(base, { pool: sel, traffic: f, range }, o, slo) : X.capacity.searchTraffic(base, o, slo)));
   if (nodes) warn.push(...testedEvents(base, o.events, sel, res.observations.map((x) => x.nodes)));
+  const judged = nodes ? searched(base, o.events, f, res.observations.map((x) => x.nodes), cur) : searched(base, o.events, 1, res.observations.map((x) => x.factor), 1);
 
   // Одна строка на проверенный размер или множитель, условия — по номеру в result.conditions. Отказ — один нарушивший
   // seed с нарушенными условиями. Иначе — сводка по каждому условию с худшим значением и первые L.samples seed поштучно;
@@ -618,9 +623,9 @@ function capacityOutcome(pos, opt) {
     else if (res.status === 'no_pass_observed') error = { code: 'no_passing_multiplier', field: '--slo', message: msg("Every tested traffic multiplier violates a condition on at least one seed, down to {0}× the current traffic.", res.lowestFailing) };
     else error = { code: 'search_incomplete', field: nodes ? '--node-range' : null, message: (nodes ? msg("No checked pool size met the conditions on every seed, and some sizes from {0} to {1} were not checked.", res.range.min, res.range.max) : msg("No tested traffic multiplier met the conditions on every seed.")) + stop };
   }
-  const detail = { command: 'capacity', scenario: pos[0], basis: basisOf(base), slo: opt.slo, set: opt.set || [], seed: o.seed, seeds: o.seeds, ...head, search, budget,
+  const detail = { command: 'capacity', scenario: pos[0], basis: basisOf(judged), slo: opt.slo, set: opt.set || [], seed: o.seed, seeds: o.seeds, ...head, search, budget,
     observations: res.observations.map((x) => ({ [key]: x[key], seed: x.seed, ok: x.ok, window: windowOf(x.window), violations: x.violations.map((v) => ({ ...conditionOf(v), value: orNull(v.value) })), metrics: x.summary })) };
-  return { status: error ? 'failed' : 'ok', basis: basisOf(base), warnings: unique(warn), detail, ...(error ? { error } : {}),
+  return { status: error ? 'failed' : 'ok', basis: basisOf(judged), warnings: unique(warn), detail, ...(error ? { error } : {}),
     result: { ...head, seeds: seedsOf(o), conditions, search, budget, tested },
     recipe: { seed: o.seed, seeds: o.seeds, windows: { search: planned(plan(base, o)) }, scenarios: { search: path.resolve(pos[0]) }, overrides: { search: opt.set || [] }, events: { search: o.events },
       conditions, metrics: [...new Set(slo.map((c) => c.k))], budget: { pairs: res.budget.pairs, steps: res.budget.steps } } };
@@ -679,6 +684,7 @@ const replicaJSON = (names, rep, windows) => ({ intervalSeconds: rep.intervalSec
   windows: windows.map((w) => ({ index: w.index, start: w.start, end: w.end, rows: w.rows.map((x) => ({ ...x, name: names.get(x.id) })), worst: w.worst, error: w.error, ok: w.ok, verdict: windowVerdict(w) })) });
 const MARK = {                                 // причина не ставить «сверено» → строка
   overrides: () => msg("Validation skipped: the run used --set overrides absent from the file."),
+  events: () => msg("Validation skipped: the run injected --event failures absent from the file."),
   idle: (p) => msg("Validation skipped: observations were idle during {0}–{1} s, while the simulated replicas were busy.", p.window.start, p.window.end),
   error: (p) => msg("Validation skipped: error exceeds 15 %") + (p.replicas ? msg(" in replica load or aggregate metrics.") : '.'),
   assumed: () => msg("Validation skipped: calibrate the node with calibrate --apply first. An uncalibrated match may be coincidental."),
@@ -688,12 +694,12 @@ function cmdBacktest(pos, opt) {
   if (!pos[0] || !opt.obs) die(msg("Usage: node cli.js backtest scenario.json --obs examples/observed-window.json [--mark]"));
   const obs = readEvidence(opt, isPrometheus, pos[0]); const { g: g0, warn: loaded } = loadMeasured(pos[0]);
   if (!isPlainObj(obs)) die(msg("{0}: expected an object with metrics and/or replicas", opt.obs));
-  const o = common(opt), g = withSets(g0, opt.set), warn = unique(loaded, inspectEvents([g], o.events));
+  const o = common(opt), g = withEvents(withSets(g0, opt.set), o.events), warn = unique(loaded, inspectEvents([g], o.events));
   const res = local(() => backtestGraph(g, obs, o)), { run: r, metrics, replicas: rep, windows, worst, idle } = res, rows = factRows(metrics);
   const verdict = backtestVerdict(worst, idle), names = new Map(g.nodes.map((n) => [n.id, n.name]));
   let mark = '';
   if (opt.mark) {
-    const p = proposeMark(g0, res, opt.set);
+    const p = proposeMark(g0, res, opt.set, o.events);
     if (!p.allowed) mark = MARK[p.reason](p);
     else { const { g: w } = loadMeasured(pos[0], { noTraces: true }); w.basis = 'validated'; w.basisNote = msg("Validated on {0} against {1}, worst error {2} %", today(), path.basename(opt.obs), (p.worst * 100).toFixed(0)); writeOutput(pos[0], dumpScenario(w), opt.protectedObservations); mark = msg("Evidence in {0} is now validated.", pos[0]); }
   }

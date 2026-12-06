@@ -2,7 +2,7 @@
 // The node and call inspector and the palette: the form of the selected node with fields shown by their showIf,
 // its name, its fault buttons and its live numbers, and the list of types to add. A field edit is an input edit:
 // the run goes on and later work reads the new value. Editing a field its type marks as calibration resets
-// calibrated or validated evidence to assumed.
+// calibrated evidence to assumed; any edit but a name resets validated evidence (diagram.editModel).
 const { TYPES, TERMINAL, clamp } = require('../types.js');
 const { kindOf } = require('../sim.js');
 const { tr, message, esc, num, rate, pct, usd, cut } = require('./format.js');
@@ -128,10 +128,10 @@ function createInspector(ctx) {
     // in a list or a checkbox is always a step of its own: one that redraws the form may lose its control before change.
     if (el.hasAttribute('data-name')) { session.editInputs(() => { n.name = el.value || TYPES[n.type].label; }, { key: 'name:' + n.id }); diagram.fitName(n); ctx.save(); return; }
     const k = el.dataset.k; if (!k) return; const f = TYPES[n.type].fields.find((x) => x.k === k), key = 'field:' + n.id + ':' + k;
-    if (f.bool) { session.editInputs(() => { n.p[k] = el.checked; }); if (TYPES[n.type].fields.some((x) => x.showIf)) render(); }   // флажок может показать или скрыть зависимые поля
+    if (f.bool) { diagram.editModel(() => { n.p[k] = el.checked; }); if (TYPES[n.type].fields.some((x) => x.showIf)) render(); }   // флажок может показать или скрыть зависимые поля
     else if (f.ref !== undefined) {
       // Two reference fields of a node never name the same node: picking the other field's node swaps the two.
-      session.editInputs(() => {
+      diagram.editModel(() => {
         const was = n.p[k];
         for (const o of TYPES[n.type].fields) if (o.ref !== undefined && o.k !== k && el.value !== '' && n.p[o.k] === el.value) n.p[o.k] = was;
         n.p[k] = el.value;
@@ -140,19 +140,14 @@ function createInspector(ctx) {
     }
     else if (f.options) {
       const hidden = TYPES[n.type].fields.filter((x) => x.ref !== undefined && x.showIf && !x.showIf(n.p));
-      session.editInputs(() => { n.p[k] = el.value; fillRefs(n, hidden); });
+      diagram.editModel(() => { n.p[k] = el.value; fillRefs(n, hidden); });
       diagram.renderEdges(); render();
     }
     else {
       const v = parseFloat(String(el.value).replace(',', '.')); if (!isFinite(v)) return;
-      const reset = session.editInputs((G) => {
-        n.p[k] = clamp(v, f);
-        if (!f.calibration || !G.basis || G.basis === 'assumed') return false;
-        G.basis = 'assumed'; delete G.basisNote; return true;
-      }, { key });
+      diagram.editModel(() => { n.p[k] = clamp(v, f); }, { key, calibration: f.calibration });
       if (f.rebuild) diagram.rebuildNode(n);
       diagram.markSel();
-      if (reset) ctx.toast(tr('Editing model parameters changed the evidence level to “assumed”.', 'Параметры модели ноды изменены вручную: основание чисел теперь «условно»'));
     }
     ctx.renderLive(true); ctx.save();
   });
@@ -167,7 +162,7 @@ function createInspector(ctx) {
     if (ch) {
       // A fault is an input edit: it cancels a fast-forward first and reaches the run then shown, by its state then.
       const id = sel.id;
-      session.editInputs((G, sim) => {
+      diagram.editModel((G, sim) => {
         const r = session.reading(id);
         if (ch === 'down') (r.down ? sim.restore(id) : sim.kill(id));
         if (ch === 'slow') sim.setSlow(id, !r.slow);

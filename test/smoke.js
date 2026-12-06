@@ -138,12 +138,12 @@ ok('assumed basis reads «условно» in Russian and keeps the warning abou
     'cli.ru.json': fs.readFileSync(path.join(root, 'cli.ru.json'), 'utf8'),
     'docs/SCHEMA.ru.md': fs.readFileSync(path.join(root, 'docs/SCHEMA.ru.md'), 'utf8'),
     'ui/shell.html': fs.readFileSync(path.join(root, 'ui/shell.html'), 'utf8'),
-    'ui/inspector.js': fs.readFileSync(path.join(root, 'ui/inspector.js'), 'utf8'),
+    'ui/graph-view.js': fs.readFileSync(path.join(root, 'ui/graph-view.js'), 'utf8'),
   };
   for (const [file, text] of Object.entries(texts)) {
     assert(!/[Вв]ыдуман|потолка/.test(text), `${file} still calls assumed numbers made up`);
   }
-  for (const file of ['cli.ru.json', 'docs/SCHEMA.ru.md', 'ui/shell.html', 'ui/inspector.js']) assert(/[Уу]словн/.test(texts[file]), `${file} names assumed numbers «условно»`);
+  for (const file of ['cli.ru.json', 'docs/SCHEMA.ru.md', 'ui/shell.html', 'ui/graph-view.js']) assert(/[Уу]словн/.test(texts[file]), `${file} names assumed numbers «условно»`);
 });
 
 ok('schema перечисляет типы',() => assert(main(['schema']).includes('### llm')));
@@ -295,7 +295,7 @@ ok('sweep: основание «assumed», если правка хотя бы �
   const args = ['--seeds', '1', '--duration', '10', '--warmup', '0', '--metrics', 'okShare'];
   assert.strictEqual(J('sweep', f, '--vary', '@llm.decodeTps=60,70', ...args).basis, 'assumed');
   assert.strictEqual(J('sweep', f, '--vary', '@llm.decodeTps=60', ...args).basis, 'calibrated', 'значение уже такое');
-  assert(/Основание чисел: условно\..*В файле стояло «откалибровано», но правка изменила параметры модели ноды\./.test(main(['sweep', f, '--vary', '@llm.decodeTps=60,70', ...args])));
+  assert(/Основание чисел: условно\..*В файле указано «откалибровано», но сценарий для прогона изменён\./.test(main(['sweep', f, '--vary', '@llm.decodeTps=60,70', ...args])));
 });
 ok('sweep --csv: поля с запятыми и кавычками в кавычках, число полей в строках одинаковое', () => {
   const csv = main(['sweep', S('gateway.json'), '--vary', 'traffic=1', '--metrics', 'okShare,tpot50,tpot95', '--csv', '--seeds', '1', '--duration', '60']);

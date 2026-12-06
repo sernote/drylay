@@ -77,9 +77,10 @@ function judgeObservations(result) {
 }
 
 // Whether a backtest may mark the scenario in the file as validated: { allowed: true, worst } or
-// { allowed: false, reason }. graph is the scenario as read, overrides the --set applied to the run.
-function proposeMark(graph, result, overrides) {
+// { allowed: false, reason }. graph is the scenario as read, overrides the --set and events the --event applied to the run.
+function proposeMark(graph, result, overrides, events) {
   if (overrides && overrides.length) return { allowed: false, reason: 'overrides' };
+  if (events && events.length) return { allowed: false, reason: 'events' };
   const { proven, ...verdict } = judgeObservations(result);
   if (!proven) return { allowed: false, ...verdict };
   if (basisOf(graph) === 'assumed') return { allowed: false, reason: 'assumed' };
