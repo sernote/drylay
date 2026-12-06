@@ -406,8 +406,24 @@ export const checks = [
       await lowered('a new node');
       await importJSON(page, graph);
       await node(page, llm).click();
+      await page.locator('#insp [data-name]').fill('Temp LLM');
+      await page.locator('#insp [data-name]').blur();
+      await node(page, llm).click();
       await page.locator('#insp [data-chaos="down"]').click();
       await lowered('a fault');
+      // A fault is not graph-undoable: Undo rolls back the earlier rename while the fault stays and keeps basis assumed.
+      await page.keyboard.press('Control+z');
+      await lowered('undo after fault');
+      assert.equal(await page.evaluate((id) => window.__drylay.G.nodes.find((n) => n.id === id).name, llm), graph.nodes.find((n) => n.id === llm).name, 'undo reverted the rename before the fault');
+      assert.equal(await page.evaluate((id) => document.querySelector(`#nodes .node[data-id="${id}"]`)?.classList.contains('is-down'), llm), true, 'the fault remains active after undo');
+      // Without an intermediate edit, Undo rolls back the import itself rather than a phantom fault step.
+      await importJSON(page, T.exportScenario(T.template('rag', 'h')));
+      await importJSON(page, graph);
+      await node(page, llm).click();
+      await page.locator('#insp [data-chaos="down"]').click();
+      await lowered('a fault on fresh import');
+      await page.keyboard.press('Control+z');
+      assert.equal(await exported(page).then((g) => g.nodes.length), T.template('rag', 'h').nodes.length, 'undo rolled back the import replacement');
     },
   },
   {

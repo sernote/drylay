@@ -130,9 +130,9 @@ function createGraphView(ctx) {
   const nodeById = (id) => graph().nodes.find((n) => n.id === id);
   const displayName = (n) => (n ? (ctx.isCase && ctx.isCase() && i18n.lang === 'ru' && Object.hasOwn(CASE_NODE_RU, n.name) ? CASE_NODE_RU[n.name] : n.name) : '');
   const V = () => graph().dir === 'v';
-  // An edit of a node's model, of the topology or a fault, in one undo step with its evidence: validated evidence holds
-  // for the diagram as measured and drops to assumed, as an override does in the CLI; calibration: true (a calibration
-  // field) drops calibrated evidence too. A name or a position keeps it. → what change returns
+  // An edit of a node's model or the topology, in one undo step with its evidence: validated evidence holds for the
+  // diagram as measured and drops to assumed, as an override does in the CLI; calibration: true (a calibration field)
+  // drops calibrated evidence too. A name or a position keeps it. → what change returns
   function editModel(change, { key, calibration = false } = {}) {
     let lowered = false;
     const out = session.editInputs((G, sim) => {
@@ -140,6 +140,11 @@ function createGraphView(ctx) {
       if (G.basis === 'validated' || (calibration && G.basis === 'calibrated')) { G.basis = 'assumed'; delete G.basisNote; lowered = true; }
       return r;
     }, { key });
+    if (lowered) ctx.toast(LOWERED);
+    return out;
+  }
+  function applyFault(change) {
+    const { out, lowered } = session.applyFault(change);
     if (lowered) ctx.toast(LOWERED);
     return out;
   }
@@ -186,6 +191,21 @@ function createGraphView(ctx) {
       tip.textContent = label;
     }
     fitCacheRow(el);
+    fitStatus(el);
+  }
+  // Keep a card's status line inside the card even with wider fallback system fonts.
+  function fitStatus(el, text) {
+    const t = el.querySelector('.stx'); if (!t) return;
+    if (text !== undefined) {
+      if (t.textContent === text) return;
+      t.textContent = text;
+    }
+    if (!t.textContent || !t.getComputedTextLength) return;
+    const room = W - 22;
+    t.style.fontSize = ''; t.removeAttribute('textLength'); t.removeAttribute('lengthAdjust');
+    let size = 12.5;
+    while (size > 11 && t.getComputedTextLength() > room) { size -= 0.5; t.style.fontSize = size + 'px'; }
+    if (t.getComputedTextLength() > room) { t.setAttribute('textLength', room); t.setAttribute('lengthAdjust', 'spacingAndGlyphs'); }
   }
   // The cache bar of an LLM card ends where the widest hit rate (100 %) would begin in the current font and language,
   // so the hit rate, aligned to the right padding, never leaves the card or covers the bar.
@@ -466,7 +486,7 @@ function createGraphView(ctx) {
       const err = !r.down && r.rateIn > 0.2 && r.rateErr / r.rateIn > 0.05;
       const cls = 'node' + (sel && sel.id === n.id ? ' sel' : '') + (r.down ? ' is-down' : '') + (r.asleep && !r.down ? ' is-asleep' : '') + (loading ? ' is-loading' : '') + (err ? ' is-err' : hot ? ' is-hot' : '') + (el.classList.contains('target') ? ' target' : '');
       if (el.getAttribute('class') !== cls) el.setAttribute('class', cls);
-      setText(el.querySelector('.stx'), started || r.down || r.slow || r.bust || r.bloat ? liveText(n, r, t) : idleText(n));
+      fitStatus(el, started || r.down || r.slow || r.bust || r.bloat ? liveText(n, r, t) : idleText(n));
       if (k === 'llm') {
         const cells = el.querySelectorAll('.cell'), per = n.p.maxSeqs / cells.length;
         const dec = r.active - r.pre - r.bat, toCells = (v, room) => Math.min(room, v ? Math.max(1, Math.round(v / per)) : 0);
@@ -502,7 +522,7 @@ function createGraphView(ctx) {
 
   return {
     renderNodes, renderEdges, rebuildNode, fitName, markSel, fit, fitAboveDrawer, reveal, restoreView, renderLive, displayName,
-    addNode, addEdge, removeSel, duplicate, setLink, forgetLink, editModel,
+    addNode, addEdge, removeSel, duplicate, setLink, forgetLink, editModel, applyFault,
     get linking() { return linkFrom; },
     get measured() { return svg.getBoundingClientRect().width > 0; },
   };

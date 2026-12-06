@@ -386,8 +386,12 @@ function cmdCompare(pos, opt, agent) {
   const sideless = (e, lacking) => { const [no, yes] = lacking[0] === 0 ? ['A', 'B'] : ['B', 'A']; return msg("Variant {0} has no node \"{1}\", so the event at {2} s applies only to variant {3}.", no, e.node, e.t, yes); };
   const evWarn = unique(A0.warn, B0.warn, inspectEvents([gA, gB], o.events, { partial: sideless }));
   const slo = parseSlo(opt.slo), res = X.compare.compare(gA, gB, o, slo), { a, b } = res;
-  const endA = a.warmup + a.duration, endB = b.warmup + b.duration;   // B planned to a shorter window ends first
-  for (const e of o.events) if (e.t >= endB && e.t < endA) evWarn.push(msg("Event at {0} s falls after variant B ends ({1} s) and only runs in A.", e.t, endB));
+  for (const e of o.events) {
+    const inA = e.t < a.duration, inB = e.t < b.duration;
+    if (inA && !inB) evWarn.push(msg("Event at {0} s falls after variant B ends ({1} s) and only runs in A.", e.t, b.duration));
+    else if (inB && !inA) evWarn.push(msg("Event at {0} s falls after variant A ends ({1} s) and only runs in B.", e.t, a.duration));
+    else if (!inA && !inB) evWarn.push(msg("Event at {0} s falls after both variants end (A: {1} s, B: {2} s) and does not run.", e.t, a.duration, b.duration));
+  }
   const rows = [], out = {};
   for (const [k, c] of Object.entries(res.metrics)) {
     const m = wordComparison(c), d = m.delta;

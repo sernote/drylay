@@ -300,8 +300,12 @@ export const checks = [
       await page.locator('#insp [data-chaos="bloat"]').click();
       await page.evaluate(() => window.__drylay.select(null));
       const [mark, want] = BOUND[language].prefill;
-      await page.waitForFunction((mark) => [...document.querySelectorAll('.bindtx')].some((t) => t.textContent === mark), mark, { timeout: 30000 });
-      await page.locator('#run').click();
+      await page.waitForFunction((mark) => {
+        if (![...document.querySelectorAll('.bindtx')].some((t) => t.textContent === mark)) return false;
+        const run = document.querySelector('#run');
+        if (run.getAttribute('aria-pressed') === 'true') run.click();
+        return true;
+      }, mark, { timeout: 30000 });
       await frame(page);
       const marked = (await bounds(page)).filter((c) => c.mark === mark), ax = await axCards(page);
       assert.ok(marked.length > 0, `a card is marked “${mark}”`);
@@ -330,8 +334,12 @@ export const checks = [
       await page.locator('[data-sp="16"]').click();
       await page.locator('#run').click();
       const [mark, want] = BOUND[language].kv;
-      await page.waitForFunction((mark) => [...document.querySelectorAll('.bindtx')].some((t) => t.textContent === mark), mark, { timeout: 60000 });
-      await page.locator('#run').click();
+      await page.waitForFunction((mark) => {
+        if (![...document.querySelectorAll('.bindtx')].some((t) => t.textContent === mark)) return false;
+        const run = document.querySelector('#run');
+        if (run.getAttribute('aria-pressed') === 'true') run.click();
+        return true;
+      }, mark, { timeout: 60000 });
       await frame(page);
       const marked = (await bounds(page)).filter((c) => c.mark === mark), ax = await axCards(page);
       assert.ok(marked.length > 0, `a card is marked “${mark}”`);
@@ -515,8 +523,12 @@ export const checks = [
         await page.locator('#insp [data-chaos="bloat"]').click();
         await page.evaluate(() => window.__drylay.select(null));
         const [mark] = BOUND[language].prefill;
-        await page.waitForFunction((mark) => [...document.querySelectorAll('.bindtx')].some((t) => t.textContent === mark), mark, { timeout: 30000 });
-        await page.locator('#run').click();
+        await page.waitForFunction((mark) => {
+          if (![...document.querySelectorAll('.bindtx')].some((t) => t.textContent === mark)) return false;
+          const run = document.querySelector('#run');
+          if (run.getAttribute('aria-pressed') === 'true') run.click();
+          return true;
+        }, mark, { timeout: 30000 });
         const clear = await page.evaluate(() => [...document.querySelectorAll('#nodes .node')].filter((g) => g.querySelector('.bindtx')?.textContent).map((g) => {
           const cap = g.querySelector('.cachelbl').getBBox(), bind = g.querySelector('.bindtx').getBBox();
           return { capRight: cap.x + cap.width, bindLeft: bind.x };

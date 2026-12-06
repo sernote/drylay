@@ -160,9 +160,10 @@ function createInspector(ctx) {
     if (act === 'dup') return diagram.duplicate();
     if (act === 'link') { const id = sel.id; if (ctx.narrow()) ctx.select(null); diagram.setLink(id); return; }
     if (ch) {
-      // A fault is an input edit: it cancels a fast-forward first and reaches the run then shown, by its state then.
+      // A fault is not graph-undoable: it cancels a fast-forward first, mutates the run then shown, and lowers validated
+      // evidence across the open diagram and current run snapshots.
       const id = sel.id;
-      diagram.editModel((G, sim) => {
+      diagram.applyFault((G, sim) => {
         const r = session.reading(id);
         if (ch === 'down') (r.down ? sim.restore(id) : sim.kill(id));
         if (ch === 'slow') sim.setSlow(id, !r.slow);
@@ -170,7 +171,7 @@ function createInspector(ctx) {
         if (ch === 'spike') sim.spike(id, 30);
         if (ch === 'bust' || ch === 'bloat') sim.flag(id, [ch, !r[ch]]);
       });
-      renderChaos(); ctx.renderLive(true);
+      renderChaos(); ctx.renderLive(true); ctx.save();
       if (!session.running && (ch === 'flush' || ch === 'spike')) ctx.toast(tr('Run the simulation to see the effect.', 'Поломка сработает, когда запустите симуляцию'));
     }
   });

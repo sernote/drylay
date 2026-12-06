@@ -543,10 +543,14 @@ test('compare of a replay at twice the rate runs B in its own window and says so
   assert.match(ru, /Каждый вариант прогнан в своём окне: A 731 с после прогрева 0 с, B 381 с после прогрева 0 с\./, ru);
   // The same duration with another warmup is another window too.
   assert.match(cli(['compare', GATEWAY, replay, '--duration', '100', '--seed', '1', '--seeds', '1']).stdout, /Each variant ran in its own window: A 100 s after 60 s of warmup, B 100 s after 0 s of warmup\./);
-  // An event after B has ended runs in A only, and the report says so.
+  // An event after B has ended runs in A only, and the report says so; swapped order warns about B only; past both warns neither runs.
   const late = 'Event at 500 s falls after variant B ends (381 s) and only runs in A.';
   assert.ok(cli(['compare', ...args, '--event', '500:kill:LLM-1']).stdout.includes('> ' + late));
   assert.deepEqual(JSON.parse(cli(['compare', ...args, '--event', '500:kill:LLM-1', '--json']).stdout).warnings, [late]);
+  assert.deepEqual(JSON.parse(cli(['compare', replay, GATEWAY, '--set', 'traffic=2', '--seed', '1', '--seeds', '1', '--event', '500:kill:LLM-1', '--json']).stdout).warnings,
+    ['Event at 500 s falls after variant A ends (381 s) and only runs in B.']);
+  assert.deepEqual(JSON.parse(cli(['compare', GATEWAY, replay, '--set-b', 'traffic=2', '--seed', '1', '--seeds', '1', '--event', '630:kill:LLM-1', '--json']).stdout).warnings,
+    ['Event at 630 s falls after both variants end (A: 600 s, B: 381 s) and does not run.']);
   assert.equal('warnings' in JSON.parse(cli(['compare', ...args, '--event', '300:kill:LLM-1', '--json']).stdout), false, 'an event inside both windows');
 
   const one = cli(['compare', GATEWAY, '--set-b', 'traffic=2', ...SHORT, '--json']), j = JSON.parse(one.stdout);
