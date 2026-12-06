@@ -265,6 +265,10 @@ test('a renamed fork keeps a matching pair, follows the new name and invents no 
   assert.equal(read(dir, 'fork-sim.html'), page, 'a second build does not change the page');
   assert.equal(read(dir, 'edition.js'), text, 'a second build does not change edition.js');
   assert.ok(embeds(page, text), 'the page and the module carry the same build');
+  // The renamed page still parses: names inside code (window.__drylay, drylayCase) stay identifiers, never fork-sim.
+  const scripts = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  assert.ok(scripts.length, 'the page has inline scripts');
+  for (const code of scripts) assert.doesNotThrow(() => new vm.Script(code), 'an inline script of fork-sim.html compiles');
   assert.equal(edition.editionId, 'fork-sim');
   assert.equal(edition.offlineShareBase, '');
   const pkg = JSON.parse(read(dir, 'package.json'));
