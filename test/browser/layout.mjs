@@ -177,7 +177,7 @@ export const checks = [
       await setLanguage(page, language);
       await page.locator('[data-sp="16"]').click();
       await page.locator('#run').click();
-      await page.waitForFunction(() => window.__drylay.sim.t >= 25);
+      await page.waitForFunction(() => window.__drylay.sim.t >= 40);
       await page.locator('#run').click();
       await frame(page);
       // Samples come once a simulated second; the chart shows the run so far, from 0 to now, across its width.
@@ -478,13 +478,64 @@ export const checks = [
     },
   },
   {
-    name: 'a 390×844 window keeps the chart as a full-width strip above the metrics',
+    name: 'LLM cards show cacheK in idle status and cache caption without overflowing or overlapping the bound mark, and the model dialog mentions KV cache',
+    async run({ open }) {
+      for (const language of ['en', 'ru']) {
+        const { page } = await open({ viewport: { width: 1440, height: 900 }, hash: `?lang=${language}` });
+        await page.evaluate(() => document.fonts.ready);
+        await setLanguage(page, language);
+        const idle = await page.evaluate(() => [...document.querySelectorAll('#nodes .node')].filter((g) => g.querySelector('.cachetx')).map((g) => {
+          const bb = (e) => { const b = e.getBBox(); return { left: b.x, right: b.x + b.width }; };
+          return {
+            stx: g.querySelector('.stx').textContent,
+            stxBox: bb(g.querySelector('.stx')),
+            cap: g.querySelector('.cachelbl')?.textContent ?? null,
+            capBox: g.querySelector('.cachelbl') ? bb(g.querySelector('.cachelbl')) : null,
+            card: bb(g.querySelector('.body')),
+          };
+        }));
+        assert.ok(idle.length >= 2, 'has LLM cards');
+        for (const c of idle) {
+          assert.match(c.stx, language === 'en' ? /^32 slots · 400k KV · \$5\.00\/h$/ : /^32 слота · KV 400k · \$5,00\/ч$/, `idleText shows cacheK (${language}): ${c.stx}`);
+          assert.equal(c.cap, language === 'en' ? 'KV 400k' : 'кэш 400k', `cache caption shows cacheK (${language})`);
+          assert.ok(c.stxBox.right <= c.card.right - 8, `idleText stays inside card (${language}): ${JSON.stringify(c)}`);
+          assert.ok(c.capBox.right <= c.card.right - 10.5, `cache caption stays inside card (${language}): ${JSON.stringify(c)}`);
+        }
+        // Check model dialog utilization bullet mentions KV cache.
+        await page.locator('#menu summary').click();
+        await page.locator('[data-dlg="model"]').click();
+        const modelText = await page.locator('#dlg-model').textContent();
+        assert.match(modelText, language === 'en' ? /utilization.*KV cache/i : /Загрузка ноды.*KV/i, `model dialog mentions KV cache (${language})`);
+        await page.locator('#dlg-model [data-close]').click();
+        // Trigger prefill bound and verify cache caption does not collide with .bindtx.
+        await page.locator('[data-sp="16"]').click();
+        await page.locator('#run').click();
+        await page.waitForFunction(() => window.__drylay.sim.t > 5);
+        await page.evaluate(() => window.__drylay.select({ kind: 'node', id: window.__drylay.G.nodes.find((n) => n.type === 'source').id }));
+        await page.locator('#insp [data-chaos="bloat"]').click();
+        await page.evaluate(() => window.__drylay.select(null));
+        const [mark] = BOUND[language].prefill;
+        await page.waitForFunction((mark) => [...document.querySelectorAll('.bindtx')].some((t) => t.textContent === mark), mark, { timeout: 30000 });
+        await page.locator('#run').click();
+        const clear = await page.evaluate(() => [...document.querySelectorAll('#nodes .node')].filter((g) => g.querySelector('.bindtx')?.textContent).map((g) => {
+          const cap = g.querySelector('.cachelbl').getBBox(), bind = g.querySelector('.bindtx').getBBox();
+          return { capRight: cap.x + cap.width, bindLeft: bind.x };
+        }));
+        assert.ok(clear.length > 0, 'has a prefill-bound card');
+        for (const r of clear) assert.ok(r.capRight + 4 <= r.bindLeft, `cache caption stays clear of bindtx (${language}): ${JSON.stringify(r)}`);
+      }
+    },
+  },
+  {
+    name: 'a 390×844 window keeps the chart as a full-width strip above wrapped metrics without horizontal clipping',
     async run({ open }) {
       const { page } = await open({ viewport: { width: 390, height: 844 } });
       const f = await footer(page);
       assert.equal(Math.round(f.chart.width), 390, 'the chart spans the window');
       assert.equal(Math.round(f.chart.height), 40, 'the chart keeps its 40 px strip');
       assert.ok(f.chart.bottom <= f.strip.top + 1.5, 'the chart sits above the metrics');
+      assert.ok(f.strip.scrollWidth <= f.strip.clientWidth + 0.5, `metrics wrap without horizontal clipping (${f.strip.scrollWidth} > ${f.strip.clientWidth})`);
+      for (const k of f.kpis) assert.ok(k.right <= f.viewport.width + 0.5, `“${k.label}” fits inside 390px viewport`);
     },
   },
 ];

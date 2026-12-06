@@ -24,7 +24,7 @@ function createInspector(ctx) {
     if (sel.kind === 'edge') {
       const e = session.graph.edges.find((x) => x.id === sel.id); if (!e) { ctx.forget(); return render(); }
       insp.innerHTML = `<h2>${tr('Call', 'Вызов')}<button class="x" data-act="close" aria-label="${tr('Close', 'Закрыть')}">×</button></h2>
-      <p>${message('“{0}” calls “{1}”.', '«{0}» вызывает «{1}».', esc(nodeById(e.from).name), esc(nodeById(e.to).name))}</p>
+      <p>${message('“{0}” calls “{1}”.', '«{0}» вызывает «{1}».', esc(diagram.displayName(nodeById(e.from))), esc(diagram.displayName(nodeById(e.to))))}</p>
       <div class="row actions"><button class="btn danger" data-act="del">${tr('Delete call', 'Удалить вызов')}</button></div>`;
       return;
     }
@@ -103,11 +103,11 @@ function createInspector(ctx) {
     else if (k === 'router' && n.p.strategy === 'standby') {
       // Each destination's own count of requests received since the run started, from all its callers.
       const role = (id) => (id === n.p.primary ? tr('primary', 'основной') : id === n.p.standby ? tr('standby', 'резервный') : tr('unused', 'не используется'));
-      for (const e of session.sim.kids(n.id)) rows.push([esc(cut(nodeById(e.to).name, 18)) + ' · ' + role(e.to), message('{0} requests', 'запросов: {0}', num(session.reading(e.to).received))]);
+      for (const e of session.sim.kids(n.id)) rows.push([esc(cut(diagram.displayName(nodeById(e.to)), 18)) + ' · ' + role(e.to), message('{0} requests', 'запросов: {0}', num(session.reading(e.to).received))]);
     }
     else if (k === 'router') {
       const ks = session.sim.kids(n.id), tot = ks.reduce((a, e) => a + session.edgeReading(e.id).rate, 0);
-      for (const e of ks) rows.push([esc(cut(nodeById(e.to).name, 18)), pct(tot > 0 ? session.edgeReading(e.id).rate / tot : null)]);
+      for (const e of ks) rows.push([esc(cut(diagram.displayName(nodeById(e.to)), 18)), pct(tot > 0 ? session.edgeReading(e.id).rate / tot : null)]);
       if (n.p.strategy === 'cascade') rows.push([tr('Escalations', 'Эскалаций'), rate(r.rateEsc) + tr('/s', ' /с')]);
     }
     const h = rows.map((x) => `<dt>${x[0]}</dt><dd>${x[1]}</dd>`).join(''); if (dl.innerHTML !== h) dl.innerHTML = h;

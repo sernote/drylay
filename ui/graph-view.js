@@ -2,6 +2,7 @@
 // The diagram on the canvas: cards and calls drawn from the session's diagram, their geometry in both orientations,
 // pan, zoom, drag and connecting nodes, the diagram edits made there, and the live state drawn on cards and calls.
 // Live numbers come from the session's readings; each card's text follows its family.
+const i18n = require('../i18n.js');
 const { TYPES, SVC, TERMINAL, defaults, edgeProblem, newId } = require('../types.js');
 const { kindOf } = require('../sim.js');
 const { bindOf } = require('../core/bind.js');
@@ -11,6 +12,33 @@ const W = 180;
 const nodeH = (n) => (kindOf(n.type) === 'llm' ? 104 : SVC(n.type) ? 62 : 54);
 const icon = (type) => `<svg class="i" viewBox="0 0 18 18" aria-hidden="true"><path d="${esc(TYPES[type].icon)}"/></svg>`;
 const traceFileStatus = () => tr('Local trace · replay in CLI', 'Локальный файл · запуск в CLI');
+// Display-only Russian titles for English-authored bundled case nodes; underlying n.name stays untouched in JSON.
+const CASE_NODE_RU = {
+  'Product teams': 'Продуктовые команды',
+  'Product teams (cached)': 'Команды (с кэшем)',
+  'Uncached client': 'Без кэша',
+  'Assistant': 'Ассистент',
+  'Assistant chat': 'Чат с ассистентом',
+  'LLM gateway': 'LLM-шлюз',
+  'API gateway': 'LLM-шлюз',
+  'Router': 'Роутер',
+  'Router (fixed)': 'Роутер (фикс.)',
+  'Classifier': 'Классификатор',
+  'Agent': 'Агент',
+  'Tools': 'Инструменты',
+  'Model': 'Модель',
+  'External API': 'Внешний API',
+  'Cached model': 'Модель с кэшем',
+  'Benchmark requests': 'Запросы бенчмарка',
+  'Response cache': 'Кэш ответов',
+  'Chat': 'Чат',
+  'Synthetic trace': 'Синтетический трафик',
+};
+function ruSlots(n) {
+  const a = Math.abs(Math.round(n)) % 100, b = a % 10;
+  return a >= 11 && a <= 19 ? 'слотов' : b === 1 ? 'слот' : b >= 2 && b <= 4 ? 'слота' : 'слотов';
+}
+const cacheCaption = (n) => (n.p.cacheK > 0 ? tr('KV ', 'кэш ') + num(n.p.cacheK) + 'k' : tr('cache', 'кэш'));
 
 // A cascade role: [label on the call, its tooltip].
 function roleLabel(role) {
@@ -56,7 +84,9 @@ function idleText(n) {
     case 'gateway': return p.limit > 0 ? message('{0} rps limit', 'лимит {0} rps', num(p.limit)) : tr('no rate limit', 'без лимита');
     case 'router': return { rr: tr('round robin', 'по кругу'), least: tr('least loaded', 'наименее загруженный'), affinity: tr('prefix and session affinity', 'по префиксу и сессии'), cascade: message('cascade, {0}% to small', 'каскад, {0} % на малую', num(p.easyPct)), standby: tr('primary / standby', 'основной и резервный') }[p.strategy];
     case 'agent': return message('{0} steps/request', '{0} шагов на запрос', num(p.steps));
-    case 'llm': return message('{0} slots, {1}/hour', '{0} запросов, {1} в час', num(p.maxSeqs), usd(p.costHour));
+    case 'llm': return p.cacheK > 0
+      ? message('{0} slots · {1}k KV · {2}/h', '{0} {3} · KV {1}k · {2}/ч', num(p.maxSeqs), num(p.cacheK), usd(p.costHour), ruSlots(p.maxSeqs))
+      : message('{0} slots · {1}/h', '{0} {2} · {1}/ч', num(p.maxSeqs), usd(p.costHour), ruSlots(p.maxSeqs));
     case 'api': return message('{0} in, {1} out / 1M tok', '{0} и {1} за млн ток.', usd(p.priceIn), usd(p.priceOut));
     case 'classifier': return p.resolvePct > 0 ? message('resolves {0}%', 'сам решает {0} %', num(p.resolvePct)) : p.trimPct < 100 ? message('keeps {0}% of prefix', 'режет префикс до {0} %', num(p.trimPct)) : tr('forwards all requests', 'пропускает всё дальше');
     case 'cache': return message('{0}% hit rate', 'попаданий {0} %', num(p.hitPct));
@@ -96,6 +126,7 @@ function createGraphView(ctx) {
   let savedView = null;
   const graph = () => session.graph;
   const nodeById = (id) => graph().nodes.find((n) => n.id === id);
+  const displayName = (n) => (n ? (ctx.isCase && ctx.isCase() && i18n.lang === 'ru' && Object.hasOwn(CASE_NODE_RU, n.name) ? CASE_NODE_RU[n.name] : n.name) : '');
   const V = () => graph().dir === 'v';
   const outPt = (n) => (V() ? { x: n.x + W / 2, y: n.y + nodeH(n) } : { x: n.x + W, y: n.y + nodeH(n) / 2 });
   const inPt = (n) => (V() ? { x: n.x + W / 2, y: n.y } : { x: n.x, y: n.y + nodeH(n) / 2 });
@@ -108,7 +139,7 @@ function createGraphView(ctx) {
       for (let i = 0; i < cells; i++) c += `<rect class="cell" x="${(i % 16) * 10}" y="${Math.floor(i / 16) * 10}" width="8" height="8" rx="1"/>`;
       extra = `<g class="slots" transform="translate(11,49)">${c}</g>
       <rect class="bar-bg cachebg" x="11" y="77" width="96" height="5" rx="2.5"/><rect class="bar cachebar" x="11" y="77" width="0" height="5" rx="2.5"/>
-      <text class="st cachetx" x="${W - 11}" y="83" text-anchor="end"></text><text class="st" x="11" y="96">${tr('cache', 'кэш')}</text><g class="bind"><title></title><text class="st bindtx" x="${W - 11}" y="96" text-anchor="end"></text></g>`;
+      <text class="st cachetx" x="${W - 11}" y="83" text-anchor="end"></text><text class="st cachelbl" x="11" y="96">${esc(cacheCaption(n))}</text><g class="bind"><title></title><text class="st bindtx" x="${W - 11}" y="96" text-anchor="end"></text></g>`;
     } else if (SVC(n.type)) {
       extra = `<rect class="bar-bg" x="11" y="49" width="${W - 22}" height="4" rx="2"/><rect class="bar loadbar" x="11" y="49" width="0" height="4" rx="2"/>`;
     }
@@ -117,7 +148,7 @@ function createGraphView(ctx) {
     return `<rect class="halo" x="-5" y="-5" width="${W + 10}" height="${H + 10}" rx="9"/>
     <rect class="body" width="${W}" height="${H}" rx="5"/>
     <g class="ico" transform="translate(10,8)"><path d="${esc(TYPES[n.type].icon)}"/></g>
-    <text class="nm" x="35" y="22">${esc(n.name)}</text>
+    <text class="nm" x="35" y="22">${esc(displayName(n))}</text>
     <text class="st stx" x="11" y="40"></text>${extra}${port}`;
   }
   const nodeEl = (id) => gNodes.querySelector(`.node[data-id="${CSS.escape(id)}"]`);
@@ -126,18 +157,18 @@ function createGraphView(ctx) {
   // stays whole in the card's hover title; the accessible label always holds it.
   function fitName(n) {
     const el = nodeEl(n.id), t = el && el.querySelector('.nm'); if (!t || !t.getComputedTextLength) return;
-    const room = W - 46;
-    let s = n.name, size = 14.5; t.textContent = s; t.style.fontSize = ''; t.removeAttribute('textLength'); t.removeAttribute('lengthAdjust');
+    const room = W - 46, label = displayName(n);
+    let s = label, size = 14.5; t.textContent = s; t.style.fontSize = ''; t.removeAttribute('textLength'); t.removeAttribute('lengthAdjust');
     while (size > 12.5 && t.getComputedTextLength() > room) { size -= 0.5; t.style.fontSize = size + 'px'; }
     const full = t.getComputedTextLength();
     if (full > room && full * 0.75 <= room) { t.setAttribute('textLength', room); t.setAttribute('lengthAdjust', 'spacingAndGlyphs'); }
     else while (s.length > 3 && t.getComputedTextLength() > room) { s = s.slice(0, -1); t.textContent = s.trimEnd() + '…'; }
-    el.setAttribute('aria-label', TYPES[n.type].label + ' ' + n.name);
+    el.setAttribute('aria-label', TYPES[n.type].label + ' ' + label);
     let tip = [...el.children].find((c) => c.tagName === 'title');
-    if (s === n.name) tip?.remove();
+    if (s === label) tip?.remove();
     else {
       if (!tip) { tip = document.createElementNS('http://www.w3.org/2000/svg', 'title'); el.prepend(tip); }
-      tip.textContent = n.name;
+      tip.textContent = label;
     }
     fitCacheRow(el);
   }
@@ -151,7 +182,7 @@ function createGraphView(ctx) {
   }
   function renderNodes() {
     const G = graph();
-    gNodes.innerHTML = G.nodes.map((n) => `<g class="node" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(TYPES[n.type].label + ' ' + n.name)}" transform="translate(${n.x},${n.y})">${nodeInner(n)}</g>`).join('');
+    gNodes.innerHTML = G.nodes.map((n) => `<g class="node" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(TYPES[n.type].label + ' ' + displayName(n))}" transform="translate(${n.x},${n.y})">${nodeInner(n)}</g>`).join('');
     for (const n of G.nodes) { n._c = null; fitName(n); }
     markSel(); $('#empty').classList.toggle('show', !G.nodes.length);
   }
@@ -261,6 +292,20 @@ function createGraphView(ctx) {
     view.x += dx; view.y += dy;
     applyView();
   }
+  // On a narrow screen with the run-summary drawer open (e.g. a case link), fit the whole diagram into the visible
+  // canvas area above the drawer so no node hides underneath, saving the full-canvas view for restoreView().
+  function fitAboveDrawer() {
+    const G = graph(), r = svg.getBoundingClientRect(), ih = $('#insp').getBoundingClientRect().height;
+    const vis = r.height - ih;
+    if (!G.nodes.length || !r.width || vis <= 40 || ih <= 0) return;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of G.nodes) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x + W); y1 = Math.max(y1, n.y + nodeH(n)); }
+    const pad = r.width < 600 ? 12 : 44;
+    const k = Math.max(0.25, Math.min(1.1, (r.width - pad * 2) / (x1 - x0), (vis - pad * 2) / (y1 - y0)));
+    if (!savedView) savedView = { ...view };
+    view = { k, x: (r.width - (x1 - x0) * k) / 2 - x0 * k, y: (vis - (y1 - y0) * k) / 2 - y0 * k };
+    applyView();
+  }
   // The node drawer closed: put back the view reveal moved, unless the user has panned or zoomed since.
   function restoreView() {
     if (!savedView) return;
@@ -313,7 +358,7 @@ function createGraphView(ctx) {
   function forgetLink() { linkFrom = null; }
   function setLink(id) {
     linkFrom = id; const h = $('#hint');
-    if (id) h.textContent = message('Select the node that “{0}” should call', 'Нажмите узел, который «{0}» будет вызывать', nodeById(id).name);
+    if (id) h.textContent = message('Select the node that “{0}” should call', 'Нажмите узел, который «{0}» будет вызывать', displayName(nodeById(id)));
     h.classList.toggle('show', !!id);
   }
 
@@ -420,6 +465,7 @@ function createGraphView(ctx) {
         const cap = n.p.cacheK * 1000;
         const track = +el.querySelector('.cachebg').getAttribute('width');
         el.querySelector('.cachebar').setAttribute('width', cap > 0 ? Math.min(track, track * r.kvUsed / cap) : 0);
+        setText(el.querySelector('.cachelbl'), cacheCaption(n));
         setText(el.querySelector('.cachetx'), !r.down && !loading && !r.asleep && r.sPrompt > 1 ? tr('hit ', 'попад. ') + pct(r.sCached / r.sPrompt) : '');
       } else if (k === 'service') {
         el.querySelector('.loadbar').setAttribute('width', Math.min(1, r.busy / Math.max(1, n.p.conc)) * (W - 22));
@@ -438,7 +484,7 @@ function createGraphView(ctx) {
   }
 
   return {
-    renderNodes, renderEdges, rebuildNode, fitName, markSel, fit, reveal, restoreView, renderLive,
+    renderNodes, renderEdges, rebuildNode, fitName, markSel, fit, fitAboveDrawer, reveal, restoreView, renderLive, displayName,
     addNode, addEdge, removeSel, duplicate, setLink, forgetLink,
     get linking() { return linkFrom; },
     get measured() { return svg.getBoundingClientRect().width > 0; },

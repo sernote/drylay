@@ -181,7 +181,7 @@ const selected = () => sel;
 // node and an undo or redo that removes the selected node both leave this way.
 const forget = () => { sel = null; diagram.restoreView(); };
 const diagram = createGraphView({
-  session, selected, forget, select, save: () => save(true), toast, undoUntil,
+  session, selected, forget, select, save: () => save(true), toast, undoUntil, isCase: () => !!openCase,
   renderInspector: () => inspector.render(), renderLive,
 });
 const results = createResults({
@@ -196,7 +196,9 @@ const inspector = createInspector({
 // On a small screen the node drawer moves the diagram to keep the node in view; leaving the node puts the view back.
 function select(s) {
   session.sealEdit(); sel = s; diagram.markSel(); inspector.render(); renderLive(true);
-  if (s && s.kind === 'node') { if (narrow()) requestAnimationFrame(() => diagram.reveal(s.id)); } else diagram.restoreView();
+  if (s && s.kind === 'node') { if (narrow()) requestAnimationFrame(() => diagram.reveal(s.id)); }
+  else if (s && s.kind === 'stand' && narrow()) diagram.fitAboveDrawer();
+  else diagram.restoreView();
 }
 // Import or a template: a new paused run of the new diagram, one undo step, returned. The step keeps the case it
 // replaced, so an undo opens that case again; a new diagram is never a case, whatever it holds.
@@ -533,7 +535,7 @@ if (document.fonts) {
 let lastTs = 0, lastLive = 0, fitted = diagram.measured;
 function frame(ts) {
   const dt = Math.min(0.1, (ts - lastTs) / 1000 || 0); lastTs = ts;
-  if (!fitted && diagram.measured) { fitted = true; diagram.fit(); }
+  if (!fitted && diagram.measured) { fitted = true; diagram.fit(); if (sel && sel.kind === 'stand' && narrow()) diagram.fitAboveDrawer(); }
   if (session.running) session.sim.advance(dt * speed, 90);
   if (ts - lastLive > 160) { lastLive = ts; if (session.running) renderLive(false); }
   requestAnimationFrame(frame);
