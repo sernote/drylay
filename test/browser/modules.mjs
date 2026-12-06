@@ -7,7 +7,7 @@ const ready = (page) => page.waitForFunction(() => window.__drylay && !document.
 const reload = async (page) => { await page.reload(); await ready(page); };
 // Palette order and labels and the template's first name as the CLI's own type table has them in a language.
 const local = (repo, lang) => JSON.parse(execFileSync(process.execPath, ['-e', `const T = require('./types.js');
-console.log(JSON.stringify({ palette: Object.entries(T.TYPES).map(([type, t]) => [type, t.group, t.label]), name: T.template('gateway', 'h').nodes[0].name }))`],
+console.log(JSON.stringify({ palette: Object.entries(T.TYPES).map(([type, t]) => [type, t.group, t.label]), name: T.template('platform', 'h').nodes[0].name }))`],
 { cwd: repo, encoding: 'utf8', env: { ...process.env, DRYLAY_LANG: lang } }));
 const shown = (page) => page.evaluate(() => {
   const rows = [];

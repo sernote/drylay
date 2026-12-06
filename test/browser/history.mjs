@@ -17,8 +17,8 @@ const names = (page) => page.evaluate(() => window.__drylay.G.nodes.map((n) => n
 // The node names of built-in templates in each language.
 const NAMES = {
   platform: {
-    en: ['Product teams', 'Assistant', 'API gateway', 'Agent', 'Tools', 'Router', 'LLM-1', 'LLM-2', 'External API'],
-    ru: ['Продуктовые команды', 'Ассистент', 'AI-шлюз', 'Агент', 'Инструменты', 'Роутер', 'LLM-1', 'LLM-2', 'Внешний API'],
+    en: ['Product apps', 'Assistant', 'LLM gateway', 'Agent', 'Tools', 'Router', 'LLM-1', 'LLM-2', 'External API'],
+    ru: ['Продуктовые сервисы', 'Ассистент', 'LLM-шлюз', 'Агент', 'Инструменты', 'Роутер', 'LLM-1', 'LLM-2', 'Внешний API'],
   },
   gateway: {
     en: ['Product teams', 'LLM gateway', 'Router', 'LLM-1', 'LLM-2', 'LLM-3'],
@@ -246,9 +246,9 @@ export const checks = [
       const { page } = await open();
       const router = await page.evaluate(() => window.__drylay.G.nodes.find((n) => n.type === 'router').id);
       await node(page, router).click();
-      await page.locator('#insp [data-name]').fill('API gateway');
+      await page.locator('#insp [data-name]').fill('LLM gateway');
       await blur(page);
-      const custom = NAMES.platform.en.map((n) => (n === 'Router' ? 'API gateway' : n));
+      const custom = NAMES.platform.en.map((n) => (n === 'Router' ? 'LLM gateway' : n));
       assert.deepEqual(await names(page), custom);
       await page.locator('#language').click();
       assert.deepEqual(await names(page), custom, 'the edited diagram keeps every name');
