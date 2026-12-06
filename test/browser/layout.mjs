@@ -213,7 +213,7 @@ export const checks = [
         await fastForward(page);
         await setLanguage(page, language);
         const rows = await cacheRows(page);
-        assert.ok(rows.length >= 3, 'the draft has LLM cards');
+        assert.ok(rows.length >= 2, 'the draft has LLM cards');
         for (const r of rows) {
           const at = `opened in ${start}, ${r.name}: “${r.value}” [${r.text.left.toFixed(1)}–${r.text.right.toFixed(1)}], bar [${r.track.left}–${r.track.right}], card width ${r.card.right}`;
           assert.ok(r.value, `the card shows its hit rate: ${at}`);

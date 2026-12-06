@@ -179,9 +179,20 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 }
 #run-hint[hidden] { display: none; }
 #run-hint button { flex: none; width: 24px; height: 24px; padding: 0; background: none; border: 0; font-size: 18px; line-height: 1; color: var(--ink-2); }
-#run.nudge { animation: nudge 1.6s ease-in-out 3; }
-@keyframes nudge { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--flow) 35%, transparent); } }
-@media (prefers-reduced-motion: reduce) { #run.nudge { animation: none; } }
+#run.nudge {
+  box-shadow: 0 0 0 2px var(--flow), 0 0 0 6px color-mix(in srgb, var(--flow) 28%, transparent);
+  animation: nudge 1.8s ease-in-out infinite;
+}
+@keyframes nudge {
+  0%, 100% { box-shadow: 0 0 0 2px var(--flow), 0 0 0 4px color-mix(in srgb, var(--flow) 22%, transparent); }
+  50% { box-shadow: 0 0 0 2.5px var(--flow), 0 0 0 8px color-mix(in srgb, var(--flow) 38%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #run.nudge {
+    animation: none;
+    box-shadow: 0 0 0 2.5px var(--flow), 0 0 0 5px color-mix(in srgb, var(--flow) 28%, transparent);
+  }
+}
 .hist { min-width: 34px; padding-inline: 7px; }
 .hist:disabled { opacity: .4; cursor: default; }
 table.keys { border-collapse: collapse; font-size: 13.5px; margin-bottom: 4px; }

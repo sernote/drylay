@@ -115,7 +115,7 @@ function load() {
 // template. An unknown case or variant is reported and the draft opens.
 const query = new URL(location.href).searchParams;
 const caseLink = query.has('case') ? { slug: query.get('case'), variant: query.get('variant') || 'a' } : null;
-let initial = template('gateway', narrow() ? 'v' : 'h');
+let initial = template('platform', narrow() ? 'v' : 'h');
 let startMessage = '';
 // A first visit: a plain visit to an installation with no saved draft yet. The page then shows how to start, at Run. A
 // ?case= link, a #s= share link or the shared copy this tab keeps opens a prepared diagram, not a first visit.
@@ -251,9 +251,10 @@ function openKeys() {
 let runHint = firstVisit;
 function renderRunHint() {
   const runnable = session.graph.nodes.some((n) => kindOf(n.type) === 'source') && !unresolvedTraceSources(session.graph).length;
-  const show = runHint && runnable && !session.running && session.sim.t === 0;
+  const idle = runnable && !session.running && session.sim.t === 0;
+  const show = runHint && idle;
   $('#run-hint').hidden = !show;
-  $('#run').classList.toggle('nudge', show);
+  $('#run').classList.toggle('nudge', idle);
   if (show) format.setText($('#run-hint span'), tr('Press Run or Space to start the simulation. Then select a node and try Take node down.',
     'Нажмите «Пуск» или пробел, чтобы запустить симуляцию. Потом выберите узел и нажмите «Уронить узел».'));
 }
@@ -333,7 +334,7 @@ function setRunning(v) {
   renderLive(true);
 }
 $('#run').addEventListener('click', () => setRunning(!session.running));
-$('#reset').addEventListener('click', () => { setRunning(false); session.restart(); inspector.renderChaos(); renderLive(true); });
+$('#reset').addEventListener('click', () => { setRunning(false); session.restart(); renderRunHint(); inspector.renderChaos(); renderLive(true); });
 document.querySelector('.seg').addEventListener('click', (ev) => {
   const b = ev.target.closest('button'); if (!b) return; speed = +b.dataset.sp;
   document.querySelectorAll('.seg button').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
@@ -434,7 +435,7 @@ function labelLanguageButton() {
 }
 labelLanguageButton();
 // The built-in templates, whose names follow the language while the diagram is the template exactly as the editor wrote it.
-const TEMPLATES = ['gateway', 'rag', 'agent', 'day'];
+const TEMPLATES = ['platform', 'gateway', 'rag', 'agent', 'day'];
 languageButton.addEventListener('click', () => {
   const lang = languageButton.lang;
   // Each built-in template in both directions, in the language before the switch. A diagram renamed below is one of

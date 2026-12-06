@@ -148,6 +148,22 @@ ok('assumed basis reads «условно» in Russian and keeps the warning abou
 
 ok('schema перечисляет типы',() => assert(main(['schema']).includes('### llm')));
 ok('check шаблонов', () => { for (const f of ['gateway.json', 'rag.json', 'agent.json', 'day.json', 'replay.json']) assert(main(['check', S(f)]).includes('Замечаний нет'), f); });
+ok('init platform создаёт 9-узловую стартовую схему без замечаний и мёртвых узлов', () => {
+  const raw = main(['init', 'platform']);
+  const doc = JSON.parse(raw);
+  assert.strictEqual(doc.nodes.length, 9);
+  assert.strictEqual(doc.edges.length, 8);
+  const f = path.join(tmp(), 'platform.json');
+  fs.writeFileSync(f, raw);
+  assert(main(['check', f]).includes('Замечаний нет'), 'check platform');
+  const r = J('run', f, '--seeds', '1', '--duration', '120', '--warmup', '0');
+  assert.strictEqual(r.nodes.length, 9);
+  for (const node of r.nodes) assert(node.rps > 0, `node ${node.name} must carry traffic, got ${node.rps}`);
+  // template('gateway') stays 6 nodes unchanged
+  const gw = JSON.parse(main(['init', 'gateway']));
+  assert.strictEqual(gw.nodes.length, 6);
+  assert.strictEqual(gw.edges.length, 5);
+});
 ok('run детерминирован', () => { const a = J('run', S('gateway.json'), '--seeds', '1', '--duration', '120'), b = J('run', S('gateway.json'), '--seeds', '1', '--duration', '120'); assert.strictEqual(a.mean.ttft95, b.mean.ttft95); assert(a.mean.okShare > 0.99); });
 ok('compare: один трафик у A и B', () => { const r = J('compare', S('gateway.json'), '--set-b', '@router.strategy=rr', '--seeds', '2', '--duration', '120'); assert.strictEqual(r.metrics.arr.a, r.metrics.arr.b); });
 ok('перегрузка видна', () => { const r = J('run', S('gateway.json'), '--set', 'traffic=3', '--seeds', '1', '--duration', '200'); assert(r.mean.ttft95 > 2 || r.mean.okShare < 0.99); });

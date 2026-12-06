@@ -938,7 +938,7 @@ function cmdSchema(pos, opt) {
 }
 // init writes a new file with -o and replaces one only with --force: a repeated init keeps an edited scenario.
 function cmdInit(pos, opt) {
-  const name = pos[0]; if (!['gateway', 'rag', 'agent', 'day'].includes(name)) die(msg("Templates: gateway, rag, agent, day. Example: node cli.js init gateway -o my.json"));
+  const name = pos[0]; if (!['platform', 'gateway', 'rag', 'agent', 'day'].includes(name)) die(msg("Templates: platform, gateway, rag, agent, day. Example: node cli.js init platform -o my.json"));
   if (opt.force && !opt.out) die(msg("--force replaces the file named by -o. Add -o <file>, or drop --force to print the template."));
   if (opt.out && !opt.force) opt.newFile = msg("{0} already exists. Choose another file name, or add --force to replace it with the template.", opt.out);
   return dumpScenario(T.template(name, 'h'));

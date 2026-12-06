@@ -109,7 +109,7 @@ const OPERATIONS = freeze([
   op('schema', msg("Describe the scenario format; with --json, the operations and one topic at a time"), [],
     [{ ...json, help: false }, value('topic', 'command.capacity', msg("One topic: command.<id>, node.<type> or metric.<key>"), { help: false })], [markdown, asJson], [],
     { order: 0, text: msg("Show the scenario format, node types and parameters") }),
-  op('init', msg("Print a scenario from a template"), [{ name: 'template', required: true, values: ['gateway', 'rag', 'agent', 'day'] }],
+  op('init', msg("Print a scenario from a template"), [{ name: 'template', required: true, values: ['platform', 'gateway', 'rag', 'agent', 'day'] }],
     [bool('force', msg("With -o, replace an existing file. Without it, init refuses a path that is taken"))], [{ id: 'json', default: true }], [],
     { order: 0, usage: '{name} {args} {-o} f', text: msg("Create a scenario from a template") }),
   agent(op('check', msg("Validate a scenario and report what traffic cannot reach"), scenario, [], [markdown], [],

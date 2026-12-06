@@ -352,7 +352,7 @@
   "- `--set \"traffic=1.5\"`: scale traffic from all sources.": "- `--set \"traffic=1.5\"`: умножить трафик всех клиентов.",
   "- `--set \"pool:@llm=6\"`: resize the pool to six nodes by cloning the first node or removing extra nodes.": "- `--set \"pool:@llm=6\"`: сделать в пуле ровно 6 нод, копируя первую или убирая лишние.",
   "- `--set \"cfg.thr=80\"`: set the target peak utilization for sizing.": "- `--set \"cfg.thr=80\"`: порог закупки.",
-  "Templates: gateway, rag, agent, day. Example: node cli.js init gateway -o my.json": "Шаблоны: gateway, rag, agent, day. Пример: node cli.js init gateway -o my.json",
+  "Templates: platform, gateway, rag, agent, day. Example: node cli.js init platform -o my.json": "Шаблоны: platform, gateway, rag, agent, day. Пример: node cli.js init platform -o my.json",
   "# Check: {0}": "# Проверка: {0}",
   "Nodes: {0}. Edges: {1}. Events: {2}.": "Узлов: {0}, вызовов: {1}, событий: {2}.",
   "No clients. The scenario will generate no requests.": "Нет ни одного клиента: запросов не будет.",

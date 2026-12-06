@@ -17,7 +17,19 @@ function template(name, dir) {
     N.push({ id, type, name: title, x: Math.round(x / 10) * 10, y: Math.round(y / 10) * 10, p: { ...defaults(type), ...p } }); return id;
   };
   const link = (a, b) => E.push({ id: 'e' + (E.length + 1), from: a, to: b });
-  if (name === 'gateway') {
+  if (name === 'platform') {
+    const n1 = add('source', typeText('Product teams', 'Продуктовые команды'), 0, 0.5, { rps: 8, prompt: 3000, sharedPct: 65, prefixes: 5, out: 250 });
+    const n2 = add('source', typeText('Assistant', 'Ассистент'), 0, 2.0, { rps: 1.2, prompt: 2500, sharedPct: 70, prefixes: 4, out: 300, timeout: 120 });
+    const n3 = add('gateway', typeText('API gateway', 'AI-шлюз'), 1, 0.5, { limit: 25 });
+    const n4 = add('agent', typeText('Agent', 'Агент'), 1, 2.0, { steps: 3 });
+    const n5 = add('tools', typeText('Tools', 'Инструменты'), 2, 2.6);
+    const n6 = add('router', typeText('Router', 'Роутер'), 2, 1.1, { strategy: 'affinity', failover: true, burst: true });
+    const n7 = add('llm', 'LLM-1', 3, 0);
+    const n8 = add('llm', 'LLM-2', 3, 1.1);
+    const n9 = add('api', typeText('External API', 'Внешний API'), 3, 2.2);
+    link(n1, n3); link(n3, n6); link(n2, n4); link(n4, n6); link(n4, n5);
+    link(n6, n7); link(n6, n8); link(n6, n9);
+  } else if (name === 'gateway') {
     const s = add('source', typeText('Product teams', 'Продуктовые команды'), 0, 1), g = add('gateway', typeText('LLM gateway', 'LLM-шлюз'), 1, 1);
     const r = add('router', typeText('Router', 'Роутер'), 2, 1, { strategy: 'affinity' });
     link(s, g); link(g, r);
