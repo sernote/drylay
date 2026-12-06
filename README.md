@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/sernote/drylay/actions/workflows/ci.yml/badge.svg)](https://github.com/sernote/drylay/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/@ser_no/drylay)](https://www.npmjs.com/package/@ser_no/drylay) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Drylay — a runnable platform model where every change is visible end to end. Test on the model before prod.**
+**Drylay — a runnable platform model where a change is seen whole. On the model first, then in prod.**
 
-Sketch your platform on the browser board, or let a coding agent write it as JSON. Run a before/after dry test of a change and see queues, latency, failures and spend before you ship it. The board and the `drylay` CLI run the same deterministic engine on the same JSON file. The node set starts with AI platforms: gateways, routers, prefix cache, LLM pools, external APIs, multi-step agents and queue services.
+One JSON file describes the platform. Edit it on the browser board or with a coding agent, then run the same engine in the CLI to dry-test before/after queues, latency, failures and spend. Built-in nodes start with AI platforms: gateways, routers, prefix caches, LLM pools, external APIs, multi-step agents and queued services.
 
 [Open the simulator](https://drylay.tech/) · [npm](https://www.npmjs.com/package/@ser_no/drylay) · [Русский](README.ru.md)
 
@@ -97,9 +97,9 @@ curl -fsSL https://raw.githubusercontent.com/sernote/drylay/main/.claude/skills/
 cp .claude/skills/drylay/SKILL.md .agents/skills/drylay/SKILL.md
 ```
 
-Ask your agent *“With twice the traffic, how many replicas do we need for p95 time to first token under 1.5 seconds and at least 99.5% success? Show what happens with one fewer replica.”*
+Ask your agent: *“What happens to p95 latency if we drop the timestamp from the prompt prefix and switch the router to `affinity`? And how many replicas do we need at twice the traffic?”*
 
-The agent does not guess from a formula: it edits the platform model, runs the dry test and shows you the before and after, so you review the change before it reaches prod. It can run `npx @ser_no/drylay schema --json` to discover the CLI. [Read the skill](.claude/skills/drylay/SKILL.md)
+The agent edits the platform JSON, runs the dry test in the CLI and brings back before/after numbers before you touch prod. Open the same file on the board to see which queue or cache shifted. CLI catalog: `npx @ser_no/drylay schema --json`. [Read the skill](.claude/skills/drylay/SKILL.md)
 
 ## Use your own measurements
 

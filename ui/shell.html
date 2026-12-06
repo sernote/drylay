@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title data-ru="Drylay — модель платформы">Drylay — runnable platform model</title>
-<meta name="description" content="A runnable platform model where every change is visible end to end: browser board and CLI on one JSON.">
+<meta name="description" content="Runnable platform model: test changes in browser or CLI on the same JSON before prod.">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%2318263A%22/%3E%3Cpath d=%22M8 16h6m0 0 6-7m-6 7h6m-6 0 6 7%22 fill=%22none%22 stroke=%22%23F6F8F9%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/%3E%3Ccircle cx=%228%22 cy=%2216%22 r=%223%22 fill=%22%23F6F8F9%22/%3E%3Crect x=%2220%22 y=%226.5%22 width=%226%22 height=%225%22 rx=%221.2%22 fill=%22%236EA0F5%22/%3E%3Crect x=%2220%22 y=%2213.5%22 width=%226%22 height=%225%22 rx=%221.2%22 fill=%22%236EA0F5%22/%3E%3Crect x=%2220%22 y=%2220.5%22 width=%226%22 height=%225%22 rx=%221.2%22 fill=%22%236EA0F5%22/%3E%3C/svg%3E">
 <!--share-preview-->
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Drylay">
 <meta property="og:title" content="Drylay — runnable platform model">
-<meta property="og:description" content="A runnable platform model where every change is visible end to end: browser board and CLI on one JSON.">
+<meta property="og:description" content="Runnable platform model: test changes in browser or CLI on the same JSON before prod.">
 <meta property="og:url" content="https://drylay.tech/">
 <meta property="og:image" content="https://drylay.tech/og.png">
 <meta property="og:image:type" content="image/png">
@@ -19,7 +19,7 @@
 <meta property="og:image:alt" content="The Drylay editor: a router splits traffic between three LLM replicas, with their queues and prefix-cache hits, the run cost and latency metrics.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Drylay — runnable platform model">
-<meta name="twitter:description" content="A runnable platform model where every change is visible end to end: browser board and CLI on one JSON.">
+<meta name="twitter:description" content="Runnable platform model: test changes in browser or CLI on the same JSON before prod.">
 <meta name="twitter:image" content="https://drylay.tech/og.png">
 <meta name="twitter:image:alt" content="The Drylay editor: a router splits traffic between three LLM replicas, with their queues and prefix-cache hits, the run cost and latency metrics.">
 <!--/share-preview-->
@@ -140,9 +140,9 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
 
 <dialog id="dlg-about" aria-labelledby="about-heading">
   <h2 id="about-heading" data-ru="О проекте Drylay">About Drylay</h2>
-  <p data-ru="Drylay — модель платформы, на которой правку видно целиком. Сначала на модели, потом в прод.">Drylay is a runnable platform model where every change is visible end to end. Test on the model before prod.</p>
-  <p data-ru="Соберите схему руками или с кодинг-агентом, прогоните dry-тест правки «было / стало» и увидьте очереди, задержки, отказы и счёт до выкатки. Сейчас в наборе узлы AI-платформы: шлюзы, роутеры, кэш префиксов, пулы моделей, внешние API, многошаговые агенты и сервисы с очередями.">Sketch a platform by hand or with a coding agent, run a before/after dry test and see queues, latency, failures and spend before you ship. The node set starts with AI platforms: gateways, routers, prefix cache, LLM pools, external APIs, multi-step agents and queue services.</p>
-  <p data-ru="Доска в браузере и CLI считают одним детерминированным движком по одному JSON-файлу. Открытый код, лицензия MIT.">The browser board and the CLI run one deterministic engine on the same JSON file. Open source under the MIT license.</p>
+  <p data-ru="Drylay — модель платформы, на которой правку видно целиком. Сначала на модели, потом в прод.">Drylay is a runnable platform model where a change is seen whole. On the model first, then in prod.</p>
+  <p data-ru="Схема платформы лежит в одном JSON-файле. Её собирают на доске или правят с агентом, а затем проверяют dry-тестом до выкатки: очереди, задержки, сбои и счёт. В наборе узлы AI-платформы: шлюзы, роутеры, кэш префиксов, пулы моделей, внешние API, агенты и сервисы с очередями.">Edit the platform JSON on the board or with a coding agent, then dry-test queues, latency, failures and spend before prod. Built-in nodes start with AI platforms: gateways, routers, prefix caches, LLM pools, external APIs, multi-step agents and queued services.</p>
+  <p data-ru="Доска в браузере и CLI считают одним движком. Открытый код, лицензия MIT.">The browser board and CLI run the same engine on one JSON file. Open source, MIT license.</p>
   <p><a class="repo" target="_blank" rel="noopener noreferrer" data-ru="Исходный код на GitHub"
     href="https://github.com/sernote/drylay">Source code on GitHub</a></p><!-- rename: keep: the upstream repository -->
   <div class="row"><span class="grow"></span><button class="btn" data-close data-ru="Закрыть">Close</button></div>

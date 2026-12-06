@@ -6,7 +6,7 @@ These are the maintainer steps for publishing a version. CI tests every change, 
 
 - **Version:** 0.2.0, tag `v0.2.0`. Version 0.1.0 is on npm and cannot be published again. Version 0.1.1 was never published; 0.2.0 includes its changes.
 - **Release notes:** `docs/releases/v0.2.0.md`, with the Russian translation in `docs/releases/v0.2.0.ru.md`
-- **Description:** A runnable platform model where every change is visible end to end: browser board and CLI on one JSON.
+- **Description:** Runnable platform model: test changes in browser or CLI on the same JSON before prod.
 - **Website:** https://drylay.tech/
 - **Topics:** `capacity-planning`, `discrete-event-simulation`, `inference`, `llm`, `llmops`, `prefix-caching`, `simulation`
 - **Social preview:** `docs/social-preview.png`, a 1200 × 630 PNG under 1 MB. The site serves the same image at https://drylay.tech/og.png.

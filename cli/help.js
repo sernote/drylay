@@ -87,7 +87,7 @@ function optionLines(ops, globals) {
 function renderHelp(operations, globals, language) {
   const ops = operations.filter(listed).map((o, i) => ({ o, i })).sort((a, b) => (a.o.help.order ?? 1) - (b.o.help.order ?? 1) || a.i - b.i).map((x) => x.o);
   const run = section('run', ops, []), output = section('output', ops, globals);
-  return msg("drylay — a runnable platform model where every change is visible end to end, from the command line. Test on the model before prod.\n\n{0}\n\nRun options ({1}):\n{2}\n\nCommand options:\n{3}\n\nOutput:\n{4}\n  -v, --version              Print the version and exit\n  {5} en|ru               Before the command, e.g. node cli.js {5} ru help\n  DRYLAY_LANG=ru             Set the default output language (English if unset)\n\nUnsupported flags exit with code 2.",
+  return msg("drylay — test platform changes from the command line on the same JSON as the board\n\n{0}\n\nRun options ({1}):\n{2}\n\nCommand options:\n{3}\n\nOutput:\n{4}\n  -v, --version              Print the version and exit\n  {5} en|ru               Before the command, e.g. node cli.js {5} ru help\n  DRYLAY_LANG=ru             Set the default output language (English if unset)\n\nUnsupported flags exit with code 2.",
     commandRows(ops, globals).join('\n'), run.commands, run.rows, optionLines(ops, globals), output.rows, language);
 }
 

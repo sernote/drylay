@@ -1,7 +1,7 @@
 {
   "name": "@ser_no/drylay",
   "version": "0.2.0",
-  "description": "A runnable platform model where every change is visible end to end: browser board and CLI on one JSON.",
+  "description": "Runnable platform model: test changes in browser or CLI on the same JSON before prod.",
   "keywords": [
     "llm",
     "llmops",
