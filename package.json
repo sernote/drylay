@@ -1,7 +1,7 @@
 {
   "name": "@ser_no/drylay",
-  "version": "0.1.1",
-  "description": "Simulate LLM traffic, latency, capacity and cost in your browser or terminal.",
+  "version": "0.2.0",
+  "description": "A runnable platform model where every change is visible end to end: browser board and CLI on one JSON.",
   "keywords": [
     "llm",
     "llmops",

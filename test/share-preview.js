@@ -67,7 +67,7 @@ test('the official page has an Open Graph and Twitter card with an absolute addr
 // both languages. The lowercase drylay stays the command, the package, the page file and the address.
 test('the official page names the product Drylay in both languages', () => {
   const title = /<title data-ru="([^"]*)">([^<]*)<\/title>/.exec(official);
-  assert.deepEqual([decode(title[2]), decode(title[1])], ['Drylay — AI platform simulator', 'Drylay — стенд для AI-платформы']);
+  assert.deepEqual([decode(title[2]), decode(title[1])], ['Drylay — runnable platform model', 'Drylay — модель платформы']);
   assert.match(official, /<span class="brand">Drylay<\/span>/);
   assert.match(official, /<h2 id="about-heading" data-ru="О проекте Drylay">About Drylay<\/h2>/);
   assert.match(official, /aria-label="About Drylay" data-ru-aria-label="О проекте Drylay" title="About Drylay" data-ru-title="О проекте Drylay"/);

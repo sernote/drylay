@@ -7,13 +7,13 @@ description: Model LLM traffic, latency, throughput, GPU utilization and cost. U
 
 The CLI and the offline editor run the same engine. A scenario is a JSON file. The CLI requires Node.js 18 or later.
 
-In a project with only the skill installed, get the current CLI catalog from the source repository.
+In a project with only the skill installed, get the current CLI catalog from the published package.
 
 ```sh
-npm exec --yes --package=github:sernote/drylay -- drylay schema --json
+npx @ser_no/drylay schema --json
 ```
 
-Use that same prefix for subsequent commands, replacing `schema --json` with the desired operation. In a checkout, use `node cli.js`. In a project with a matching CLI installed, use `npx --no-install drylay` as in the examples below. If the installed version rejects `schema --json`, use the source command above. The published package can replay the quickstart with `npx @ser_no/drylay case run timestamp-in-prompt`. For Russian output, put `--lang ru` before the command.
+Use that same prefix for subsequent commands, replacing `schema --json` with the desired operation. In a checkout, use `node cli.js`. In a project with a matching CLI installed, use `npx --no-install drylay` as in the examples below. If the installed version rejects `schema --json`, use the `npx @ser_no/drylay` command above. The published package replays the quickstart with `npx @ser_no/drylay case run timestamp-in-prompt`. For Russian output, put `--lang ru` before the command.
 
 The project-local installer uses `.agents/skills/drylay/` for Codex and Cursor and links the skill for Claude Code. The npm archive includes the skill at `node_modules/@ser_no/drylay/.claude/skills/drylay/SKILL.md`.
 

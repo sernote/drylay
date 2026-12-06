@@ -276,7 +276,7 @@ test('a renamed fork keeps a matching pair, follows the new name and invents no 
   assert.ok(!page.includes('https://github.com/sernote/fork-sim'), 'renaming does not invent a repository');
   // A person who opens the fork reads its own name, capitalized as a name, and never the upstream product name.
   const title = /<title data-ru="([^"]*)">([^<]*)<\/title>/.exec(page);
-  assert.deepEqual([title[2], title[1]], ['Fork-sim — AI platform simulator', 'Fork-sim — стенд для AI-платформы']);
+  assert.deepEqual([title[2], title[1]], ['Fork-sim — runnable platform model', 'Fork-sim — модель платформы']);
   assert.match(page, /<span class="brand">Fork-sim<\/span>/);
   assert.match(page, /<h2 id="about-heading" data-ru="О проекте Fork-sim">About Fork-sim<\/h2>/);
   assert.doesNotMatch(page, /\bDrylay\b/, 'the fork page does not show the upstream product name');
@@ -309,7 +309,7 @@ test('a rename keeps an npm scope that contains the project name', (t) => {
   assert.equal(editionOf(read(dir, 'edition.js')).editionId, 'fork-sim');
   const readme = read(dir, 'README.md'), skill = read(dir, '.claude/skills/fork-sim/SKILL.md');
   assert.ok(readme.includes(`https://www.npmjs.com/package/${SCOPE}/fork-sim`), 'README links the renamed scoped npm package');
-  assert.match(readme, /-- fork-sim case run timestamp-in-prompt/);
+  assert.ok(readme.includes(`npx ${SCOPE}/fork-sim case run timestamp-in-prompt`), 'README runs the renamed scoped package');
   assert.ok(readme.includes('--skill fork-sim --agent claude-code codex cursor'), 'the installer selects the renamed skill');
   assert.match(skill, new RegExp(`node_modules/${SCOPE}/fork-sim/\\.claude/skills/fork-sim/SKILL\\.md`));
   for (const [file, text] of [['package.json', JSON.stringify(pkg)], ['README.md', readme], ['README.ru.md', read(dir, 'README.ru.md')], ['SKILL.md', skill]]) {
