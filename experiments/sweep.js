@@ -19,15 +19,15 @@ function checkSweepSize(variations, seeds) {
 }
 
 // Conditions hold on a row only when they hold on every seed, as capacity checks them; a failing row reports the
-// violations of its first failing seed. The best row by bestKey, highest or lowest as better says (by default the
+// violations of its first failing seed and that seed (violationSeed, null when every seed passes). The best row by bestKey, highest or lowest as better says (by default the
 // catalog direction, low when it has none), among rows that meet the conditions and have that metric; the first one
 // wins a tie. lowered says that an override of the row dropped the calibration of the base graph.
 function sweep(base, variations, o, conditions, bestKey, better = getMetric(bestKey).better) {
   checkSweepSize(variations, o.seeds);
   const rows = combinations(variations).map((c) => {
     const g = cloneGraph(base); c.forEach((v, i) => applySet(g, variations[i].lhs + '=' + v));
-    const r = runSeeds(g, o), bad = r.runs.map((x) => violations(conditions, x.s)).find((v) => v.length) || [];
-    return { values: c, duration: r.duration, warmup: r.warmup, mean: r.mean, min: r.min, max: r.max, needAtLeast: r.needAtLeast, slo: conditions.length ? !bad.length : null, violations: bad, lowered: !!g.lowered };
+    const r = runSeeds(g, o), all = r.runs.map((x) => violations(conditions, x.s)), i = all.findIndex((v) => v.length), bad = i < 0 ? [] : all[i];
+    return { values: c, duration: r.duration, warmup: r.warmup, mean: r.mean, min: r.min, max: r.max, needAtLeast: r.needAtLeast, slo: conditions.length ? !bad.length : null, violations: bad, violationSeed: i < 0 ? null : o.seed + i, lowered: !!g.lowered };
   });
   const pool = rows.filter((r) => r.slo !== false && r.mean[bestKey] != null), low = better !== 'high';
   const best = pool.length ? pool.reduce((a, b) => ((low ? b.mean[bestKey] < a.mean[bestKey] : b.mean[bestKey] > a.mean[bestKey]) ? b : a)) : null;

@@ -386,6 +386,8 @@ function cmdCompare(pos, opt, agent) {
   const sideless = (e, lacking) => { const [no, yes] = lacking[0] === 0 ? ['A', 'B'] : ['B', 'A']; return msg("Variant {0} has no node \"{1}\", so the event at {2} s applies only to variant {3}.", no, e.node, e.t, yes); };
   const evWarn = unique(A0.warn, B0.warn, inspectEvents([gA, gB], o.events, { partial: sideless }));
   const slo = parseSlo(opt.slo), res = X.compare.compare(gA, gB, o, slo), { a, b } = res;
+  const endA = a.warmup + a.duration, endB = b.warmup + b.duration;   // B planned to a shorter window ends first
+  for (const e of o.events) if (e.t >= endB && e.t < endA) evWarn.push(msg("Event at {0} s falls after variant B ends ({1} s) and only runs in A.", e.t, endB));
   const rows = [], out = {};
   for (const [k, c] of Object.entries(res.metrics)) {
     const m = wordComparison(c), d = m.delta;
@@ -401,11 +403,11 @@ function cmdCompare(pos, opt, agent) {
   if (agent) return compareOutcome(pos, opt, o, slo, res, { basis, setsB, sloA, sloB, detail: doc(), warnings: evWarn });
   if (opt.json) return JSON.stringify(doc(), null, 1);
   const lines = [msg("# Before and after"), '', msg("A (baseline): {0}", pos[0]) + (opt.set ? ' + ' + opt.set.join('; ') : ''), `B: ${pos[1] || pos[0]}` + (opt['set-b'] ? ' + ' + opt['set-b'].join('; ') : ''), basisLine(basis === basisOf(gA) ? gA : { ...gB, basis: 'assumed', lowered: true, basisNote: undefined }), head(pos[0], a, o),
-    ...(ownWindows ? [msg("Each variant ran in its own window: A {0} s, B {1} s.", a.duration, b.duration)] : []), ...quoted(evWarn), '',
+    ...(ownWindows ? [msg("Each variant ran in its own window: A {0} s after {1} s of warmup, B {2} s after {3} s of warmup.", a.duration, a.warmup, b.duration, b.warmup)] : []), ...quoted(evWarn), '',
     table([msg("Metric"), 'A', 'B', 'Δ', msg("Direction"), msg("Consistency")], rows), '', changeNote('Δ'), '',
     Math.abs(effMean) < 1 ? msg("Spending stayed the same.") : msg("Annual effect at this load: {0} of ${1} (across seeds, {2} to {3}, positive means savings).", effMean > 0 ? msg("savings") : msg("a cost increase"), Math.abs(effMean).toFixed(0), effMin.toFixed(0), effMax.toFixed(0))];
   if (volume) lines.push(msg("Arrival counts differ. Traffic volume explains part of the cost difference."));
-  if (slo.length) lines.push('', msg("SLO for A: {0}.", sloA.length ? msg("failed — ") + sloA.join('; ') : msg("met")), msg("SLO for B: {0}.", sloB.length ? msg("failed — ") + sloB.join('; ') : msg("met")));
+  if (slo.length) lines.push('', msg("SLO conditions compare the seed means."), msg("SLO for A: {0}.", sloA.length ? msg("failed — ") + sloA.join('; ') : msg("met")), msg("SLO for B: {0}.", sloB.length ? msg("failed — ") + sloB.join('; ') : msg("met")));
   for (const [x, nm] of [[a, 'A'], [b, 'B']]) if (x.needAtLeast) lines.push('', nm + ': ' + needNote(x, pos[0], nm === 'A' ? opt.set : (opt.set || []).concat(opt['set-b'] || [])));
   lines.push('', 'A. ' + errLine(a.errs), 'B. ' + errLine(b.errs));
   return lines.join('\n');
@@ -446,7 +448,8 @@ function cmdSweep(pos, opt) {
   const size = local(() => X.sweep.checkSweepSize(vary, o.seeds));   // предел числа прогонов по размерам — до проверки метрик, как раньше
   const keys = (opt.metrics ? opt.metrics.split(',').map((x) => x.trim()) : ['okShare', 'ttft95', 'e2e95', 'perReq', 'perHour', 'util', 'peak', 'need']);
   for (const k of keys) if (!getMetric(k)) die(msg("Unknown metric {0}. Available: {1}", k, KEYS.join(', ')));
-  const [bestKey, bestDir] = (opt.best || 'perReq').split(':'); if (!getMetric(bestKey)) die(msg("--best: unknown metric {0}", bestKey));
+  const [bestKey, ...suffix] = (opt.best || 'perReq').split(':'), bestDir = suffix.join(':'); if (!getMetric(bestKey)) die(msg("--best: unknown metric {0}", bestKey));
+  if (suffix.length && !['high', 'low'].includes(bestDir)) die(msg("--best: invalid direction \"{0}\". Use :high or :low.", bestDir));
   const better = bestDir || getMetric(bestKey).better;
   if (!['high', 'low'].includes(better)) die(msg("--best: {0} has no better direction. Add :high or :low, e.g. --best {0}:high", bestKey));
   // Every combination as sweep builds it, one at a time, so an --event node is checked before any run
@@ -455,7 +458,7 @@ function cmdSweep(pos, opt) {
   const warn = unique(loaded, check.warnings());
   const res = local(() => X.sweep.sweep(base, vary, o, slo, bestKey, better)), best = res.best;
   const judged = { ...base, lowered: base.lowered || res.rows.some((r) => r.lowered) };   // the basis of every row
-  const rows = res.rows.map((r) => ({ values: r.values, mean: r.mean, min: r.min, max: r.max, needAtLeast: r.needAtLeast, slo: r.slo, violations: violationTexts(r.violations) }));
+  const rows = res.rows.map((r) => ({ values: r.values, mean: r.mean, min: r.min, max: r.max, needAtLeast: r.needAtLeast, slo: r.slo, violations: violationTexts(r.violations).map((t) => msg("Seed {0}: {1}", r.violationSeed, t)) }));
   if (opt.json) return JSON.stringify({ command: 'sweep', scenario: pos[0], basis: basisOf(judged), vary, seeds: o.seeds, rows, best: best ? best.values : null, bestBy: bestKey, ...(warn.length ? { warnings: warn } : {}) }, null, 1);
   const hd = vary.map((v) => v.lhs).concat(keys.map((k) => M[k][0]), slo.length ? ['SLO'] : []);
   const body = rows.map((r) => r.values.concat(keys.map((k) => fmtR(r, k, r.mean[k])), slo.length ? [r.slo ? msg("yes") : msg("no")] : []));
@@ -466,7 +469,9 @@ function cmdSweep(pos, opt) {
     for (const w of warn) console.error(w);
     return [hd.concat(need ? ['need_lower_bound'] : []), ...rows.map(cells)].map(csvLine).join('\n');
   }
-  return [msg("# Parameter sweep: {0}", pos[0]), '', basisLine(judged), msg("{0} combinations, {1} seeds each. The table shows means.", rows.length, o.seeds), ...quoted(warn), '', table(hd, body), '',
+  const failing = rows.filter((r) => r.violations.length).map((r) => `- ${vary.map((v, i) => v.lhs + '=' + r.values[i]).join(', ')} — ${r.violations.join('; ')}`);
+  return [msg("# Parameter sweep: {0}", pos[0]), '', basisLine(judged), msg("{0} combinations, {1} seeds each. The table shows means.", rows.length, o.seeds), ...(slo.length ? [msg("Conditions are checked on every seed.")] : []), ...quoted(warn), '', table(hd, body), '',
+    ...(failing.length ? [...failing, ''] : []),
     ...(keys.includes('need') && rows.some((r) => r.needAtLeast) ? [msg("A ≥ in the node count column marks a saturated pool. It gives a lower bound. Use capacity --find nodes for SLO-based sizing."), ''] : []),
     best ? msg("Best by {0}{1}: {2}.", M[bestKey][0], slo.length ? msg(" among variants meeting the SLO") : '', vary.map((v, i) => v.lhs + '=' + best.values[i]).join(', ')) : msg("No variant meets the SLO.")].join('\n');
 }
@@ -744,7 +749,7 @@ const evidenceLine = (r) => (r.basis !== 'assumed' && !r.proven ? msg("Evidence:
   : msg("Evidence: {0}. {1}.", T.BASIS[r.basis], T.BASIS_HINT[r.basis]));
 function caseText(r) {
   const { k, a, b } = r, note = caseNote(k, r);
-  const keys = [...new Set([...GOLD, ...r.claims.map((q) => q.metric), 'need'])].filter((m) => a.mean[m] != null);   // claimed metrics too
+  const keys = [...new Set([...GOLD, ...r.claims.map((q) => q.metric), 'need'])].filter((m) => a.mean[m] != null || (b && b.mean[m] != null));   // claimed metrics too
   const rel = (m) => change(b && a.mean[m] && num(b.mean[m]) ? b.mean[m] / a.mean[m] - 1 : null);
   const L = [msg("# Case: {0}", k.c.title), '', msg("Question: {0}", k.c.question), ...(k.c.answer ? [msg("Author’s answer: {0}", k.c.answer)] : []), '',
     evidenceLine(r) + (note ? ' ' + sentence(note) : ''), head(k.file, { duration: r.duration, warmup: r.warmup }, { ...k.o, events: [] }), ...k.warn.map((w) => '> ' + w), '',

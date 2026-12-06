@@ -391,6 +391,10 @@ test('the CLI reports too many runs before an unknown metric, with the old wordi
   const [code, text] = cli('sweep', 'scenarios/gateway.json', '--vary', 'traffic=1', '--seeds', '1', '--duration', '10', '--best', 'tokPerSec');
   assert.equal(code, 2);
   assert.match(text, /--best tokPerSec:high/);
+  // Only :high or :low may follow the metric.
+  for (const [best, direction] of [['perReq:up', 'up'], ['perReq:high:low', 'high:low'], ['perReq:', '']])
+    assert.deepEqual(cli('sweep', 'scenarios/gateway.json', '--vary', 'traffic=1', '--seeds', '1', '--duration', '10', '--best', best),
+      [2, `Error: --best: invalid direction "${direction}". Use :high or :low.\n`], best);
 });
 
 // Operations stay portable: no files, process, locale or CLI formatting, and the dependency points one way.

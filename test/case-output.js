@@ -158,3 +158,13 @@ test('case run --json keeps each claim requirement in stored units, as before th
   const r = JSON.parse(cli('en', 'case', 'run', 'timestamp-in-prompt', '--json'));
   assert.deepEqual(r.claims.map((q) => q.need), ['≤ 0.0001', '≥ 3', '≥ 0.05', '≥ 0.999 and ≤ 1.001', '≥ 0.99']);
 });
+
+test('case run keeps a claimed metric that only variant B has in its table', () => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'drylay-case-b-'));
+  fs.copyFileSync(path.join(repo, 'scenarios', 'gateway.json'), path.join(dir, 'scenario.json'));
+  fs.writeFileSync(path.join(dir, 'case.json'), JSON.stringify({ title: 'T', question: 'Q', run: { duration: '30', warmup: '0', seeds: 1 },
+    variants: { a: { label: 'idle', set: ['@source.rps=0'] }, b: { label: 'busy', set: [] } }, claims: [{ metric: 'tpot50', on: 'b', min: 0 }] }));
+  const row = rows(cli('en', 'case', 'run', dir), 'Metric').find((r) => r[0] === 'TPOT p50, ms per token');
+  assert.ok(row, 'the claimed TPOT row is printed');
+  assert.equal(row[1], '—');
+});

@@ -173,3 +173,16 @@ test('the CLI and the page load their metric definitions from metrics/catalog.js
   assert.ok(loaded.split('\n').includes(path.join('metrics', 'catalog.js')), 'the CLI requires the catalog');
   assert.ok(require('../package.json').files.includes('metrics/'), 'the packed CLI carries the catalog');
 });
+
+/* ---------- sweep judges every seed, compare the means ---------- */
+test('sweep says its condition holds on every seed and names the first failing seed; compare says it judges the means', () => {
+  const args = ['scenarios/gateway.json', '--vary', 'traffic=1', '--slo', 'ttft95<=1.05'];
+  const en = cli('en', 'sweep', ...args, '--metrics', 'ttft95');
+  assert.match(en, /^Conditions are checked on every seed\.$/m);
+  assert.match(en, /^- traffic=1 — Seed 9: TTFT p95, s: 1\.\d+ \(requires <= 1\.050\)$/m, en);
+  assert.match(JSON.parse(cli('en', 'sweep', ...args, '--json')).rows[0].violations[0], /^Seed 9: TTFT p95, s: /);
+  assert.match(cli('ru', 'sweep', ...args), /^Условие проверяется на каждом seed\.$/m);
+  const compare = cli('en', 'compare', 'scenarios/gateway.json', '--set-b', 'traffic=1', '--slo', 'ttft95<=1.05');
+  assert.match(compare, /^SLO conditions compare the seed means\.\nSLO for A: met\.$/m, compare);
+  assert.match(cli('ru', 'compare', 'scenarios/gateway.json', '--set-b', 'traffic=1', '--slo', 'ttft95<=1.05'), /^Условия SLO в compare проверяются по средним по seed\.$/m);
+});

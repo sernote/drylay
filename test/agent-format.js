@@ -538,9 +538,16 @@ test('compare of a replay at twice the rate runs B in its own window and says so
   const json = JSON.parse(cli(['compare', ...args, '--json']).stdout);
   assert.deepEqual([json.duration, json.warmup, json.windows], [731, 0, { a: { duration: 731, warmup: 0 }, b: { duration: 381, warmup: 0 } }]);
   const text = cli(['compare', ...args]).stdout;
-  assert.match(text, /Each variant ran in its own window: A 731 s, B 381 s\./, text);
+  assert.match(text, /Each variant ran in its own window: A 731 s after 0 s of warmup, B 381 s after 0 s of warmup\./, text);
   const ru = cli(['compare', ...args], { lang: 'ru' }).stdout;
-  assert.match(ru, /Каждый вариант прогнан в своём окне: A 731 с, B 381 с\./, ru);
+  assert.match(ru, /Каждый вариант прогнан в своём окне: A 731 с после прогрева 0 с, B 381 с после прогрева 0 с\./, ru);
+  // The same duration with another warmup is another window too.
+  assert.match(cli(['compare', GATEWAY, replay, '--duration', '100', '--seed', '1', '--seeds', '1']).stdout, /Each variant ran in its own window: A 100 s after 60 s of warmup, B 100 s after 0 s of warmup\./);
+  // An event after B has ended runs in A only, and the report says so.
+  const late = 'Event at 500 s falls after variant B ends (381 s) and only runs in A.';
+  assert.ok(cli(['compare', ...args, '--event', '500:kill:LLM-1']).stdout.includes('> ' + late));
+  assert.deepEqual(JSON.parse(cli(['compare', ...args, '--event', '500:kill:LLM-1', '--json']).stdout).warnings, [late]);
+  assert.equal('warnings' in JSON.parse(cli(['compare', ...args, '--event', '300:kill:LLM-1', '--json']).stdout), false, 'an event inside both windows');
 
   const one = cli(['compare', GATEWAY, '--set-b', 'traffic=2', ...SHORT, '--json']), j = JSON.parse(one.stdout);
   assert.equal('windows' in j, false, 'the same window keeps the legacy keys');

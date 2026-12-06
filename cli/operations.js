@@ -81,7 +81,7 @@ const OPERATIONS = freeze([
       value('metrics', 'ttft95,perReq', msg("Metric keys in the table"), { default: 'okShare,ttft95,e2e95,perReq,perHour,util,peak,need' }),
       value('best', 'perReq', msg("Metric that picks the best variant, among those meeting --slo. A metric with no better direction needs :high or :low, e.g. tokPerSec:high"), { default: 'perReq' }), json, bool('csv', msg("CSV table"))],
     [markdown, asJson, { id: 'csv', flag: '--csv' }], [],
-    { usage: msg("{name} <scenario> {--vary} ..."), text: msg("Sweep parameter combinations"), options: msg("{--vary} ... (repeatable), {--slo}, {--metrics} ttft95,perReq, {--best} perReq, {--csv}") }),
+    { usage: msg("{name} <scenario> {--vary} ..."), text: msg("Sweep parameter combinations"), options: msg("{--vary} ... (repeatable), {--slo}, {--metrics} ttft95,perReq, {--best} perReq[:high|:low], {--csv}") }),
   agent(op('capacity', msg("Find the traffic limit or the minimum pool size that meets the conditions on every seed"), scenario,
     [...RUN(3), slo({ required: true }), value('find', 'traffic|nodes', msg("traffic finds the traffic multiplier, nodes the minimum pool size"), { default: 'traffic', values: ['traffic', 'nodes'] }),
       value('pool', '@llm', msg("Pool selector for --find nodes"), { default: '@llm' }), value('traffic', '2', msg("Traffic multiplier for --find nodes"), { default: 1 }),

@@ -283,7 +283,8 @@ ok('кейс: ratio и diff при пустой выборке у одной с�
 });
 ok('sweep --best: метрика без лучшего направления требует :high или :low, направление выбирает лучший вариант', () => {
   const args = ['sweep', S('gateway.json'), '--vary', '@llm.maxSeqs=16,32,64', '--metrics', 'tokPerSec', '--seeds', '1', '--duration', '120', '--warmup', '0'];
-  for (const best of ['tokPerSec', 'tokPerSec:up']) assert.throws(() => main([...args, '--best', best]), /--best tokPerSec:high/, best);
+  assert.throws(() => main([...args, '--best', 'tokPerSec']), /--best tokPerSec:high/);
+  assert.throws(() => main([...args, '--best', 'tokPerSec:up']), /--best: неверное направление «up»\. Укажите :high или :low\./);
   assert.deepStrictEqual(J(...args, '--best', 'tokPerSec:high').best, ['32']);
   assert.deepStrictEqual(J(...args, '--best', 'tokPerSec:low').best, ['16']);
   assert.strictEqual(J(...args, '--best', 'tokPerSec:high').bestBy, 'tokPerSec');
