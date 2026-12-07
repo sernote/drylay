@@ -344,11 +344,13 @@ function caseCard() {
   }).join('');
   const span = warmup ? message('{0} s after a {1} s warmup', '{0} с после прогрева {1} с', format.num(duration), format.num(warmup)) : message('{0} s', '{0} с', format.num(duration));
   const runs = seeds === 1 ? tr('1 seed', 'сидов: 1') : message('{0} seeds', 'сидов: {0}', seeds);
+  const cmd = `npx @ser_no/drylay${i18n.lang === 'ru' ? ' --lang ru' : ''} case run ${openCase.slug}`;
   return `<section class="case-card"><h3>${esc(message('Case: {0}', 'Кейс: {0}', c.title))}</h3><p class="q">${esc(c.question)}</p>
     <p class="variants">${variants}</p>
     ${openCase.edited ? `<p class="note">${tr('You changed this case. The variant links open the original.', 'Вы изменили кейс. Ссылки на варианты открывают исходный.')}</p>` : ''}
     <details><summary>${tr('Answer of the CLI check', 'Ответ проверки в CLI')}</summary><p class="note">${esc(c.answer)}</p></details>
-    <p class="note">${message('The CLI checks this case over {0}, {1}: <code>drylay case run {2}</code>. Here you watch one live run.', 'CLI проверяет кейс на {0}, {1}: <code>drylay case run {2}</code>. Здесь идёт один живой прогон.', span, runs, esc(openCase.slug))}</p></section>`;
+    <p class="note">${message('The CLI checks this case over {0}, {1}. Here you watch one live run.', 'CLI проверяет кейс на {0}, {1}. Здесь идёт один живой прогон.', span, runs)}</p>
+    <div class="cli-cmd"><code>${esc(cmd)}</code><button type="button" class="btn copy-cmd" data-copy-cmd="${esc(cmd)}">${tr('Copy', 'Скопировать')}</button></div></section>`;
 }
 
 /* ---------- управление ---------- */
@@ -414,6 +416,25 @@ $('#json-load').addEventListener('click', () => {
   }
 });
 $('#json-rejected').addEventListener('click', showRejected);
+async function copyCommand(btn) {
+  const text = btn.dataset.copyCmd;
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.cssText = 'position:fixed;opacity:0';
+    document.body.append(ta); ta.select();
+    try { document.execCommand('copy'); } finally { ta.remove(); }
+  }
+  btn.textContent = tr('Copied', 'Скопировано');
+  clearTimeout(btn._copyT);
+  btn._copyT = setTimeout(() => { btn.textContent = tr('Copy', 'Скопировать'); }, 1600);
+}
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest('button[data-copy-cmd]');
+  if (b) copyCommand(b);
+});
 // About: in the header on a wide screen, on the canvas on a narrow one. Escape or Close returns focus to the opener.
 let aboutOpener = null;
 document.querySelectorAll('[data-about]').forEach((b) => b.addEventListener('click', () => { menu.open = false; casesMenu.open = false; aboutOpener = b; $('#dlg-about').showModal(); }));

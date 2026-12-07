@@ -140,6 +140,7 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
   <h2 data-ru="Экспорт и импорт JSON">Export or import JSON</h2>
   <p data-ru="Скопируйте текст, чтобы сохранить схему. Чтобы открыть чужую, вставьте её JSON и нажмите «Загрузить из текста».">Copy the JSON to save this scenario. To open another one, paste its JSON and select Load JSON.</p>
   <textarea id="json" spellcheck="false" aria-label="Scenario JSON" data-ru-aria-label="JSON схемы"></textarea>
+  <div class="cli-cmd"><span data-ru="Запуск в CLI:">Run in CLI:</span><code>npx @ser_no/drylay run scenario.json</code><button type="button" class="btn copy-cmd" id="json-cli-copy" data-copy-cmd="npx @ser_no/drylay run scenario.json" data-ru="Скопировать">Copy</button></div>
   <p id="json-msg" role="alert"></p>
   <div class="row"><button class="btn" id="json-copy" data-ru="Скопировать">Copy</button><button class="btn" id="json-load" data-ru="Загрузить из текста">Load JSON</button><button class="btn" id="json-rejected" hidden data-ru="Показать отклонённый JSON">Show refused JSON</button><span class="grow"></span><button class="btn" data-close data-ru="Закрыть">Close</button></div>
 </dialog>
