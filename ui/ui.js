@@ -257,8 +257,8 @@ function renderRunHint() {
   const show = runHint && idle;
   $('#run-hint').hidden = !show;
   $('#run').classList.toggle('nudge', idle);
-  if (show) format.setText($('#run-hint span'), tr('Press Run or Space to start the simulation. Then select a node and try Take node down.',
-    'Нажмите «Пуск» или пробел, чтобы запустить симуляцию. Потом выберите узел и нажмите «Уронить узел».'));
+  if (show) format.setText($('#run-hint span'), tr('Press Run (Space) for live traffic, or 10 minutes in Run summary for steady numbers. Select a node to try Take node down.',
+    'Нажмите «Пуск» (пробел) для живого прогона или «10 минут» в стенде для устойчивых чисел. Выберите узел, чтобы нажать «Уронить узел».'));
 }
 $('#run-hint button').addEventListener('click', () => { runHint = false; renderRunHint(); });
 function renderLive(force) {

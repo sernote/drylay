@@ -200,4 +200,42 @@ ok('a reading counts the requests the node received since the run started', () =
   assert.equal(session.reading('g').received, 2);
 });
 
+ok('baselineStale tracks diagram or fault changes after saving a baseline and clears on replay, restart, save or drop', () => {
+  const queued = [];
+  let clock = 0;
+  const session = createEditorSession(queue(), makeSim, { schedule: (f) => queued.push(f), now: () => ++clock, budget: 3 });
+  assert.equal(session.baselineStale, false);
+  stepUntil(session, () => session.sim.t > 2);
+  session.saveBaseline();
+  assert.equal(session.baselineStale, false);
+  // Layout-only edits (pure drag / rename) keep baseline fresh.
+  session.editInputs((g) => { g.nodes[0].name = 'Renamed'; }, { key: 'name:c', layoutOnly: true });
+  assert.equal(session.baselineStale, false, 'layoutOnly edit does not stale baseline');
+  // Model edit marks baseline stale.
+  session.editInputs((g) => { g.nodes[1].p.ms = 100; });
+  assert.equal(session.baselineStale, true, 'model edit marks baseline stale');
+  // Replay completion clears stale.
+  session.startReplay(session.baseline.s.T, session.baseline.script);
+  while (queued.length) queued.shift()();
+  assert.equal(session.baselineStale, false, 'completed replay clears baselineStale');
+  // In-place undo marks baseline stale again.
+  session.undo();
+  assert.equal(session.baselineStale, true, 'in-place undo marks baseline stale');
+  // Restart clears stale.
+  session.restart();
+  assert.equal(session.baselineStale, false, 'restart clears baselineStale');
+  // In-place redo marks baseline stale.
+  session.redo();
+  assert.equal(session.baselineStale, true, 'in-place redo marks baseline stale');
+  // Re-saving clears stale.
+  stepUntil(session, () => session.sim.t > 1);
+  session.saveBaseline();
+  assert.equal(session.baselineStale, false, 'saveBaseline clears baselineStale');
+  // Fault marks baseline stale; drop clears it.
+  session.applyFault((g, sim) => sim.kill('b'));
+  assert.equal(session.baselineStale, true, 'applyFault marks baseline stale');
+  session.dropBaseline();
+  assert.equal(session.baselineStale, false, 'dropBaseline clears baselineStale');
+});
+
 console.log(`\n${n} editor session checks passed`);

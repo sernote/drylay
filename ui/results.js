@@ -50,13 +50,16 @@ function createResults(ctx) {
     const sim = session.sim, G = session.graph, s = sim.summary(G.cfg.thr, true), started = sim.t > 0;
     const kv = (rows) => rows.map((x) => `<dt>${x[0]}</dt><dd>${x[1]}</dd>`).join('');
     const idle = `<div class="idle">${tr('Click Run or fast-forward to see results.', 'Нажмите «Пуск» или запустите быстрый прогон.')}</div>`;
-    setHTML($('#st-money'), !started ? idle : kv([[message('Spent in {0}', 'Потрачено за {0}', clock(s.T)), usd(s.cost)], [tr('Per hour', 'В час'), usd(s.perHour)], [tr('Per year at this load', 'В год при такой нагрузке'), usd(s.perYear)],
-      [tr('Per successful request', 'За успешный запрос'), usd(s.perReq)], [tr('Per million output tokens', 'За млн токенов ответа'), usd(s.perMTok)],
+    const warming = started && session.running && s.T < 25 && s.ok < 20;
+    setHTML($('#st-money'), !started ? idle : kv([[message('Spent in {0}', 'Потрачено за {0}', clock(s.T)), usd(s.cost)], [tr('Per hour', 'В час'), usd(s.perHour)], [tr('Per year at this load', 'В год при такой нагрузке'), warming ? '—' : usd(s.perYear)],
+      [tr('Per successful request', 'За успешный запрос'), warming ? '—' : usd(s.perReq)], [tr('Per million output tokens', 'За млн токенов ответа'), warming ? '—' : usd(s.perMTok)],
       ...(s.nOwn ? [[tr('Idle time on owned GPUs', 'Своё железо простаивает'), num(s.ownIdleDay) + tr(' GPU-hours/day', ' GPU-ч в сутки')]] : [])]));
-    setHTML($('#st-perreq'), !started || s.perReq == null ? '' : tr(
-      'Cost per successful request divides total spend by successful completions during the run. Failed and unfinished requests also incur costs, which can skew the result early in a run or when requests take a long time.',
-      '«За успешный запрос» — все расходы за прогон, делённые на успешные завершения за то же время. Неуспешные запросы и те, что ещё в работе, тоже стоят денег: в начале прогона и на длинных запросах число смещено.'
-    ));
+    setHTML($('#st-perreq'), !started ? '' : warming
+      ? tr('Warming up… Unit costs appear once enough requests finish or 25 s elapse.', 'Прогрев… Устойчивая цена появится после первых завершений или 25 с прогона.')
+      : s.perReq == null ? '' : tr(
+        'Cost per successful request divides total spend by successful completions during the run. Failed and unfinished requests also incur costs, which can skew the result early in a run or when requests take a long time.',
+        '«За успешный запрос» — все расходы за прогон, делённые на успешные завершения за то же время. Неуспешные запросы и те, что ещё в работе, тоже стоят денег: в начале прогона и на длинных запросах число смещено.'
+      ));
     let breakEven = '';
     const ev = s.even;
     if (started && ev) {
@@ -138,24 +141,52 @@ function createResults(ctx) {
       // A busy fast-forward is partial: it cannot become the baseline.
       b = `<button class="btn" data-ab="save" ${session.sim.t > 0 && !session.fast.busy ? '' : 'disabled'}>${tr('Save baseline', 'Запомнить как базу')}</button>`;
     } else {
-      const B = base.s, same = Math.abs(s.T - B.T) <= Math.max(1, B.T * 0.02);
+      const B = base.s, stale = session.baselineStale, same = !stale && Math.abs(s.T - B.T) <= Math.max(1, B.T * 0.02);
       // The better direction of each metric comes from the catalog.
       const row = (label, f, k) => {
-        const a = B[k], c = s[k], show = (v) => metric(k, v, f), better = getMetric(k).better; let d = '—', cls = '';
-        if (a != null && c != null && a !== 0) {
+        const a = B[k], c = stale ? null : s[k], show = (v) => metric(k, v, f), better = getMetric(k).better; let d = '—', cls = '';
+        if (!stale && a != null && c != null && a !== 0) {
           const x = (c - a) / Math.abs(a);
           d = Math.abs(x) < 0.005 ? percent(0) : (x > 0 ? '+' : '−') + percent(Math.abs(x) * 100);
           if (better && Math.abs(x) >= 0.005) cls = (x < 0) === (better === 'low') ? 'good' : 'bad';
         }
-        return `<tr><th>${label}</th><td>${show(a)}</td><td>${show(c)}</td><td class="${cls}">${d}</td></tr>`;
+        return `<tr><th>${label}</th><td>${show(a)}</td><td>${stale ? '—' : show(c)}</td><td class="${cls}">${d}</td></tr>`;
       };
       h = `<table class="ab"><thead><tr><th></th><th>${tr('Baseline', 'База')}</th><th>${tr('Current', 'Сейчас')}</th><th>Δ</th></tr></thead><tbody>${
         row(tr('Requests', 'Запросов'), num, 'arr') + row(tr('Successful', 'Успешных'), percent, 'okShare') + row(tr('$ per successful request', '$ за успешный запрос'), usd, 'perReq') + row(tr('$ per hour', '$ в час'), usd, 'perHour')
         + row('TTFT p95', secs, 'ttft95') + row(tr('End-to-end p95', 'Ответ p95'), secs, 'e2e95') + row(tr('TPOT p95, ms/token', 'TPOT p95, мс на токен'), (v) => fixed(v, 2), 'tpot95') + row(tr('Utilization', 'Загрузка'), percent, 'util') + row(tr('Cached prompt share', 'Из кэша'), percent, 'hit')}</tbody></table>`;
-      if (!same) h += `<p class="note">${message('The baseline ran for {0} and this run lasted {1}. Click “Run for the same duration” to compare equal intervals.', 'База шла {0}, текущий прогон {1}. Чтобы сравнение было честным, нажмите «Прогнать столько же».', clock(B.T), clock(s.T))}</p>`;
-      else {
+      if (stale) {
+        h += `<p class="note">${tr('The diagram changed since the last run. Click “Run for the same duration” to compare.', 'Схема изменилась после прогона. Нажмите «Прогнать столько же», чтобы сравнить честно.')}</p>`;
+      } else if (!same) {
+        h += `<p class="note">${message('The baseline ran for {0} and this run lasted {1}. Click “Run for the same duration” to compare equal intervals.', 'База шла {0}, текущий прогон {1}. Чтобы сравнение было честным, нажмите «Прогнать столько же».', clock(B.T), clock(s.T))}</p>`;
+      } else {
+        const G = session.graph, basis = G.basis && BASIS[G.basis] ? G.basis : 'assumed';
         const eff = (B.perHour - s.perHour) * 8760;
-        h += `<p class="note">${Math.abs(eff) < 1 ? tr('Spending stayed the same.', 'Расход не изменился.') : dot(eff > 0 ? message('Annual savings at this load: {0}', 'Экономия за год при такой нагрузке: {0}', usd(eff)) : message('Annual spending would rise by {0}', 'Расход за год вырастет на {0}', usd(-eff)))}${
+        const degraded = !!(s.kvUnfit || s.needAtLeast || (s.need != null && s.need > s.nLlm) || (s.okShare != null && s.okShare < 0.99));
+        let verdict;
+        if (Math.abs(eff) < 1) {
+          const prShift = B.perReq != null && s.perReq != null && B.perReq > 0 ? (s.perReq - B.perReq) / B.perReq : 0;
+          if (Math.abs(prShift) >= 0.02) {
+            const delta = (prShift > 0 ? '+' : '−') + percent(Math.abs(prShift) * 100);
+            const okShifted = B.okShare != null && s.okShare != null && Math.abs(s.okShare - B.okShare) >= 0.005;
+            verdict = okShifted
+              ? message('Hourly spend stayed the same, but cost per successful request changed by {0} because success rate shifted.', 'Почасовой расход не изменился, но цена успешного запроса изменилась на {0} из-за доли успешных.', delta)
+              : message('Hourly spend stayed the same, while cost per successful request changed by {0}.', 'Почасовой расход не изменился, но цена успешного запроса изменилась на {0}.', delta);
+          } else {
+            verdict = tr('Spending stayed the same.', 'Расход не изменился.');
+          }
+        } else if (eff > 0) {
+          if (degraded) {
+            verdict = message('Hourly spend is {0}/year lower, but the pool is overloaded or dropping requests (not a valid saving).', 'Почасовой расход ниже на {0} в год, но пул перегружен или теряет запросы — это не экономия.', usd(eff));
+          } else if (basis === 'assumed') {
+            verdict = message('Illustrative difference on assumed prices: {0}/year (compare variants, not a budget forecast).', 'Условная разница при текущих ценах: {0} в год (сравнение вариантов, не прогноз бюджета).', usd(eff));
+          } else {
+            verdict = dot(message('Annual savings at this load: {0}', 'Экономия за год при такой нагрузке: {0}', usd(eff)));
+          }
+        } else {
+          verdict = dot(message('Annual spending would rise by {0}', 'Расход за год вырастет на {0}', usd(-eff)));
+        }
+        h += `<p class="note">${verdict}${
           Math.abs(s.arr - B.arr) > B.arr * 0.02 ? tr(' Request counts differ, so traffic volume accounts for part of the change.', ' Запросов пришло разное число, поэтому часть разницы даёт объём, а не схема.') : ''}</p>`;
       }
       b = `<button class="btn" data-ab="rerun">${tr('Run for the same duration', 'Прогнать столько же')}</button><button class="btn" data-ab="drop">${tr('Clear baseline', 'Забыть базу')}</button>`;

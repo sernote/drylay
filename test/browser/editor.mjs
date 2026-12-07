@@ -705,4 +705,46 @@ export const checks = [
       assert.equal(await base(), saved);
     },
   },
+  {
+    name: 'editing the diagram marks a saved baseline stale with dashes and no fake savings, and replay restores honest money verdicts',
+    async run({ open }) {
+      const { page } = await open();
+      await importJSON(page, REPLAY);
+      await stand(page);
+      await page.locator(TEN_MINUTES).click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      await page.locator('#insp [data-ab="save"]').click();
+      // Edit a model parameter: Current and Delta must become dashes, with stale notice and no fake savings.
+      await node(page, 'b').click();
+      await page.locator('#insp [data-k="costHour"]').fill('1');
+      await stand(page);
+      const staleRows = await page.locator('#st-ab tbody tr').evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent)));
+      assert.equal(staleRows.length, 9);
+      for (const [, cur, delta] of staleRows) assert.deepEqual([cur, delta], ['—', '—'], 'stale comparison masks Current and Delta');
+      const staleNote = await page.locator('#st-ab .note').textContent();
+      assert.match(staleNote, /The diagram changed since the last run/);
+      assert.doesNotMatch(staleNote, /Annual savings/);
+      // Replay restores Current/Delta and warns instead of celebrating fake savings when overloaded or dropping requests.
+      await page.locator('#insp [data-ab="rerun"]').click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      const freshNote = await page.locator('#st-ab .note').textContent();
+      assert.match(freshNote, /not a valid saving/);
+      assert.doesNotMatch(freshNote, /Annual savings/);
+      // On a healthy assumed scenario, lower hourly spend prints an illustrative difference, never unqualified Annual savings.
+      const healthy = { ...REPLAY, events: [], nodes: REPLAY.nodes.map((n) => (n.id === 's' ? { ...n, p: { rps: 1 } } : n)) };
+      await importJSON(page, healthy);
+      await stand(page);
+      await page.locator(TEN_MINUTES).click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      await page.locator('#insp [data-ab="save"]').click();
+      await node(page, 'b').click();
+      await page.locator('#insp [data-k="costHour"]').fill('1');
+      await stand(page);
+      await page.locator('#insp [data-ab="rerun"]').click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      const assumedNote = await page.locator('#st-ab .note').textContent();
+      assert.match(assumedNote, /Illustrative difference on assumed prices/);
+      assert.doesNotMatch(assumedNote, /Annual savings/);
+    },
+  },
 ];

@@ -40,7 +40,7 @@ function createEditorSession(graph, makeSim, options = {}) {
   const {
     schedule = (f) => setTimeout(f, 0), now = () => performance.now(), budget = 28, notify = () => {},
   } = options;
-  let sim = makeSim(graph), running = false, baseline = null;
+  let sim = makeSim(graph), running = false, baseline = null, baselineStale = false;
   // A fast-forward job: a new run of the diagram of its own, stepped in chunks. Its token names the one job that may
   // go on; the run it replaces stays the session's until the job finishes. finished: the duration of the last job
   // that finished, for the progress line. stopped: an input edit or closing the page cancelled the job.
@@ -60,7 +60,7 @@ function createEditorSession(graph, makeSim, options = {}) {
   function install(next) {
     graph = next;
     end();
-    baseline = null; running = false;
+    baseline = null; baselineStale = false; running = false;
     sim = makeSim(graph);
   }
   // Puts the diagram of a step back: in place for an input edit, so the run goes on; as a new diagram for a replacement.
@@ -74,6 +74,7 @@ function createEditorSession(graph, makeSim, options = {}) {
     cancelReplay();
     restore(graph, state);
     sim.touch();
+    if (baseline) baselineStale = true;
     return { replaced: false };
   }
   return {
@@ -82,15 +83,17 @@ function createEditorSession(graph, makeSim, options = {}) {
     get sim() { return shown(); },
     get running() { return running; },
     get baseline() { return baseline; },
+    get baselineStale() { return baselineStale; },
     get fast() { return { busy: !!job, target: job ? job.target : finished, stopped }; },
     // A change to the open diagram: a field, a name, a node, a call, a position or a fault. A busy job is cancelled
     // first; the change then reaches the session's run, which goes on and sees the calls as they are now. A change to
     // the diagram is an undo step. key: changes with the same key in a row are one step until sealEdit(), as typing in
     // one field. before: the state the step starts from when the change began earlier, as a drag that already moved.
-    editInputs(change, { key = null, before = snapshot(graph) } = {}) {
+    editInputs(change, { key = null, before = snapshot(graph), layoutOnly = false } = {}) {
       cancelReplay();
       const out = change(graph, sim);
       sim.touch();
+      if (baseline && !layoutOnly) baselineStale = true;
       lastStep = steps.record(before, snapshot(graph), { key }) || lastStep;
       return out;
     },
@@ -100,6 +103,7 @@ function createEditorSession(graph, makeSim, options = {}) {
       cancelReplay();
       const out = change(graph, sim);
       sim.touch();
+      if (baseline) baselineStale = true;
       let lowered = false;
       for (const s of [graph, ...steps.currentRunStates()]) {
         if (s.basis === 'validated') { s.basis = 'assumed'; delete s.basisNote; lowered = true; }
@@ -140,7 +144,7 @@ function createEditorSession(graph, makeSim, options = {}) {
       return lastStep;
     },
     // Reset: a new run of the same diagram. The baseline stays.
-    restart() { end(); sim = makeSim(graph); },
+    restart() { end(); sim = makeSim(graph); baselineStale = false; },
     // Playing or pausing ends a busy job and clears the finished one.
     setRunning(value) { end(); running = !!value; },
     reading(id) {
@@ -153,9 +157,10 @@ function createEditorSession(graph, makeSim, options = {}) {
     saveBaseline() {
       if (job) return false;
       baseline = { s: sim.summary(graph.cfg.thr, true), script: sim.script.map((a) => ({ ...a })) };
+      baselineStale = false;
       return true;
     },
-    dropBaseline() { baseline = null; },
+    dropBaseline() { baseline = null; baselineStale = false; },
     // A new run of the diagram for T seconds with its own copy of the events to replay, when given. The live run
     // pauses; a job started earlier stops. The first chunk runs now, each next one when schedule calls it; only the
     // job that still owns the session steps, reports and, once it reaches T, becomes the session's run.
@@ -169,7 +174,7 @@ function createEditorSession(graph, makeSim, options = {}) {
         const t0 = now();
         while (run.t < T - 1e-6 && now() - t0 < budget) for (let i = 0; i < 100 && run.t < T - 1e-6; i++) run.step(STEP);
         if (run.t < T - 1e-6) { notify('progress'); schedule(chunk); return; }
-        sim = run; job = null; finished = T;
+        sim = run; job = null; finished = T; baselineStale = false;
         notify('done');
       };
       chunk();
