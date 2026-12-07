@@ -466,7 +466,11 @@ function createGraphView(ctx) {
     if (m.type === 'pinch') { if (ptrs.size < 2) mode = null; return; }
     mode = null;
     if (m.type === 'pan' && !m.moved) { if (linkFrom) setLink(null); else if (ctx.selected()) ctx.select(null); }
-    if (m.type === 'drag' && m.moved) { session.editInputs(() => {}, { before: m.before, layoutOnly: true }); renderEdges(); ctx.renderLive(true); ctx.save(); }
+    if (m.type === 'drag' && m.moved) {
+      // A move that reorders the calls of a router or a cascade is a model edit; any other move is layout.
+      if (session.dragged(m.before).lowered) ctx.toast(LOWERED);
+      renderEdges(); ctx.renderLive(true); ctx.save();
+    }
     if (m.type === 'link') {
       draft.setAttribute('d', ''); document.querySelectorAll('.node.target').forEach((el) => el.classList.remove('target'));
       const over = document.elementFromPoint(ev.clientX, ev.clientY), tn = over && over.closest && over.closest('.node');

@@ -162,7 +162,9 @@ function createResults(ctx) {
         row(tr('Requests', 'Запросов'), num, 'arr') + row(tr('Successful', 'Успешных'), percent, 'okShare') + row(tr('$ per successful request', '$ за успешный запрос'), usd, 'perReq') + row(tr('$ per hour', '$ в час'), usd, 'perHour')
         + row('TTFT p95', secs, 'ttft95') + row(tr('End-to-end p95', 'Ответ p95'), secs, 'e2e95') + row(tr('TPOT p95, ms/token', 'TPOT p95, мс на токен'), (v) => fixed(v, 2), 'tpot95') + row(tr('Utilization', 'Загрузка'), percent, 'util') + row(tr('Cached prompt share', 'Из кэша'), percent, 'hit')}</tbody></table>`;
       if (stale) {
-        h += `<p class="note">${tr('The diagram changed since the last run. Click “Run for the same duration” to compare.', 'Схема изменилась после прогона. Нажмите «Прогнать столько же», чтобы сравнить честно.')}</p>`;
+        h += `<p class="note">${session.staleReason === 'fault'
+          ? tr('A fault was injected after the baseline run. Click “Run for the same duration” to replay it on the same traffic and compare.', 'После базового прогона добавлена поломка. Нажмите «Прогнать столько же»: прогон повторится с ней на том же трафике.')
+          : tr('The diagram changed since the last run. Click “Run for the same duration” to compare.', 'Схема изменилась после прогона. Нажмите «Прогнать столько же», чтобы сравнить честно.')}</p>`;
       } else if (!same) {
         h += `<p class="note">${message('The baseline ran for {0} and this run lasted {1}. Click “Run for the same duration” to compare equal intervals.', 'База шла {0}, текущий прогон {1}. Чтобы сравнение было честным, нажмите «Прогнать столько же».', clock(B.T), clock(s.T))}</p>`;
       } else {
@@ -211,12 +213,12 @@ function createResults(ctx) {
     }
     setText($('#st-prog'), text);
   }
-  // A new run of the diagram for T seconds, stepped by the session in chunks so the page stays responsive.
-  function fastRun(T, script) {
+  // A new run of the diagram, stepped by the session in chunks so the page stays responsive. start() starts it.
+  function fastRun(start) {
     if (ctx.blocked()) return;
     ctx.setRunning(false);
     chunks = 0;
-    session.startReplay(T, script);
+    start();
   }
   // A report of the job that owns the session: every chunk shows its progress and keeps Save baseline disabled, every
   // sixth also its numbers. When it finishes or is cancelled, the run shown changes: the finished one or the run it
@@ -242,10 +244,10 @@ function createResults(ctx) {
   });
   insp.addEventListener('click', (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
-    if (b.dataset.fast) return fastRun(+b.dataset.fast);
+    if (b.dataset.fast) return fastRun(() => session.startReplay(+b.dataset.fast));
     if (b.dataset.ab === 'save') { if (session.saveBaseline()) ctx.onBaselineChange?.(); return renderStandLive(true); }
     if (b.dataset.ab === 'drop') { session.dropBaseline(); ctx.onBaselineChange?.(); return renderStandLive(true); }
-    if (b.dataset.ab === 'rerun') return fastRun(session.baseline.s.T, session.baseline.useGraphPlan ? null : session.baseline.script);
+    if (b.dataset.ab === 'rerun') return fastRun(() => session.rerun());
   });
 
   function drawChart() {

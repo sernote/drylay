@@ -8,6 +8,23 @@ const STEP = 0.01;                       // шаг модельного врем
 const WINDOW = 10;                       // окно живых метрик, с
 const RES_CAP = 40000;
 
+// The calls of each node in call order: by the position of the called card, top to bottom in a left-to-right diagram
+// and left to right in a top-to-bottom one. Moving a card can reorder a cascade or a failover. → { byId, kids }
+function callOrder(g) {
+  const byId = new Map(); for (const n of g.nodes) byId.set(n.id, n);
+  const kids = new Map();
+  for (const e of g.edges) {
+    if (!byId.has(e.from) || !byId.has(e.to)) continue;
+    if (!kids.has(e.from)) kids.set(e.from, []);
+    kids.get(e.from).push(e);
+  }
+  const v = g.dir === 'v';
+  for (const list of kids.values()) {
+    list.sort((a, b) => { const A = byId.get(a.to), B = byId.get(b.to); return v ? (A.x - B.x) || (A.y - B.y) : (A.y - B.y) || (A.x - B.x); });
+  }
+  return { byId, kids };
+}
+
 class Heap {
   constructor() { this.a = []; this.seq = 0; }
   get size() { return this.a.length; }
@@ -88,20 +105,7 @@ class Simulator {
   }
 
   touch() { this.adj = null; }
-  build() {
-    const byId = new Map(); for (const n of this.g.nodes) byId.set(n.id, n);
-    const kids = new Map();
-    for (const e of this.g.edges) {
-      if (!byId.has(e.from) || !byId.has(e.to)) continue;
-      if (!kids.has(e.from)) kids.set(e.from, []);
-      kids.get(e.from).push(e);
-    }
-    const v = this.g.dir === 'v';                 // вертикальная схема: порядок вызовов слева направо
-    for (const list of kids.values()) {
-      list.sort((a, b) => { const A = byId.get(a.to), B = byId.get(b.to); return v ? (A.x - B.x) || (A.y - B.y) : (A.y - B.y) || (A.x - B.x); });
-    }
-    this.adj = { byId, kids };
-  }
+  build() { this.adj = callOrder(this.g); }
   node(id) { if (!this.adj) this.build(); return this.adj.byId.get(id); }
   kids(id) { if (!this.adj) this.build(); return this.adj.kids.get(id) || []; }
 
@@ -416,4 +420,4 @@ class Simulator {
 
 const createSimulator = (graph, seed, registry) => new Simulator(graph, seed, registry);
 
-module.exports = { Simulator, createSimulator, STEP, HOUR, DAY };
+module.exports = { Simulator, createSimulator, callOrder, STEP, HOUR, DAY };

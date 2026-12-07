@@ -253,4 +253,113 @@ ok('restoreBaseline restores summary, script copy and stale flag', () => {
   assert.equal(session.baselineStale, false, 'honors stale=false');
 });
 
+// A client sends 2 requests a second to one backend; taking the backend down fails every later request.
+const flow = () => withDefaults({
+  dir: 'h', cfg: { thr: 75 },
+  nodes: [
+    { id: 'c', type: 'source', name: 'Client', x: 40, y: 40, p: { rps: 2, prompt: 100, out: 10 } },
+    { id: 'b', type: 'service', name: 'Backend', x: 280, y: 40, p: { conc: 100, ms: 5, costHour: 0 } },
+  ],
+  edges: [{ id: 'e1', from: 'c', to: 'b' }],
+});
+// A session whose fast-forward chunks run when the test drains them.
+const queued = (graph) => {
+  const q = [];
+  let clock = 0;
+  const session = createEditorSession(graph, makeSim, { schedule: (f) => q.push(f), now: () => ++clock, budget: 3 });
+  return { session, drain: () => { while (q.length) q.shift()(); } };
+};
+const rerun = (session, drain) => { session.rerun(); drain(); };
+// The events a run recorded, each time rounded to the step: an event planned at 0 s fires on the first step.
+const events = (sim) => sim.script.map((a) => [Math.round(a.t / STEP) * STEP, a.m, a.id]);
+const first = +STEP.toFixed(2);
+
+ok('Run for the same duration replays a fault injected after the baseline, at 0 s when it came at or after the baseline end', () => {
+  const { session, drain } = queued(flow());
+  stepUntil(session, () => session.sim.t >= 10);
+  session.saveBaseline();
+  const T = session.baseline.s.T;
+  assert.equal(session.baseline.s.okShare, 1);
+  session.applyFault((g, sim) => sim.kill('b'));
+  assert.equal(session.baselineStale, true);
+  assert.equal(session.staleReason, 'fault', 'the notice can say a fault, not a diagram edit, made the baseline stale');
+  rerun(session, drain);
+  assert.equal(session.baselineStale, false);
+  assert.ok(Math.abs(session.sim.t - T) < 1e-6, 'the replay runs for the baseline duration');
+  assert.deepEqual(events(session.sim), [[first, 'kill', 'b']], 'the fault is replayed from 0 s');
+  assert.ok(session.sim.summary(75, true).okShare < 0.5, 'the fault shows in the numbers instead of a 0 % change');
+  // A second repeat gives the same run.
+  const once = JSON.stringify(session.sim.summary(75, true));
+  rerun(session, drain);
+  assert.equal(JSON.stringify(session.sim.summary(75, true)), once);
+});
+
+ok('a fault inside the baseline window keeps its time on replay; Reset forgets it; an edit names the diagram as the cause', () => {
+  const { session, drain } = queued(flow());
+  stepUntil(session, () => session.sim.t >= 10);
+  session.saveBaseline();
+  session.restart();
+  stepUntil(session, () => session.sim.t >= 4);
+  session.applyFault((g, sim) => sim.kill('b'));
+  const at = events(session.sim)[0];
+  assert.ok(at[0] >= 4);
+  assert.equal(session.staleReason, 'fault');
+  rerun(session, drain);
+  assert.deepEqual(events(session.sim), [at], 'the fault keeps its time');
+  session.restart();
+  rerun(session, drain);
+  assert.deepEqual(session.sim.script, [], 'after Reset the repeat replays the baseline events only');
+  session.editInputs((g) => { g.nodes[1].p.ms = 50; });
+  assert.equal(session.staleReason, 'edit');
+  session.applyFault((g, sim) => sim.kill('b'));
+  assert.equal(session.staleReason, 'edit', 'a diagram edit stays the reason when a fault follows');
+});
+
+ok('a fault at 0 s on a fresh run after Reset is part of the run: running forward to the baseline duration compares fairly', () => {
+  const { session, drain } = queued(flow());
+  stepUntil(session, () => session.sim.t >= 10);
+  session.saveBaseline();
+  const T = session.baseline.s.T;
+  session.restart();
+  session.applyFault((g, sim) => sim.kill('b'));
+  assert.equal(session.baselineStale, false, 'the fault starts with the run');
+  stepUntil(session, () => session.sim.t >= T - 1e-6);
+  assert.equal(session.baselineStale, false, 'and the run that reaches the baseline duration is not stale');
+  rerun(session, drain);
+  assert.deepEqual(events(session.sim), [[first, 'kill', 'b']], 'a repeat keeps the fault');
+});
+
+ok('a drag is a layout change unless it reorders the calls of a node the dragged node is called by', () => {
+  // A router calls a and b; in a left-to-right diagram the upper card comes first.
+  const g = withDefaults({
+    dir: 'h', cfg: { thr: 75 }, basis: 'validated', basisNote: 'measured',
+    nodes: [
+      { id: 'r', type: 'router', name: 'Router', x: 40, y: 140, p: { strategy: 'cascade' } },
+      { id: 'a', type: 'llm', name: 'A', x: 280, y: 30, p: {} },
+      { id: 'b', type: 'llm', name: 'B', x: 280, y: 250, p: {} },
+    ],
+    edges: [{ id: 'ra', from: 'r', to: 'a' }, { id: 'rb', from: 'r', to: 'b' }],
+  });
+  const session = createEditorSession(g, makeSim);
+  stepUntil(session, () => session.sim.t > 1);
+  session.saveBaseline();
+  let before = session.snapshot();
+  g.nodes[2].y = 200;
+  assert.equal(session.reorders(before), false, 'B stays below A');
+  session.dragged(before);
+  assert.equal(session.baselineStale, false, 'a layout drag keeps the baseline');
+  assert.equal(g.basis, 'validated');
+  before = session.snapshot();
+  g.nodes[2].y = 0;
+  assert.equal(session.reorders(before), true, 'B now comes first');
+  assert.deepEqual(session.dragged(before), { reordered: true, lowered: true });
+  assert.deepEqual(session.sim.kids('r').map((e) => e.to), ['b', 'a'], 'the run takes the new order');
+  assert.equal(session.baselineStale, true, 'a reorder is a model edit');
+  assert.equal(session.staleReason, 'edit');
+  assert.equal(g.basis, 'assumed', 'and lowers validated evidence');
+  assert.equal(g.basisNote, undefined);
+  session.undo();
+  assert.equal(g.nodes[2].y, 200, 'one undo step');
+});
+
 console.log(`\n${n} editor session checks passed`);

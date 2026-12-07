@@ -780,6 +780,58 @@ export const checks = [
   },
 
   {
+    name: 'a fault injected after the baseline is replayed by Run for the same duration instead of being erased',
+    async run({ open }) {
+      const { page } = await open();
+      await importJSON(page, { ...REPLAY, events: [] });
+      await stand(page);
+      await page.locator(TEN_MINUTES).click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      await page.locator('#insp [data-ab="save"]').click();
+      await node(page, 'a').click();
+      await page.locator('#insp [data-chaos="down"]').click();
+      await node(page, 'b').click();
+      await page.locator('#insp [data-chaos="down"]').click();
+      await stand(page);
+      assert.match(await page.locator('#st-ab .note').textContent(), /A fault was injected after the baseline run/);
+      await page.locator('#insp [data-ab="rerun"]').click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      const got = await page.evaluate(() => window.__drylay.sim.script.map((a) => `${a.t.toFixed(2)} ${a.m} ${a.id}`));
+      assert.deepEqual(got, ['0.01 kill a', '0.01 kill b'], 'both faults act from the start of the repeat');
+      const ok = await page.locator('#st-ab tbody tr').nth(1).evaluate((tr) => [...tr.children].map((td) => td.textContent));
+      assert.equal(ok[0], 'Successful');
+      assert.notEqual(ok[3], '0%', `the success rate shows the faults: ${ok}`);
+      assert.doesNotMatch(await page.locator('#st-ab .note').textContent(), /Run for the same duration/, 'the repeat is comparable');
+    },
+  },
+  {
+    name: 'a drag that reorders a cascade marks the baseline stale; a drag that keeps the order does not',
+    async run({ open }) {
+      const { page } = await open();
+      await importJSON(page, cascade('h'));
+      await page.locator('#run').click();
+      await page.waitForFunction(() => window.__drylay.sim.t > 1);
+      await page.locator('#run').click();
+      await stand(page);
+      await page.locator('#insp [data-ab="save"]').click();
+      const drag = async (id, dx, dy) => {
+        const box = await node(page, id).locator('.body').boundingBox(), x0 = box.x + box.width / 3, y0 = box.y + box.height / 3;
+        await page.mouse.move(x0, y0);
+        await page.mouse.down();
+        await page.mouse.move(x0 + dx, y0 + dy, { steps: 8 });
+        await page.mouse.up();
+      };
+      await drag('b', 60, 0);
+      await stand(page);
+      assert.doesNotMatch(await page.locator('#st-ab').textContent(), /The diagram changed/, 'a move that keeps the order is layout');
+      const a = await node(page, 'a').locator('.body').boundingBox(), b = await node(page, 'b').locator('.body').boundingBox();
+      await drag('b', 0, a.y - b.y - b.height);
+      assert.equal(await page.evaluate(() => window.__drylay.sim.cascadeRoles('r').small.to), 'b');
+      await stand(page);
+      assert.match(await page.locator('#st-ab .note').textContent(), /The diagram changed since the last run/);
+    },
+  },
+  {
     name: 'the run summary shows both the saturated-pool note and the KV note when queue_full and kv_oom happen together',
     async run({ open }) {
       const { page } = await open();
