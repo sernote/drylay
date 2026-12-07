@@ -62,13 +62,13 @@ function runOnce(g, o) {
   return { s: sim.summary(g.cfg.thr, true), nodes: sim.nodeReport(), replicas: meter.windows };
 }
 
-// Mean, min and max of each metric over the seeds that have it, errors summed, whether any seed saturated its pool and
-// whether any had requests larger than one node's KV pool.
+// Mean, min and max of each metric over the seeds that have it, errors summed, whether any seed's node count is only a
+// lower bound, whether any saturated its pool and whether any had requests larger than one node's KV pool.
 function aggregate(runs) {
   const mean = {}, min = {}, max = {};
   for (const k of KEYS) ({ mean: mean[k], min: min[k], max: max[k] } = summarizeMetric(k, runs.map((r) => r.s[k])));
   const errs = {}; for (const r of runs) for (const [k, n] of Object.entries(r.s.errs || {})) errs[k] = (errs[k] || 0) + n;
-  return { mean, min, max, errs, needAtLeast: runs.some((r) => r.s.needAtLeast), kvUnfit: runs.some((r) => r.s.kvUnfit) };
+  return { mean, min, max, errs, needAtLeast: runs.some((r) => r.s.needAtLeast), saturated: runs.some((r) => (r.s.kvUnfit ? r.s.saturated : r.s.needAtLeast)), kvUnfit: runs.some((r) => r.s.kvUnfit) };
 }
 
 // Seeds seed, seed + 1, … in the window planned for this graph.

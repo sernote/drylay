@@ -186,3 +186,12 @@ test('sweep says its condition holds on every seed and names the first failing s
   assert.match(compare, /^SLO conditions compare the seed means\.\nSLO for A: met\.$/m, compare);
   assert.match(cli('ru', 'compare', 'scenarios/gateway.json', '--set-b', 'traffic=1', '--slo', 'ttft95<=1.05'), /^Условия SLO в compare проверяются по средним по seed\.$/m);
 });
+
+/* ---------- a saturated pool with oversized requests shows both sizing notes ---------- */
+test('run prints the lower-bound node note and the KV note when queue_full and kv_oom happen together', () => {
+  const out = cli('en', 'run', 'scenarios/gateway.json', '--set', '@llm.cacheK=3.4', '--set', '@source.rps=40', '--duration', '60', '--seeds', '1');
+  assert.match(out, /queue full — \d+/, out);
+  assert.match(out, /KV cache full — \d+/, out);
+  assert.match(out, /Nodes needed is a lower bound\./, out);
+  assert.match(out, /increase cacheK or shorten prompts\./, out);
+});

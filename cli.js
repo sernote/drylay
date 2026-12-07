@@ -271,8 +271,9 @@ const needNote = (r, file, set) => (r.needAtLeast ? msg("Nodes needed is a lower
 // The bottleneck most seeds report, a tie going to the one an earlier seed reported; null when no seed reports one
 // Requests larger than one node's whole KV pool fail on any pool size: the remedy is the pool's cacheK or the prompts
 const kvNote = () => msg("Requests whose prompt and answer exceed one node's KV cache (cacheK) fail with kv_oom. Adding or removing nodes will not make them fit: increase cacheK or shorten prompts.");
-// The sizing note of one result: the KV note when requests did not fit, otherwise the lower-bound note of a saturated pool
-const sizeNote = (r, file, set) => (r.kvUnfit ? kvNote() : needNote(r, file, set));
+// The sizing notes of one result: the lower-bound note of a saturated pool and the KV note when requests did not fit.
+// A run can show both, and neither hides the other.
+const sizeNote = (r, file, set) => [r.saturated || !r.kvUnfit ? needNote(r, file, set) : null, r.kvUnfit ? kvNote() : null].filter(Boolean).join(' ');
 function modeBind(binds) {
   const count = new Map();
   for (const b of binds) if (b != null) count.set(b, (count.get(b) || 0) + 1);

@@ -293,7 +293,7 @@ class Simulator {
   summary(threshold, full) {               // итоги прогона с момента сброса; full — с перцентилями
     const T = this.t - this.t0, hours = T / 3600, tot = this.tot;
     let cost = 0, llmCost = 0, paid = 0, slotW = 0, preW = 0, kvW = 0, capS = 0, capP = 0, capK = 0, chunkedPre = 0, nLlm = 0, nOwn = 0, ownIdle = 0;
-    let calls = 0, tIn = 0, tCached = 0, tOut = 0, allIn = 0, allCached = 0, allOut = 0, api = null, apiName = null, nApi = 0, shed = 0;
+    let calls = 0, tIn = 0, tCached = 0, tOut = 0, allIn = 0, allCached = 0, allOut = 0, api = null, apiName = null, nApi = 0, shed = 0, poolKvOom = 0;
     for (const n of this.g.nodes) {
       const r = this.R(n.id), c = this.report(n); cost += r.cost;
       if (!c) continue;
@@ -302,7 +302,7 @@ class Simulator {
         nLlm++; llmCost += pool.cost; paid += pool.paid;
         slotW += pool.busy; capS += pool.slots; preW += pool.prefill; capP += pool.prefillCap; kvW += pool.kv || 0; capK += pool.kvCap || 0;
         if (pool.chunked) chunkedPre += pool.prefillCap;
-        calls += pool.calls; tIn += pool.tIn; tCached += pool.tCached; tOut += pool.tOut; shed += pool.shed;
+        calls += pool.calls; tIn += pool.tIn; tCached += pool.tCached; tOut += pool.tOut; shed += pool.shed; poolKvOom += pool.kvOom || 0;
         if (pool.own) { nOwn++; ownIdle += 1 - (c.load ? Math.min(1, c.load.v) : 0); }
       }
       if (c.prices) { nApi++; if (!api) { api = c.prices; apiName = n.name; } }   // цены берём у первого внешнего API на схеме
@@ -323,12 +323,18 @@ class Simulator {
     // Requests larger than one node's whole KV pool (kv_oom) fail on any number of nodes and never load the pool. When
     // nothing succeeds or they exceed 0.5 % of arrivals (kvUnfit), KV memory holds the pool back and the load says
     // nothing about the nodes needed: no number when nothing succeeds or the peak stays under 5 %, else a lower bound.
-    // kvUnfit appears in the summary only when true, so the output of every other run keeps its shape.
-    const kvOom = tot.errs.kv_oom || 0, kvUnfit = kvOom > 0 && (tot.ok === 0 || kvOom > 0.005 * tot.arr);
+    // The pool's own kv_oom rejections count too: a failover to an external API hides them from the clients, yet the
+    // pool still serves nothing that does not fit. kvUnfit appears in the summary only when true, so the output of
+    // every other run keeps its shape.
+    const kvOom = tot.errs.kv_oom || 0;
+    const kvUnfit = (kvOom > 0 && (tot.ok === 0 || kvOom > 0.005 * tot.arr))
+      || (poolKvOom > 0 && (calls === 0 || poolKvOom > 0.005 * (calls + poolKvOom)));
     const bind = kvUnfit && poolBind != null && !(util >= 0.95) ? 'kv' : poolBind;
     // пул упёрся в потолок: загрузка не выше 100 %, а лишний спрос ушёл в отказы и таймауты. Тогда из загрузки видна только нижняя граница
     const nodes = nLlm && peak != null && !(kvUnfit && (tot.ok === 0 || peak < 0.05)) ? Math.max(1, Math.ceil(nLlm * Math.min(1, peak) / thr - 1e-6)) : null;
-    const capped = nodes != null && (peak >= 0.95 || shed > 0.005 * tot.arr || kvUnfit);
+    // saturated: the pool itself ran out of room, apart from requests too large for any node. It is reported next to
+    // kvUnfit only: without kvUnfit it equals needAtLeast.
+    const saturated = nodes != null && (peak >= 0.95 || shed > 0.005 * tot.arr), capped = saturated || (nodes != null && kvUnfit);
     // с какой загрузки свой пул дешевле API: оценка по пулу в среднем, не по отдельной ноде.
     // Вызов через API — те же токены, что прошли через свои ноды, с той же долей из кэша по ценам первого API на схеме
     let even = null;
@@ -345,7 +351,7 @@ class Simulator {
       tpot50: quantile(pp, 0.5), tpot95: quantile(pp, 0.95),   // мс на токен: среднее по ответу, перцентиль по запросам
       tokPerSec: T > 0 ? allOut / T : null, errs: { ...tot.errs },
       util, bind, peak, peakBy: this.peak ? this.peak.by : null,
-      nLlm, need: nodes, needAtLeast: capped, shed, ...(kvUnfit ? { kvUnfit } : {}),
+      nLlm, need: nodes, needAtLeast: capped, shed, ...(kvUnfit ? { kvUnfit, saturated } : {}),
       hit: allIn + allCached > 0 ? allCached / (allIn + allCached) : null, tokOut: allOut,
       nOwn, ownIdleDay: ownIdle * 24, even,
       bArr: tot.bArr, bOk: tot.bOk, bFail: tot.bFail, bWait: tot.bOk ? tot.bWait / tot.bOk : null,

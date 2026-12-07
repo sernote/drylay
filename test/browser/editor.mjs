@@ -778,4 +778,28 @@ export const checks = [
       }
     },
   },
+
+  {
+    name: 'the run summary shows both the saturated-pool note and the KV note when queue_full and kv_oom happen together',
+    async run({ open }) {
+      const { page } = await open();
+      const rows = Array.from({ length: 400 }, (_, i) => ({ t: i * 0.05, prompt: i % 10 ? 2000 : 100000, out: 200 }));
+      await importJSON(page, {
+        dir: 'h', cfg: { thr: 75 },
+        nodes: [
+          { id: 's', type: 'source', name: 'Client', x: 40, y: 140, p: { timeout: 600 }, trace: rows },
+          { id: 'r', type: 'router', name: 'Router', x: 280, y: 140, p: { strategy: 'least' } },
+          { id: 'a', type: 'llm', name: 'A', x: 520, y: 30, p: { cacheK: 50, maxSeqs: 2, queueMax: 2, decodeTps: 50 } },
+          { id: 'b', type: 'llm', name: 'B', x: 520, y: 250, p: { cacheK: 50, maxSeqs: 2, queueMax: 2, decodeTps: 50 } },
+        ],
+        edges: [{ id: 'sr', from: 's', to: 'r' }, { id: 'ra', from: 'r', to: 'a' }, { id: 'rb', from: 'r', to: 'b' }],
+      });
+      await stand(page);
+      await page.locator(TEN_MINUTES).click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      const note = await page.locator('#st-need').textContent();
+      assert.match(note, /The pool reached capacity/, note);
+      assert.match(note, /increase cacheK or shorten prompts/, note);
+    },
+  },
 ];

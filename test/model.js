@@ -278,6 +278,46 @@ ok('run: запросы больше KV-пула — подсказка про c
   assert.strictEqual(doc.kvUnfit, true);
   assert.strictEqual(doc.mean.need, null);
 });
+// Внешний API забирает весь failover: клиенты не видят ни одного kv_oom, но LLM-пул отклоняет каждый запрос.
+// Итог всё равно говорит про KV-память, а не про слоты и лишнюю ноду.
+ok('platform с @llm.cacheK=2: kv_oom пула при failover на API — kvUnfit, узкое место KV, число нод не советуется', () => {
+  const g = T.template('platform', 'h');
+  for (const x of g.nodes) if (x.type === 'llm') x.p.cacheK = 2;
+  const s = steps(sim(g), 60), sm = s.summary(75, true);
+  assert(!sm.errs.kv_oom, 'клиенты не видят kv_oom: внешний API забрал failover');
+  assert(sm.ok > 0);
+  assert.strictEqual(sm.kvUnfit, true);
+  assert.strictEqual(sm.bind, 'kv');
+  assert.strictEqual(sm.need, null);
+  assert.strictEqual(sm.saturated, false);
+  const f = path.join(require('os').tmpdir(), `drylay-platform-kv-${process.pid}.json`);
+  require('fs').writeFileSync(f, JSON.stringify(T.template('platform', 'h')));
+  const out = main(['run', f, '--set', '@llm.cacheK=2', '--duration', '60', '--seeds', '1']);
+  assert(/увеличьте cacheK или сократите промпты/.test(out), out);
+  assert(!/Лишних/.test(out), out);
+});
+// Перегрузка (queue_full) и запросы больше KV-пула (kv_oom) в одном прогоне: нужны обе подсказки.
+ok('queue_full и kv_oom вместе: итог помечает saturated и kvUnfit, run печатает и нижнюю границу нод, и подсказку про cacheK', () => {
+  const rows = Array.from({ length: 400 }, (_, i) => ({ t: i * 0.05, prompt: i % 10 ? 2000 : 100000, out: 200 }));
+  const ls = [0, 1].map((i) => N('l' + i, 'llm', { cacheK: 50, maxSeqs: 2, queueMax: 2, decodeTps: 50 }));
+  const g = G([N('s', 'source', { timeout: 600 }, { trace: tr(rows) }), N('r', 'router', { strategy: 'least' }), ...ls], [['s', 'r'], ...ls.map((l) => ['r', l.id])]);
+  const sm = steps(sim(g), 30).summary(75, true);
+  assert(sm.errs.kv_oom > 0 && sm.errs.queue_full > 0, JSON.stringify(sm.errs));
+  assert.strictEqual(sm.kvUnfit, true);
+  assert.strictEqual(sm.saturated, true);
+  assert.strictEqual(sm.needAtLeast, true);
+  const out = main(['run', S('gateway.json'), '--set', '@llm.cacheK=3.4', '--set', '@source.rps=40', '--duration', '60', '--seeds', '1']);
+  assert(/очередь полна/.test(out) && /не хватает KV-памяти/.test(out), out);
+  assert(/увеличьте cacheK или сократите промпты/.test(out), 'подсказка про cacheK');
+  assert(/нижняя граница|capacity .* --find nodes/.test(out), 'подсказка про нижнюю границу числа нод не спрятана: ' + out);
+  const cmp = main(['compare', S('gateway.json'), '--set-b', '@llm.cacheK=3.4', '--set-b', '@source.rps=40', '--duration', '60', '--seeds', '1']);
+  const tail = cmp.slice(cmp.indexOf('\nB: ', cmp.indexOf('Δ')));
+  assert(/увеличьте cacheK/.test(tail) && /--find nodes/.test(tail), 'compare печатает обе подсказки для B: ' + cmp);
+});
+ok('без kv_oom признака saturated в итогах нет: его заменяет needAtLeast', () => {
+  const { sm } = kvUnfitRun(Array.from({ length: 20 }, (_, i) => ({ t: i, prompt: 2000, out: 100 })));
+  assert(!('saturated' in sm), 'итоги обычного прогона не меняют форму');
+});
 ok('LLM, сессия: общий префикс вытеснен, хвост сессии остался — сессия не засчитывается', () => {
   const { got, snap } = sess([{ session: 'x', prompt: 1600, shared: 1500, out: 100 }, { prefix: 'q', prompt: 2500, shared: 2500, out: 1 },
     { session: 'x', prompt: 1800, shared: 1500, out: 100 }], 3);

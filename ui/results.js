@@ -106,13 +106,9 @@ function createResults(ctx) {
     setHTML($('#st-tpot'), !started || (s.tpot50 == null && s.tpot95 == null) ? '' : kv([
       [tr('TPOT p50 / p95, ms/token', 'TPOT p50 / p95, мс на токен'), ms('tpot50') + ' / ' + ms('tpot95')],
     ]));
+    // A saturated pool and requests too large for any node can happen together: both notes, neither hides the other.
     let need = '';
-    if (started && s.kvUnfit) {
-      need = tr(
-        'Requests whose prompt and answer exceed one node\'s KV cache (<code>cacheK</code>) fail with <code>kv_oom</code>. Adding or removing nodes will not make them fit: increase <code>cacheK</code> or shorten prompts.',
-        'Запросы, у которых промпт и ответ вместе больше KV-памяти одной ноды (<code>cacheK</code>), завершаются ошибкой <code>kv_oom</code>. Число нод тут не поможет: увеличьте <code>cacheK</code> или сократите промпты.'
-      );
-    } else if (started && s.need != null) {
+    if (started && s.need != null && (s.saturated || !s.kvUnfit)) {
       if (s.needAtLeast) {
         need = message('The pool reached capacity at {0} peak utilization', 'Пул упёрся в потолок: загрузка в пике {0}', metricPct('peak', s.peak));
         if (s.shed) need += tr(', with requests rejected or timing out in node queues', ', ноды отказывали в месте или запросы истекали в их очереди');
@@ -132,6 +128,12 @@ function createResults(ctx) {
         else if (s.need > s.nLlm) need += message(' Additional nodes needed: {0}.', ' Не хватает: {0}.', s.need - s.nLlm);
         else need += tr(' No spare nodes.', ' Лишних нет.');
       }
+    }
+    if (started && s.kvUnfit) {
+      need += (need ? ' ' : '') + tr(
+        'Requests whose prompt and answer exceed one node\'s KV cache (<code>cacheK</code>) fail with <code>kv_oom</code>. Adding or removing nodes will not make them fit: increase <code>cacheK</code> or shorten prompts.',
+        'Запросы, у которых промпт и ответ вместе больше KV-памяти одной ноды (<code>cacheK</code>), завершаются ошибкой <code>kv_oom</code>. Число нод тут не поможет: увеличьте <code>cacheK</code> или сократите промпты.'
+      );
     }
     setHTML($('#st-need'), need);
     setHTML($('#st-batch'), !s.bArr ? '' : `<h3>${tr('Batch requests', 'Пакетные запросы')}</h3><dl class="kv">` + kv([[tr('Completed', 'Выполнено'), message('{0} of {1}', '{0} из {1}', num(s.bOk), num(s.bArr))], [tr('Missed deadline', 'Не успели к сроку'), num(s.bFail)], [tr('Average wait', 'Среднее ожидание'), secs(s.bWait) + tr(' s', ' с')]]) + '</dl>');
