@@ -41,8 +41,9 @@ const CLAIM_AGGREGATION = 'mean_per_variant';
 function evaluateCase(inputs) {
   const c = inputs.case, g = inputs.graph;
   for (const q of c.claims || []) if (!getMetric(q.metric)) throw new InputError('unknown_claim_metric', { metric: q.metric });
-  const gA = withSets(g, inputs.a.set), pl = plan(gA, inputs.run), o = { ...inputs.run, duration: pl.duration, warmup: pl.warmup };
-  const a = runSeeds(gA, { ...o, events: inputs.a.events }), gB = inputs.b ? withSets(g, inputs.b.set) : null, b = gB ? runSeeds(gB, { ...o, events: inputs.b.events }) : null;
+  const gA = withSets(g, inputs.a.set), gB = inputs.b ? withSets(g, inputs.b.set) : null;
+  const pl = plan(gA, inputs.run), o = { ...inputs.run, duration: pl.duration, warmup: pl.warmup };
+  const a = runSeeds(gA, { ...o, events: inputs.a.events }), b = gB ? runSeeds(gB, { ...o, events: inputs.b.events }) : null;
   const val = (on, m) => {                     // a missing metric (null) on a needed side has no value, and the claim fails
     const A = a.mean[m], B = b ? b.mean[m] : null;
     return on === 'b' ? B : on === 'ratio' ? (num(A) && num(B) && A ? B / A : null) : on === 'diff' ? (num(A) && num(B) ? B - A : null) : A;

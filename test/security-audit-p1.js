@@ -18,15 +18,19 @@ const {
   MAX_DOCUMENT_NODES,
   MAX_DOCUMENT_EDGES,
   MAX_DOCUMENT_EVENTS,
+  MAX_DOCUMENT_TRACE_ROWS,
 } = require('../scenario/document.js');
 const {
   InputError,
   MAX_GRAPH_NODES,
   MAX_GRAPH_EDGES,
+  maxPoolSize,
   selectNodes,
   setPool,
   withSets,
+  projectPools,
 } = require('../experiments/variants.js');
+const { evaluateCase } = require('../experiments/cases.js');
 const { readCases, caseJSON } = require('../ui/case-pack.js');
 const { loadScenario } = require('../cli.js');
 const { template, exportScenario } = require('../types.js');
@@ -66,6 +70,9 @@ test('selectNodes wildcard matching handles adversarial patterns in bounded time
   assert.deepEqual(selectNodes(g, 'LLM-*-2').map((n) => n.id), ['3']);
   assert.deepEqual(selectNodes(g, '***').map((n) => n.id), ['1', '2', '3', '4']);
   assert.deepEqual(selectNodes(g, 'LLM*3'), []);
+  // Newline parity with legacy RegExp .* without /s: * does not match \n or \r.
+  assert.deepEqual(selectNodes({ nodes: [{ id: 'nl', type: 'llm', name: 'LLM\n2' }] }, 'LLM*'), []);
+  assert.deepEqual(selectNodes({ nodes: [{ id: 'cr', type: 'llm', name: 'LLM\r2' }] }, 'LLM*'), []);
 
   const adversarial = '*a'.repeat(20) + '*b';
   const t0 = performance.now();
@@ -164,6 +171,28 @@ test('case packaging rejects scenarios, traces and case directories outside the 
   write(privCase, 'scenario.json', secretDoc);
   fs.symlinkSync(privCase, path.join(symDirRoot, 'cases', 'escaped'));
   assert.throws(() => readCases(symDirRoot), /outside the cases directory/);
+
+  // 7. Standalone readCases(root) rejects a top-level cases/ symlink escaping root.
+  const topSymRoot = temp(t);
+  const externalCases = path.join(temp(t), 'ext-cases');
+  write(path.join(externalCases, 'leak'), 'case.json', { title: 'Leak', question: 'Q?' });
+  write(path.join(externalCases, 'leak'), 'scenario.json', secretDoc);
+  fs.symlinkSync(externalCases, path.join(topSymRoot, 'cases'));
+  assert.throws(() => readCases(topSymRoot), /outside the build root/);
+
+  // 8. Numeric node ID trace substitution and nested scenario with relative trace inside the case dir.
+  const nestedRoot = temp(t);
+  const nestedCase = path.join(nestedRoot, 'cases', 'nested');
+  write(nestedCase, 'case.json', { title: 'Nested', question: 'Q?', scenario: 'sub/scenario.json' });
+  const nestedDoc = JSON.parse(JSON.stringify(baseDoc));
+  nestedDoc.nodes[0].id = 1;
+  nestedDoc.nodes[0].trace = 'trace.jsonl';
+  nestedDoc.edges[0].from = 1;
+  write(nestedCase, 'sub/scenario.json', nestedDoc);
+  write(nestedCase, 'sub/trace.jsonl', '{"t":0,"prompt_tokens":10,"completion_tokens":5}\n');
+  const [nestedPacked] = readCases(nestedRoot);
+  assert.ok(Array.isArray(nestedPacked.scenario.nodes[0].trace), 'numeric node ID receives embedded trace rows');
+  assert.equal(nestedPacked.scenario.nodes[0].trace.length, 1);
 });
 
 /* ---------- Finding 8: graph validation complexity & bounds ---------- */
@@ -175,16 +204,21 @@ test('inspectDocument enforces document size limits in both languages', (t) => {
   const tooManyNodes = { nodes: Array.from({ length: MAX_DOCUMENT_NODES + 1 }, (_, i) => ({ id: `n${i}`, type: 'service' })) };
   const tooManyEdges = { nodes: [{ id: 'a', type: 'service' }], edges: Array.from({ length: MAX_DOCUMENT_EDGES + 1 }, () => ({ from: 'a', to: 'a' })) };
   const tooManyEvents = { nodes: [{ id: 'a', type: 'service' }], events: Array.from({ length: MAX_DOCUMENT_EVENTS + 1 }, () => ({ t: 0, do: 'kill', node: 'a' })) };
+  const tooManyTraceRows = {
+    nodes: [{ id: 's', type: 'source', trace: new Array(MAX_DOCUMENT_TRACE_ROWS + 1).fill({ t: 0, prompt: 1, out: 1 }) }],
+  };
 
   i18n.set('en');
-  assert.throws(() => inspectDocument(tooManyNodes, registry), /nodes \(limit:/);
-  assert.throws(() => inspectDocument(tooManyEdges, registry), /edges \(limit:/);
-  assert.throws(() => inspectDocument(tooManyEvents, registry), /events \(limit:/);
+  assert.throws(() => inspectDocument(tooManyNodes, registry), (e) => e.code === 'document_limit' && /nodes \(limit:/.test(e.message));
+  assert.throws(() => inspectDocument(tooManyEdges, registry), (e) => e.code === 'document_limit' && /edges \(limit:/.test(e.message));
+  assert.throws(() => inspectDocument(tooManyEvents, registry), (e) => e.code === 'document_limit' && /events \(limit:/.test(e.message));
+  assert.throws(() => inspectDocument(tooManyTraceRows, registry), (e) => e.code === 'document_limit' && /Embedded traffic traces/.test(e.message));
 
   i18n.set('ru');
-  assert.throws(() => inspectDocument(tooManyNodes, registry), /слишком много узлов/);
-  assert.throws(() => inspectDocument(tooManyEdges, registry), /слишком много вызовов/);
-  assert.throws(() => inspectDocument(tooManyEvents, registry), /слишком много событий/);
+  assert.throws(() => inspectDocument(tooManyNodes, registry), (e) => e.code === 'document_limit' && /слишком много узлов/.test(e.message));
+  assert.throws(() => inspectDocument(tooManyEdges, registry), (e) => e.code === 'document_limit' && /слишком много вызовов/.test(e.message));
+  assert.throws(() => inspectDocument(tooManyEvents, registry), (e) => e.code === 'document_limit' && /слишком много событий/.test(e.message));
+  assert.throws(() => inspectDocument(tooManyTraceRows, registry), (e) => e.code === 'document_limit' && /встроенных записях трафика/.test(e.message));
 });
 
 test('inspectDocument validates a dense DAG quickly and drops cycle/invalid edges in exact order', () => {
@@ -218,6 +252,36 @@ test('inspectDocument validates a dense DAG quickly and drops cycle/invalid edge
   // Standalone reaches() agrees on chains and non-paths.
   assert.equal(reaches(graph, 'n0', 'n199'), true);
   assert.equal(reaches(graph, 'n199', 'n0'), false);
+
+  // Reference oracle equivalence across reverse/mixed insertion orders (forcing deep traversal).
+  const refValidate = (ns, es) => {
+    const accepted = [], dropped = [];
+    const byId = new Map(ns.map((n) => [n.id, n]));
+    const reach = (from, to) => {
+      const seen = new Set([from]), st = [from];
+      while (st.length) {
+        const c = st.pop();
+        if (c === to) return true;
+        for (const e of accepted) if (e.from === c && !seen.has(e.to)) { seen.add(e.to); st.push(e.to); }
+      }
+      return false;
+    };
+    es.forEach((e, i) => {
+      const a = byId.get(e.from), b = byId.get(e.to);
+      if (!a || !b || e.from === e.to || b.type === 'source' || a.type === 'llm' || accepted.some((x) => x.from === e.from && x.to === e.to) || reach(e.to, e.from)) {
+        dropped.push(`/edges/${i}`);
+      } else accepted.push(e);
+    });
+    return { accepted: accepted.map((e) => `${e.from}->${e.to}`), dropped };
+  };
+  const chainNodes = Array.from({ length: 12 }, (_, i) => ({ id: `c${i}`, type: 'service', name: `C${i}` }));
+  const reverseEdges = [];
+  for (let i = 10; i >= 0; i--) reverseEdges.push({ from: `c${i}`, to: `c${i + 1}` });
+  reverseEdges.push({ from: 'c11', to: 'c0' }, { from: 'c8', to: 'c2' }, { from: 'c2', to: 'c8' }, { from: 'c5', to: 'c6' });
+  const got = inspectDocument({ nodes: chainNodes, edges: reverseEdges }, registry);
+  const want = refValidate(chainNodes, reverseEdges);
+  assert.deepEqual(got.graph.edges.map((e) => `${e.from}->${e.to}`), want.accepted);
+  assert.deepEqual(got.diagnostics.filter((d) => d.code === 'dropped-edge').map((d) => d.path), want.dropped);
 });
 
 /* ---------- Finding 9: pool expansion bounds ---------- */
@@ -270,11 +334,83 @@ test('setPool and withSets reject oversized or non-integer pool expansions befor
   assert.equal(parsed.error.code, 'pool_too_large');
   assert.ok(parsed.error.hint.length > 0);
 
-  // Case packaging also refuses oversized pool expansion at build time.
-  const packedCase = makePackRoot(
+  // Case packaging also refuses oversized pool expansion in BOTH variant A and variant B at build time.
+  const packedCaseA = makePackRoot(
     t,
-    { title: 'Big pool', question: 'Q?', variants: { a: { label: 'A', set: ['pool:@llm=5000'] } } },
+    { title: 'Big pool A', question: 'Q?', variants: { a: { label: 'A', set: ['pool:@llm=5000'] } } },
     exportScenario(template('gateway', 'h')),
   );
-  assert.throws(() => readCases(packedCase.root), (e) => e instanceof InputError && e.code === 'pool_too_large');
+  assert.throws(() => readCases(packedCaseA.root), (e) => e instanceof InputError && e.code === 'pool_too_large');
+
+  const packedCaseB = makePackRoot(
+    t,
+    { title: 'Big pool B', question: 'Q?', variants: { a: { label: 'A', set: [] }, b: { label: 'B', set: ['pool:@llm=5000'] } } },
+    exportScenario(template('gateway', 'h')),
+  );
+  assert.throws(() => readCases(packedCaseB.root), (e) => e instanceof InputError && e.code === 'pool_too_large');
+
+  // evaluateCase validates variant B before running variant A's seeds (even with a huge A duration).
+  assert.throws(
+    () => evaluateCase({
+      case: { title: 'T', question: 'Q', claims: [] },
+      graph: g,
+      run: { duration: 1e7, warmup: 0, seed: 1, seeds: 100 },
+      a: { set: [], events: [] },
+      b: { set: ['pool:@llm=5000'], events: [] },
+      calibration: null,
+      observed: null,
+    }),
+    (e) => e instanceof InputError && e.code === 'pool_too_large',
+  );
+
+  // projectPools uses the same whole-number parser as applySet (4.5 does not grow pool to 4).
+  const proj = projectPools(g, ['pool:@llm=4.5'], () => {});
+  assert.equal(proj.nodes.filter((n) => n.type === 'llm').length, 3);
+
+  // Exact-limit pool expansion succeeds at MAX_GRAPH_NODES, while +1 is refused.
+  const exactMax = MAX_GRAPH_NODES - (g.nodes.length - 3);
+  const atLimit = withSets(g, [`pool:@llm=${exactMax}`]);
+  assert.equal(atLimit.nodes.length, MAX_GRAPH_NODES);
+  assert.throws(() => withSets(g, [`pool:@llm=${exactMax + 1}`]), (e) => e instanceof InputError && e.code === 'pool_too_large');
+});
+
+test('capacity with --event on a high-fanout pool succeeds when small sizes pass and returns agent-v1 error if limit is hit', (t) => {
+  const dir = temp(t);
+  // 1 source -> 20 routers -> 1 LLM (20 incident edges on LLM: maxPoolSize is 204 < 256).
+  const nodes = [
+    { id: 's', type: 'source', name: 'Client', x: 0, y: 0, p: { rps: 2, prompt: 100, out: 20 } },
+    ...Array.from({ length: 20 }, (_, i) => ({ id: `r${i}`, type: 'router', name: `R-${i}`, x: 200, y: i * 10, p: {} })),
+    { id: 'l1', type: 'llm', name: 'LLM-1', x: 400, y: 0, p: {} },
+  ];
+  const edges = [
+    ...Array.from({ length: 20 }, (_, i) => ({ from: 's', to: `r${i}` })),
+    ...Array.from({ length: 20 }, (_, i) => ({ from: `r${i}`, to: 'l1' })),
+  ];
+  const scenFile = write(dir, 'fanout.json', { dir: 'h', basis: 'assumed', cfg: { thr: 75 }, nodes, edges });
+  const loaded = loadScenario(scenFile).g;
+  assert.ok(maxPoolSize(loaded, '@llm') < 256, `expected feasible max < 256, got ${maxPoolSize(loaded, '@llm')}`);
+
+  // Feasible search with an event: must succeed cleanly without throwing on hypothetical pool.hi = 256.
+  const ok = runCli(
+    'en', 'capacity', scenFile, '--find', 'nodes', '--pool', '@llm',
+    '--slo', 'perHour>=0', '--event', '5:kill:LLM-1',
+    '--duration', '10', '--warmup', '0', '--seed', '1', '--seeds', '1',
+    '--format', 'agent-v1',
+  );
+  assert.equal(ok.status, 0, ok.stderr);
+  const okJson = JSON.parse(ok.stdout);
+  assert.equal(okJson.status, 'ok');
+  assert.equal(okJson.result.search.smallestPassing, 1);
+
+  // Impossible SLO forces doubling past maxPoolSize -> clean agent-v1 pool_too_large error, not a stack trace.
+  const hitLimit = runCli(
+    'en', 'capacity', scenFile, '--find', 'nodes', '--pool', '@llm',
+    '--slo', 'perHour<=0', '--event', '5:kill:LLM-1',
+    '--duration', '10', '--warmup', '0', '--seed', '1', '--seeds', '1',
+    '--format', 'agent-v1',
+  );
+  assert.equal(hitLimit.status, 2);
+  const errJson = JSON.parse(hitLimit.stdout);
+  assert.equal(errJson.status, 'error');
+  assert.equal(errJson.error.code, 'pool_too_large');
 });

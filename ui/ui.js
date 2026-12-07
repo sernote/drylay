@@ -102,9 +102,9 @@ function load() {
     const raw = JSON.parse(drafts.read() || 'null');
     if (!raw || !raw.graph) return null;
     try { return openDocument(raw.graph); } catch (e) {
-      if (!e.errors) return null;
+      if (!e.errors && e.code !== 'document_limit') return null;
       keptDraft = true;
-      if (!rejected) rejected = { what: 'draft', text: JSON.stringify(raw.graph), errors: e.errors };
+      if (!rejected) rejected = { what: 'draft', text: JSON.stringify(raw.graph), errors: e.errors || null, reason: e.message };
       return null;
     }
   } catch { return null; }
@@ -141,7 +141,7 @@ try {
   } else if (draft) {
     let g;
     try { g = openDocument(draft); } catch (e) {
-      if (e.errors) rejected = { what: link ? 'link' : 'tab', text: link ? link.text : JSON.stringify(draft), errors: e.errors };
+      if (e.errors || e.code === 'document_limit') rejected = { what: link ? 'link' : 'tab', text: link ? link.text : JSON.stringify(draft), errors: e.errors || null, reason: e.message };
       throw e;
     }
     if (link && (g.nodes.length !== link.graph.nodes.length || g.edges.length !== link.graph.edges.length)) {
@@ -152,9 +152,17 @@ try {
   } else initial = load() || initial;
 } catch (e) {
   initial = load() || initial;
-  if (!e.errors) startMessage = tr('Could not open the shared scenario. ', 'Не удалось открыть схему по ссылке. ') + e.message;
+  if (!e.errors && e.code !== 'document_limit') startMessage = tr('Could not open the shared scenario. ', 'Не удалось открыть схему по ссылке. ') + e.message;
 }
 function rejectedText() {
+  if (!rejected.errors) {
+    if (rejected.what === 'draft') {
+      return tr('Could not open the saved draft. ', 'Не удалось открыть сохранённый черновик. ') + rejected.reason + tr('. The draft stays saved until you change the diagram. Click “Show refused JSON” to copy it.',
+        '. Черновик сохранится, пока вы не измените схему. Нажмите «Показать отклонённый JSON», чтобы скопировать его.');
+    }
+    return tr('Could not open the shared scenario. ', 'Не удалось открыть схему по ссылке. ') + rejected.reason + tr('. Click “Show refused JSON” to copy the original.',
+      '. Нажмите «Показать отклонённый JSON», чтобы скопировать исходник.');
+  }
   const types = unsupportedText(rejected.errors);
   if (rejected.what === 'draft') {
     return tr('Could not open the saved draft. ', 'Не удалось открыть сохранённый черновик. ') + types + tr(' The draft stays saved until you change the diagram. Click “Show refused JSON” to copy it, or open it in a build that includes the type.',
@@ -168,7 +176,9 @@ function rejectedText() {
 const showRejectedLabel = () => tr('Show refused JSON', 'Показать отклонённый JSON');
 function showRejected() {
   $('#json').value = rejected.text;
-  $('#json-msg').textContent = unsupportedText(rejected.errors) + tr(' This is the JSON as received. Copy it, or open it in a build that includes the type.', ' Это исходный JSON. Скопируйте его или откройте в сборке с этим типом.');
+  $('#json-msg').textContent = rejected.errors
+    ? unsupportedText(rejected.errors) + tr(' This is the JSON as received. Copy it, or open it in a build that includes the type.', ' Это исходный JSON. Скопируйте его или откройте в сборке с этим типом.')
+    : rejected.reason + tr('. This is the JSON as received. Copy it to trim or edit offline.', '. Это исходный JSON. Скопируйте его, чтобы сократить или поправить локально.');
   if (!$('#dlg-json').open) $('#dlg-json').showModal();
 }
 
@@ -414,8 +424,13 @@ $('#json-copy').addEventListener('click', async () => {
   }
   setTimeout(() => { $('#json-copy').textContent = tr('Copy', 'Скопировать'); }, 1600);
 });
+const MAX_MANUAL_JSON_CHARS = 16 * 1024 * 1024;
 $('#json-load').addEventListener('click', () => {
-  try { const g = openDocument(JSON.parse($('#json').value)); if (!g.nodes.length) throw new Error(tr('The JSON contains no recognized nodes', 'В JSON нет ни одного узла известного типа')); setRunning(false); setGraph(g); diagram.fit(); $('#dlg-json').close(); noticeTraceFiles(); }
+  try {
+    const rawText = $('#json').value;
+    if (rawText.length > MAX_MANUAL_JSON_CHARS) throw new Error(tr('The JSON is too large to load in the editor.', 'JSON слишком большой для загрузки в редакторе.'));
+    const g = openDocument(JSON.parse(rawText)); if (!g.nodes.length) throw new Error(tr('The JSON contains no recognized nodes', 'В JSON нет ни одного узла известного типа')); setRunning(false); setGraph(g); diagram.fit(); $('#dlg-json').close(); noticeTraceFiles();
+  }
   catch (e) {
     $('#json-msg').textContent = tr('Could not load the diagram. ', 'Не удалось загрузить: ') + (e instanceof SyntaxError ? tr('Invalid JSON. Check the brackets and commas.', 'это не JSON. Проверьте скобки и запятые.')
       : e.errors ? unsupportedText(e.errors) + tr(' The diagram on the canvas is unchanged. Open this JSON in a build that includes the type.', ' Схема на холсте не изменилась. Откройте этот JSON в сборке с этим типом.') : e.message);

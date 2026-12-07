@@ -6,7 +6,7 @@
 // directory stays the only source; nothing here is written to disk.
 const fs = require('node:fs');
 const path = require('node:path');
-const { inspectDocument, userInputErrors, EVENTS } = require('../scenario/document.js');
+const { inspectDocument, userInputErrors, EVENTS, MAX_DOCUMENT_EVENTS } = require('../scenario/document.js');
 const { parseTrace, alignTraceClock } = require('../scenario/trace.js');
 const { registry } = require('../nodes/index.js');
 const { parseDuration, plan } = require('../experiments/run.js');
@@ -56,7 +56,7 @@ function scenarioDocument(caseRoot, name, from) {
   for (const n of graph.nodes) if (n.traceFile) rows.set(n.id, n.trace);
   // The document as written, each file path replaced by its rows: a scenario with embedded rows keeps their time.
   const doc = JSON.parse(JSON.stringify(raw));
-  for (const node of doc.nodes) if (rows.has(node.id)) node.trace = rows.get(node.id);
+  for (const node of doc.nodes) if (node && rows.has(String(node.id))) node.trace = rows.get(String(node.id));
   return { doc, graph };
 }
 
@@ -69,10 +69,16 @@ function readCase(dir, slug) {
   if (!c.title || !c.question) fail(file, 'title and question are required.');
   const { doc, graph } = scenarioDocument(caseRoot, c.scenario || 'scenario.json', file);
   const authored = c.variants || {}, variants = {}, labels = {};
+  const baseEvents = graph.events ? graph.events.length : 0;
   for (const id of ['a', 'b']) {
     const v = authored[id];
     if (!v && id === 'b') continue;
-    variants[id] = { set: (v && v.set) || [], events: ((v && v.events) || []).map((e) => caseEvent(file, e)) };
+    const rawSet = v && v.set != null ? v.set : [];
+    const rawEvents = v && v.events != null ? v.events : [];
+    if (!Array.isArray(rawSet) || !rawSet.every((s) => typeof s === 'string')) fail(file, `variants.${id}.set must be an array of strings.`);
+    if (!Array.isArray(rawEvents)) fail(file, `variants.${id}.events must be an array.`);
+    if (baseEvents + rawEvents.length > MAX_DOCUMENT_EVENTS) fail(file, `variants.${id} exceeds the event limit (${MAX_DOCUMENT_EVENTS}).`);
+    variants[id] = { set: rawSet, events: rawEvents.map((e) => caseEvent(file, e)) };
     labels[id] = v && v.label;
   }
   const run = c.run || {};
@@ -82,7 +88,9 @@ function readCase(dir, slug) {
     if (v === undefined) fail(file, `run.${field} "${run[field]}" is not a duration: seconds, or a number with s, m, h or d.`);
     return v;
   };
-  const window = plan(withSets(graph, variants.a.set), { duration: seconds('duration'), warmup: seconds('warmup') });
+  const gA = withSets(graph, variants.a.set);
+  if (variants.b) withSets(graph, variants.b.set);
+  const window = plan(gA, { duration: seconds('duration'), warmup: seconds('warmup') });
   const copyIn = (dictionary) => {
     const t = (s) => (dictionary && typeof s === 'string' && Object.hasOwn(dictionary, s) ? dictionary[s] : s);
     return { title: t(c.title), question: t(c.question), answer: t(c.answer || ''),
@@ -96,7 +104,10 @@ function readCase(dir, slug) {
 
 // Every case directory under root/cases, in directory order.
 function readCases(root) {
-  const casesRoot = fs.realpathSync.native(path.join(root, 'cases'));
+  const baseRoot = fs.realpathSync.native(root);
+  const casesEntry = path.join(baseRoot, 'cases');
+  const casesRoot = fs.realpathSync.native(casesEntry);
+  if (!inside(baseRoot, casesRoot)) fail(casesEntry, 'is outside the build root.');
   const out = [];
   for (const d of fs.readdirSync(casesRoot).sort()) {
     const entry = path.join(casesRoot, d), lstat = fs.lstatSync(entry);

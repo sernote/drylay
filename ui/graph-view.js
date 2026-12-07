@@ -4,6 +4,7 @@
 // Live numbers come from the session's readings; each card's text follows its family.
 const i18n = require('../i18n.js');
 const { TYPES, SVC, TERMINAL, defaults, edgeProblem, newId } = require('../types.js');
+const { MAX_DOCUMENT_NODES, MAX_DOCUMENT_EDGES } = require('../scenario/document.js');
 const { kindOf } = require('../sim.js');
 const { bindOf } = require('../core/bind.js');
 const { tr, message, esc, num, rate, pct, percent, usd, setText } = require('./format.js');
@@ -356,7 +357,9 @@ function createGraphView(ctx) {
 
   /* ---------- diagram edits ---------- */
   function addNode(type) {
-    const G = graph(), r = svg.getBoundingClientRect(), c = toWorld(r.left + r.width / 2, r.top + r.height / 2);
+    const G = graph();
+    if (G.nodes.length >= MAX_DOCUMENT_NODES) return ctx.toast(message('Cannot add more than {0} nodes.', 'Нельзя добавить больше {0} узлов.', MAX_DOCUMENT_NODES));
+    const r = svg.getBoundingClientRect(), c = toWorld(r.left + r.width / 2, r.top + r.height / 2);
     const same = G.nodes.filter((n) => n.type === type).length, sel = ctx.selected();
     if (sel && sel.kind === 'stand') ctx.forget();
     const n = { id: newId('n'), type, name: TYPES[type].label + (type === 'llm' ? '-' + (same + 1) : same ? ' ' + (same + 1) : ''), p: defaults(type),
@@ -366,7 +369,8 @@ function createGraphView(ctx) {
     editModel((g) => g.nodes.push(n)); renderNodes(); ctx.select({ kind: 'node', id: n.id }); ctx.save();
   }
   function addEdge(from, to) {
-    const why = edgeProblem(graph(), from, to); if (why) return ctx.toast(why);
+    const G = graph(), why = edgeProblem(G, from, to); if (why) return ctx.toast(why);
+    if (G.edges.length >= MAX_DOCUMENT_EDGES) return ctx.toast(message('Cannot add more than {0} calls.', 'Нельзя добавить больше {0} вызовов.', MAX_DOCUMENT_EDGES));
     editModel((g) => g.edges.push({ id: newId('e'), from, to })); renderEdges(); ctx.renderLive(true); ctx.save();
   }
   function removeSel() {
@@ -386,6 +390,10 @@ function createGraphView(ctx) {
   }
   function duplicate() {
     const sel = ctx.selected(), n = sel && sel.kind === 'node' && nodeById(sel.id); if (!n) return;
+    const cur = graph();
+    if (cur.nodes.length >= MAX_DOCUMENT_NODES) return ctx.toast(message('Cannot add more than {0} nodes.', 'Нельзя добавить больше {0} узлов.', MAX_DOCUMENT_NODES));
+    const extraEdges = cur.edges.filter((e) => e.to === n.id || e.from === n.id).length;
+    if (cur.edges.length + extraEdges > MAX_DOCUMENT_EDGES) return ctx.toast(message('Cannot add more than {0} calls.', 'Нельзя добавить больше {0} вызовов.', MAX_DOCUMENT_EDGES));
     const base = n.name.replace(/[-\s]?\d+$/, '');
     const copy = editModel((G) => {
       const same = G.nodes.filter((m) => m.type === n.type).length;
