@@ -31,7 +31,8 @@
         "batchPenalty": 3.968,
         "maxBatchedTokens": 0,
         "cacheK": 0,
-        "warmup": 0
+        "warmup": 0,
+        "costHour": 24
       }
     }
   ],

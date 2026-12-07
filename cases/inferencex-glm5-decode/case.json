@@ -41,14 +41,14 @@
  },
  "golden": {
   "tolerance": 0.1,
-  "recorded": "2026-12-02",
+  "recorded": "2026-12-07",
   "a": {
    "okShare": 1,
    "ttft50": 1.396,
    "ttft95": 1.396,
    "e2e95": 5.3,
-   "perHour": 5,
-   "perReq": 0.00078125,
+   "perHour": 24,
+   "perReq": 0.00375,
    "util": 0.588889,
    "peak": 0.742381,
    "hit": 0,
