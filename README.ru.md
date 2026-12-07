@@ -107,6 +107,8 @@ cp .claude/skills/drylay/SKILL.md .agents/skills/drylay/SKILL.md
 
 В [кейсе InferenceX с GLM-5](cases/inferencex-glm5-decode) модель проверили на замере vLLM, который отложили при калибровке. При 16 одновременных запросах модель предсказала медианное время генерации токена 30,67 мс. В замере получилось 33,61 мс. Модель занизила время на 8,8 %, а при 48 и 64 одновременных запросах ошибка превысила 15 %.
 
+Откуда берутся числа LLM-ноды: `calibrate` подбирает `prefillTps` и `decodeTps` по замеру GuideLLM вашей модели на вашем GPU ([GuideLLM](docs/GUIDELLM.md)), а `backtest` сверяет результат с метриками vLLM из Prometheus ([vLLM](docs/VLLM.md)). `cacheK` — размер KV-кэша в тысячах токенов, который vLLM пишет в лог при запуске; как Drylay его использует, описано в [допущениях модели](docs/MODEL.ru.md).
+
 - [Калибровка по результатам GuideLLM](docs/GUIDELLM.md) (на английском)
 - [Сверка с метриками vLLM из Prometheus](docs/VLLM.md) (на английском)
 - [Допущения модели](docs/MODEL.ru.md) · [Формат сценария](docs/SCHEMA.ru.md) · [Словарь терминов](docs/GLOSSARY.ru.md) · [Все кейсы](cases/README.ru.md)

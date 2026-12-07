@@ -107,6 +107,8 @@ Start with a [scenario](scenarios) and replace its assumed rates with measuremen
 
 In the [InferenceX GLM-5 case](cases/inferencex-glm5-decode), Drylay predicts median time per output token for a held-out vLLM benchmark at concurrency 16. The model gives 30.67 ms/token against 33.61 measured (8.8% low). At concurrency 48 and 64, its error exceeds 15%.
 
+Where the LLM node numbers come from: `calibrate` fits `prefillTps` and `decodeTps` from a GuideLLM benchmark of your model on your GPU ([GuideLLM](docs/GUIDELLM.md)), and `backtest` checks the result against vLLM metrics from Prometheus ([vLLM](docs/VLLM.md)). `cacheK` is the KV cache size in thousands of tokens that vLLM logs at startup; [Model assumptions](docs/MODEL.md) explain how Drylay uses it.
+
 - [Calibrate from GuideLLM](docs/GUIDELLM.md)
 - [Backtest against vLLM metrics from Prometheus](docs/VLLM.md)
 - [Model assumptions](docs/MODEL.md) · [Scenario schema](docs/SCHEMA.md) · [Glossary](docs/GLOSSARY.md) · [All cases](cases)
