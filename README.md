@@ -8,6 +8,8 @@ One JSON file describes the platform. Edit it on the browser board or with a cod
 
 [Open the simulator](https://drylay.tech/) · [npm](https://www.npmjs.com/package/@ser_no/drylay) · [Русский](README.ru.md)
 
+More on LLM routing and caching at [notevskii.tech](https://notevskii.tech/ai-platform/) and in my [engineering notes on Telegram](https://t.me/+5selvK-B8DlmMDNi).
+
 <a href="https://drylay.tech/showreel.mp4">
   <picture>
     <source media="(prefers-reduced-motion: no-preference)" srcset="docs/showreel-preview.webp">

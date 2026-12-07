@@ -8,6 +8,8 @@
 
 [Открыть симулятор](https://drylay.tech/?lang=ru) · [npm](https://www.npmjs.com/package/@ser_no/drylay) · [English](README.md)
 
+О маршрутизации запросов к LLM и кэшировании я пишу на [notevskii.tech](https://notevskii.tech/ai-platform/) и в [инженерных заметках в Telegram](https://t.me/+5selvK-B8DlmMDNi).
+
 <a href="https://drylay.tech/showreel.mp4">
   <picture>
     <source media="(prefers-reduced-motion: no-preference)" srcset="docs/showreel-preview.webp">
