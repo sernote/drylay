@@ -173,7 +173,37 @@ function showRejected() {
 }
 
 /* ---------- composition ---------- */
+const CASE_BASE_KEY = 'drylay.caseBase';
+function saveCaseBase() {
+  try {
+    if (openCase && session.baseline) {
+      sessionStorage.setItem(CASE_BASE_KEY, JSON.stringify({
+        slug: openCase.slug, variant: openCase.variant,
+        s: session.baseline.s, script: session.baseline.script, basis: session.baseline.basis,
+      }));
+    } else {
+      sessionStorage.removeItem(CASE_BASE_KEY);
+    }
+  } catch { /* Storage is optional. */ }
+}
+function clearCaseBase() {
+  try { sessionStorage.removeItem(CASE_BASE_KEY); } catch { /* Storage is optional. */ }
+}
+function loadCaseBase(slug) {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(CASE_BASE_KEY) || 'null');
+    if (raw && raw.slug === slug && raw.s) return raw;
+    if (raw) sessionStorage.removeItem(CASE_BASE_KEY);
+  } catch { /* Storage is optional. */ }
+  return null;
+}
 session = createEditorSession(initial, makeSim, { notify: (kind) => results.replayChanged(kind) });
+if (openCase) {
+  const savedBase = loadCaseBase(openCase.slug);
+  if (savedBase) session.restoreBaseline(savedBase, savedBase.variant !== openCase.variant);
+} else {
+  clearCaseBase();
+}
 let sel = null;                 // {kind:'node'|'edge', id} или {kind:'stand'}
 let speed = 1;
 const selected = () => sel;
@@ -186,7 +216,8 @@ const diagram = createGraphView({
 });
 const results = createResults({
   session, setRunning, blocked: traceFilesBlock, renderLive, save, caseCard,
-  renderChaos: () => inspector.renderChaos(),
+  basisNote: () => (openCase ? cases.basisNote(openCase.slug, session.graph.basisNote) : session.graph.basisNote),
+  renderChaos: () => inspector.renderChaos(), onBaselineChange: saveCaseBase,
 });
 const inspector = createInspector({
   session, diagram, selected, select, forget, save, toast, narrow, renderLive,
@@ -206,6 +237,7 @@ function setGraph(g, keepSel) {
   if (!g.cfg) g.cfg = { thr: 75 };
   const left = openCase && { slug: openCase.slug, variant: openCase.variant };
   openCase = null;
+  clearCaseBase();
   const step = session.replaceGraph(g, { before: left, after: null });
   if (!keepSel) sel = null;
   diagram.forgetLink();
@@ -221,6 +253,7 @@ function showHistory(result, held = false) {
   if (result.replaced) {
     openCase = result.origin ? { ...result.origin, edited: false } : null;
     if (openCase) openCase.edited = !isOriginalCase(exportScenario(session.graph));
+    clearCaseBase();
     renderCaseMenu();
   }
   diagram.setLink(null); diagram.forgetLink();
@@ -257,8 +290,8 @@ function renderRunHint() {
   const show = runHint && idle;
   $('#run-hint').hidden = !show;
   $('#run').classList.toggle('nudge', idle);
-  if (show) format.setText($('#run-hint span'), tr('Press Run or Space to start the simulation. Then select a node and try Take node down.',
-    'Нажмите «Пуск» или пробел, чтобы запустить симуляцию. Потом выберите узел и нажмите «Уронить узел».'));
+  if (show) format.setText($('#run-hint span'), tr('Press Run (Space) for live traffic, or 10 minutes in Run summary for steady numbers. Select a node to try Take node down.',
+    'Нажмите «Пуск» (пробел) для живого прогона или «10 минут» в стенде для устойчивых чисел. Выберите узел, чтобы нажать «Уронить узел».'));
 }
 $('#run-hint button').addEventListener('click', () => { runHint = false; renderRunHint(); });
 function renderLive(force) {
@@ -297,7 +330,9 @@ function caseHref(slug, variant = 'a') {
   return '?' + q;
 }
 function renderCaseMenu() {
-  $('#case-menu').innerHTML = cases.list().map((c) => `<a href="${esc(caseHref(c.slug))}" data-case="${esc(c.slug)}" title="${esc(c.question)}"${openCase && openCase.slug === c.slug ? ' aria-current="page"' : ''}>${esc(c.title)}</a>`).join('');
+  const html = cases.list().map((c) => `<a href="${esc(caseHref(c.slug))}" data-case="${esc(c.slug)}" title="${esc(c.question)}"${openCase && openCase.slug === c.slug ? ' aria-current="page"' : ''}>${esc(c.title)}</a>`).join('');
+  $('#case-menu').innerHTML = html;
+  $('#cases-pop').innerHTML = html;
 }
 // The open case at the top of the run summary: its question, its variants as links, the answer the CLI check gives,
 // and how the CLI measures it. '' when the diagram is not a bundled case.
@@ -310,11 +345,13 @@ function caseCard() {
   }).join('');
   const span = warmup ? message('{0} s after a {1} s warmup', '{0} с после прогрева {1} с', format.num(duration), format.num(warmup)) : message('{0} s', '{0} с', format.num(duration));
   const runs = seeds === 1 ? tr('1 seed', 'сидов: 1') : message('{0} seeds', 'сидов: {0}', seeds);
+  const cmd = `npx @ser_no/drylay${i18n.lang === 'ru' ? ' --lang ru' : ''} case run ${openCase.slug}`;
   return `<section class="case-card"><h3>${esc(message('Case: {0}', 'Кейс: {0}', c.title))}</h3><p class="q">${esc(c.question)}</p>
     <p class="variants">${variants}</p>
     ${openCase.edited ? `<p class="note">${tr('You changed this case. The variant links open the original.', 'Вы изменили кейс. Ссылки на варианты открывают исходный.')}</p>` : ''}
     <details><summary>${tr('Answer of the CLI check', 'Ответ проверки в CLI')}</summary><p class="note">${esc(c.answer)}</p></details>
-    <p class="note">${message('The CLI checks this case over {0}, {1}: <code>drylay case run {2}</code>. Here you watch one live run.', 'CLI проверяет кейс на {0}, {1}: <code>drylay case run {2}</code>. Здесь идёт один живой прогон.', span, runs, esc(openCase.slug))}</p></section>`;
+    <p class="note">${message('The CLI checks this case over {0}, {1}. Here you watch one live run.', 'CLI проверяет кейс на {0}, {1}. Здесь идёт один живой прогон.', span, runs)}</p>
+    <div class="cli-cmd"><code>${esc(cmd)}</code><button type="button" class="btn copy-cmd" data-copy-cmd="${esc(cmd)}">${tr('Copy', 'Скопировать')}</button></div></section>`;
 }
 
 /* ---------- управление ---------- */
@@ -343,7 +380,9 @@ document.querySelector('.seg').addEventListener('click', (ev) => {
 });
 inspector.renderPalette();
 
-const menu = $('#menu');
+const menu = $('#menu'), casesMenu = $('#cases-menu');
+menu.addEventListener('toggle', () => { if (menu.open) casesMenu.open = false; });
+casesMenu.addEventListener('toggle', () => { if (casesMenu.open) menu.open = false; });
 menu.addEventListener('click', (ev) => {
   const b = ev.target.closest('.pop button'); if (!b) return; menu.open = false;
   if (b.dataset.tpl != null) {
@@ -358,13 +397,21 @@ menu.addEventListener('click', (ev) => {
   else if (b.dataset.dlg === 'keys') openKeys();
   else if (b.dataset.stand != null) select({ kind: 'stand' });
 });
-document.addEventListener('pointerdown', (ev) => { if (menu.open && !menu.contains(ev.target)) menu.open = false; });
+document.addEventListener('pointerdown', (ev) => {
+  if (menu.open && !menu.contains(ev.target)) menu.open = false;
+  if (casesMenu.open && !casesMenu.contains(ev.target)) casesMenu.open = false;
+});
 const exportJSON = () => JSON.stringify(exportScenario(session.graph), null, 1);
 function openJSON() { $('#json').value = exportJSON(); $('#json-msg').textContent = ''; $('#json-rejected').hidden = !rejected; $('#dlg-json').showModal(); }
 $('#json-copy').addEventListener('click', async () => {
   const ta = $('#json'); ta.select();
   try { await navigator.clipboard.writeText(ta.value); $('#json-copy').textContent = tr('Copied', 'Скопировано'); }
-  catch (e) { try { document.execCommand('copy'); $('#json-copy').textContent = tr('Copied', 'Скопировано'); } catch (e2) { $('#json-msg').textContent = tr('Copy failed. The text is selected so you can copy it manually.', 'Не получилось скопировать. Текст выделен: скопируйте его вручную.'); } }
+  catch (e) {
+    let copied = false;
+    try { copied = document.execCommand('copy'); } catch (e2) { /* reported below */ }
+    if (copied) $('#json-copy').textContent = tr('Copied', 'Скопировано');
+    else $('#json-msg').textContent = tr('Copy failed. The text is selected so you can copy it manually.', 'Не получилось скопировать. Текст выделен: скопируйте его вручную.');
+  }
   setTimeout(() => { $('#json-copy').textContent = tr('Copy', 'Скопировать'); }, 1600);
 });
 $('#json-load').addEventListener('click', () => {
@@ -375,9 +422,29 @@ $('#json-load').addEventListener('click', () => {
   }
 });
 $('#json-rejected').addEventListener('click', showRejected);
+async function copyCommand(btn) {
+  const text = btn.dataset.copyCmd;
+  if (!text) return;
+  let copied = true;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.cssText = 'position:fixed;opacity:0';
+    document.body.append(ta); ta.select();
+    try { copied = document.execCommand('copy'); } catch { copied = false; } finally { ta.remove(); }
+  }
+  btn.textContent = copied ? tr('Copied', 'Скопировано') : tr('Copy failed', 'Не удалось скопировать');
+  clearTimeout(btn._copyT);
+  btn._copyT = setTimeout(() => { btn.textContent = tr('Copy', 'Скопировать'); }, 1600);
+}
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest('button[data-copy-cmd]');
+  if (b) copyCommand(b);
+});
 // About: in the header on a wide screen, on the canvas on a narrow one. Escape or Close returns focus to the opener.
 let aboutOpener = null;
-document.querySelectorAll('[data-about]').forEach((b) => b.addEventListener('click', () => { menu.open = false; aboutOpener = b; $('#dlg-about').showModal(); }));
+document.querySelectorAll('[data-about]').forEach((b) => b.addEventListener('click', () => { menu.open = false; casesMenu.open = false; aboutOpener = b; $('#dlg-about').showModal(); }));
 $('#dlg-about').addEventListener('close', () => { if (aboutOpener && aboutOpener.offsetParent) aboutOpener.focus(); aboutOpener = null; });
 document.querySelectorAll('dialog [data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
 
@@ -421,7 +488,7 @@ document.addEventListener('keydown', (ev) => {
   const tag = (ev.target.tagName || '').toLowerCase();
   if (tag === 'input' || tag === 'textarea' || tag === 'select' || ev.target.isContentEditable || document.querySelector('dialog[open]')) return;
   const action = shortcutOf(ev);
-  if (action === 'escape') { if (diagram.linking) diagram.setLink(null); else if (sel) select(null); }
+  if (action === 'escape') { if (menu.open || casesMenu.open) { menu.open = false; casesMenu.open = false; } else if (diagram.linking) diagram.setLink(null); else if (sel) select(null); }
   else if (action === 'delete' && sel) { ev.preventDefault(); diagram.removeSel(); }
   else if (action === 'run' && tag !== 'button' && tag !== 'summary' && tag !== 'a') { ev.preventDefault(); setRunning(!session.running); }
   else if (action === 'duplicate' && sel) { ev.preventDefault(); diagram.duplicate(); }
@@ -526,13 +593,26 @@ if (rejected) toast(() => (startMessage ? startMessage + ' ' : '') + rejectedTex
 else if (startMessage) toast(startMessage);
 else noticeTraceFiles();
 new ResizeObserver(() => results.drawChart()).observe($('#chart'));
+let lastCvW = 0, lastCvH = 0;
+let lastTs = 0, lastLive = 0, fitted = diagram.measured;
+new ResizeObserver(() => {
+  const r = $('#cv').getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const first = !fitted;
+  if (first) fitted = true;
+  if (diagram.userMoved) return;
+  if (!first && narrow() && sel && sel.kind === 'node') return;
+  if (!first && Math.abs(r.width - lastCvW) < 1 && Math.abs(r.height - lastCvH) < 1) return;
+  lastCvW = r.width; lastCvH = r.height;
+  diagram.fit();
+  if (sel && sel.kind === 'stand' && narrow()) diagram.fitAboveDrawer();
+}).observe($('#cv'));
 if (document.fonts) {
   const refit = () => session.graph.nodes.forEach(diagram.fitName);
   document.fonts.ready.then(refit);
   document.fonts.addEventListener('loadingdone', refit);
 }
 // Frame timing and the step limit of the live run belong to the page.
-let lastTs = 0, lastLive = 0, fitted = diagram.measured;
 function frame(ts) {
   const dt = Math.min(0.1, (ts - lastTs) / 1000 || 0); lastTs = ts;
   if (!fitted && diagram.measured) { fitted = true; diagram.fit(); if (sel && sel.kind === 'stand' && narrow()) diagram.fitAboveDrawer(); }

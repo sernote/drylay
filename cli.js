@@ -269,6 +269,11 @@ const claimNum = (q, v) => (v == null ? '—' : q.on === 'ratio' || getMetric(q.
 const claimNeed = (q) => [q.min != null ? '≥ ' + claimNum(q, q.min) : null, q.max != null ? '≤ ' + claimNum(q, q.max) : null].filter(Boolean).join(msg(" and "));
 const needNote = (r, file, set) => (r.needAtLeast ? msg("Nodes needed is a lower bound. The pool reached {0} % peak load and rejected work or timed out queued requests. Utilization omits unmet demand. To size for an SLO, run node cli.js capacity {1} --find nodes --pool \"@llm\" --slo \"okShare>=99\"{2}", fmt('peak', r.mean.peak), file, (set || []).map((x) => (/^traffic=/.test(x) ? ` --traffic ${x.slice(8)}` : ` --set "${x}"`)).join('')) + '.' : null);
 // The bottleneck most seeds report, a tie going to the one an earlier seed reported; null when no seed reports one
+// Requests larger than one node's whole KV pool fail on any pool size: the remedy is the pool's cacheK or the prompts
+const kvNote = () => msg("Requests whose prompt and answer exceed one node's KV cache (cacheK) fail with kv_oom. Adding or removing nodes will not make them fit: increase cacheK or shorten prompts.");
+// The sizing notes of one result: the lower-bound note of a saturated pool and the KV note when requests did not fit.
+// A run can show both, and neither hides the other.
+const sizeNote = (r, file, set) => [r.saturated || !r.kvUnfit ? needNote(r, file, set) : null, r.kvUnfit ? kvNote() : null].filter(Boolean).join(' ');
 function modeBind(binds) {
   const count = new Map();
   for (const b of binds) if (b != null) count.set(b, (count.get(b) || 0) + 1);
@@ -350,7 +355,7 @@ function cmdRun(pos, opt, agent) {
   const { g: g0, warn } = loadMeasured(pos[0]), o = common(opt), g = withEvents(withSets(g0, opt.set), o.events);
   warn.push(...inspectEvents([g], o.events), ...standbyProblems(g).map((x) => x.message));
   const r = runSeeds(g, o), nodes = nodeMeans(r.runs), standby = standbyMeans(r.runs), even = evenMeans(r.runs);
-  const doc = () => ({ command: 'run', scenario: pos[0], set: opt.set || [], duration: r.duration, warmup: r.warmup, seeds: o.seeds, basis: basisOf(g), warnings: warn, needAtLeast: r.needAtLeast, mean: r.mean, min: r.min, max: r.max, errors: r.errs, nodes, ...(standby ? { standby } : {}), runs: r.runs.map((x) => x.s) });
+  const doc = () => ({ command: 'run', scenario: pos[0], set: opt.set || [], duration: r.duration, warmup: r.warmup, seeds: o.seeds, basis: basisOf(g), warnings: warn, needAtLeast: r.needAtLeast, ...(r.kvUnfit ? { kvUnfit: true } : {}), mean: r.mean, min: r.min, max: r.max, errors: r.errs, nodes, ...(standby ? { standby } : {}), runs: r.runs.map((x) => x.s) });
   if (agent) return { status: 'ok', basis: basisOf(g), warnings: warn, detail: doc(),
     result: { window: windowOf(r), seeds: seedsOf(o), metrics: metricTable(KEYS, r), needAtLeast: r.needAtLeast, errors: r.errs,
       nodes: nodes.map((n) => ({ id: n.id, name: n.name, type: n.type, load: orNull(n.load), bind: orNull(n.bind) })), even },
@@ -359,13 +364,16 @@ function cmdRun(pos, opt, agent) {
   const keys = KEYS.filter((k) => r.mean[k] != null && !((k === 'bOk' || k === 'bFail') && !r.runs[0].s.bArr));
   const pc = (v) => (v == null ? '—' : (v * 100).toFixed(1));
   return [msg("# Run: {0}", pos[0]), '', basisLine(g), head(pos[0], r, o) + (opt.set ? msg(" Overrides: ") + opt.set.join('; ') + '.' : ''), ...warn.map((w) => '> ' + w), '',
-    table([msg("Metric"), msg("Mean"), msg("Min"), msg("Max")], keys.map((k) => [M[k][0], fmtR(r, k, r.mean[k]), fmtR(r, k, r.min[k]), fmtR(r, k, r.max[k])])), '', ...(keys.includes('perReq') ? [`${quote(M.perReq[0])} — ${NOTE.perReq}.`, ''] : []), ...(r.needAtLeast ? [needNote(r, pos[0], opt.set), ''] : []), ...(even ? [evenLine(even), ''] : []), errLine(r.errs), '',
+    table([msg("Metric"), msg("Mean"), msg("Min"), msg("Max")], keys.map((k) => [M[k][0], fmtR(r, k, r.mean[k]), fmtR(r, k, r.min[k]), fmtR(r, k, r.max[k])])), '', ...(keys.includes('perReq') ? [`${quote(M.perReq[0])} — ${NOTE.perReq}.`, ''] : []), ...(r.needAtLeast || r.kvUnfit ? [sizeNote(r, pos[0], opt.set), ''] : []), ...(even ? [evenLine(even), ''] : []), errLine(r.errs), '',
     table([msg("Node"), msg("Type"), msg("Input, rps"), msg("Errors, %"), msg("Utilization, %"), msg("Bottleneck"), msg("From cache, %"), msg("Awake, %"), msg("$ per run")],
       nodes.map((n) => [n.name, n.type, n.rps.toFixed(2), pc(n.errShare), pc(n.load), n.bind ? (n.bind === 'kv' ? msg("KV cache") : n.bind === 'pre' ? 'prefill' : msg("slots")) : '—', pc(n.hit), n.awake != null && n.awake < 0.9995 ? pc(n.awake) : '—', n.cost ? n.cost.toFixed(4) : '—'])),
     ...(standby ? ['', ...standbyTable(standby)] : []),
   ].join('\n');
 }
 
+// B completes under 99 % of its requests and fewer than A: lower spend then comes from lost work, not a saving, as the
+// board says too.
+const lostRequests = (a, b) => b.mean.okShare != null && b.mean.okShare < 0.99 && (a.mean.okShare == null || b.mean.okShare < a.mean.okShare - 0.005);
 const num = (x) => x != null && isFinite(x);
 // A против B по одной метрике: числа считает experiments/compare.js, вердикт и направление словами — здесь
 function wordComparison(m) {
@@ -403,16 +411,18 @@ function cmdCompare(pos, opt, agent) {
   const basis = basisOf(gB) === basisOf(gA) ? basisOf(gA) : 'assumed';
   const ownWindows = a.duration !== b.duration || a.warmup !== b.warmup;   // no --duration and B planned to another window
   const doc = () => ({ command: 'compare', a: pos[0], b: pos[1] || pos[0], set: opt.set || [], setB: opt['set-b'] || [], basis, duration: a.duration, warmup: a.warmup, ...(ownWindows ? { windows: { a: planned(a), b: planned(b) } } : {}), seeds: o.seeds, metrics: out,
-    annualEffect: { mean: effMean, min: effMin, max: effMax }, volumeDiffers: volume, slo: slo.length ? { a: sloA, b: sloB } : null, errors: { a: a.errs, b: b.errs }, ...(evWarn.length ? { warnings: evWarn } : {}) });
+    annualEffect: { mean: effMean, min: effMin, max: effMax }, volumeDiffers: volume, slo: slo.length ? { a: sloA, b: sloB } : null, errors: { a: a.errs, b: b.errs }, ...(a.kvUnfit || b.kvUnfit ? { kvUnfit: { a: a.kvUnfit, b: b.kvUnfit } } : {}), ...(evWarn.length ? { warnings: evWarn } : {}) });
   if (agent) return compareOutcome(pos, opt, o, slo, res, { basis, setsB, sloA, sloB, detail: doc(), warnings: evWarn });
   if (opt.json) return JSON.stringify(doc(), null, 1);
   const lines = [msg("# Before and after"), '', msg("A (baseline): {0}", pos[0]) + (opt.set ? ' + ' + opt.set.join('; ') : ''), `B: ${pos[1] || pos[0]}` + (opt['set-b'] ? ' + ' + opt['set-b'].join('; ') : ''), basisLine(basis === basisOf(gA) ? gA : { ...gB, basis: 'assumed', lowered: true, basisNote: undefined }), head(pos[0], a, o),
     ...(ownWindows ? [msg("Each variant ran in its own window: A {0} s after {1} s of warmup, B {2} s after {3} s of warmup.", a.duration, a.warmup, b.duration, b.warmup)] : []), ...quoted(evWarn), '',
     table([msg("Metric"), 'A', 'B', 'Δ', msg("Direction"), msg("Consistency")], rows), '', changeNote('Δ'), '',
-    Math.abs(effMean) < 1 ? msg("Spending stayed the same.") : msg("Annual effect at this load: {0} of ${1} (across seeds, {2} to {3}, positive means savings).", effMean > 0 ? msg("savings") : msg("a cost increase"), Math.abs(effMean).toFixed(0), effMin.toFixed(0), effMax.toFixed(0))];
+    Math.abs(effMean) < 1 ? msg("Spending stayed the same.")
+      : effMean > 0 && lostRequests(a, b) ? msg("Hourly spend is ${0}/year lower at this load, but the success rate dropped from {1} % to {2} % (not a valid saving).", effMean.toFixed(0), fmt('okShare', a.mean.okShare), fmt('okShare', b.mean.okShare))
+        : msg("Annual effect at this load: {0} of ${1} (across seeds, {2} to {3}, positive means savings).", effMean > 0 ? msg("savings") : msg("a cost increase"), Math.abs(effMean).toFixed(0), effMin.toFixed(0), effMax.toFixed(0))];
   if (volume) lines.push(msg("Arrival counts differ. Traffic volume explains part of the cost difference."));
   if (slo.length) lines.push('', msg("SLO conditions compare the seed means."), msg("SLO for A: {0}.", sloA.length ? msg("failed — ") + sloA.join('; ') : msg("met")), msg("SLO for B: {0}.", sloB.length ? msg("failed — ") + sloB.join('; ') : msg("met")));
-  for (const [x, nm] of [[a, 'A'], [b, 'B']]) if (x.needAtLeast) lines.push('', nm + ': ' + needNote(x, pos[0], nm === 'A' ? opt.set : (opt.set || []).concat(opt['set-b'] || [])));
+  for (const [x, nm] of [[a, 'A'], [b, 'B']]) if (x.needAtLeast || x.kvUnfit) lines.push('', nm + ': ' + sizeNote(x, pos[0], nm === 'A' ? opt.set : (opt.set || []).concat(opt['set-b'] || [])));
   lines.push('', 'A. ' + errLine(a.errs), 'B. ' + errLine(b.errs));
   return lines.join('\n');
 }
@@ -462,22 +472,26 @@ function cmdSweep(pos, opt) {
   const warn = unique(loaded, check.warnings());
   const res = local(() => X.sweep.sweep(base, vary, o, slo, bestKey, better)), best = res.best;
   const judged = { ...base, lowered: base.lowered || res.rows.some((r) => r.lowered) };   // the basis of every row
-  const rows = res.rows.map((r) => ({ values: r.values, mean: r.mean, min: r.min, max: r.max, needAtLeast: r.needAtLeast, slo: r.slo, violations: violationTexts(r.violations).map((t) => msg("Seed {0}: {1}", r.violationSeed, t)) }));
-  if (opt.json) return JSON.stringify({ command: 'sweep', scenario: pos[0], basis: basisOf(judged), vary, seeds: o.seeds, rows, best: best ? best.values : null, bestBy: bestKey, ...(warn.length ? { warnings: warn } : {}) }, null, 1);
+  // Without a condition the cheapest row may be an overloaded one that drops requests: say so next to the pick
+  const dropped = !slo.length && best && best.mean.okShare != null && best.mean.okShare < 0.99
+    ? msg("Warning: this variant completes only {0} % of requests. Add --slo \"okShare>=99\" to exclude overloaded variants.", fmt('okShare', best.mean.okShare)) : null;
+  const rows = res.rows.map((r) => ({ values: r.values, mean: r.mean, min: r.min, max: r.max, needAtLeast: r.needAtLeast, ...(r.kvUnfit ? { kvUnfit: true } : {}), slo: r.slo, violations: violationTexts(r.violations).map((t) => msg("Seed {0}: {1}", r.violationSeed, t)) }));
+  if (opt.json) return JSON.stringify({ command: 'sweep', scenario: pos[0], basis: basisOf(judged), vary, seeds: o.seeds, rows, best: best ? best.values : null, bestBy: bestKey, ...(warn.length || dropped ? { warnings: dropped ? warn.concat(dropped) : warn } : {}) }, null, 1);
   const hd = vary.map((v) => v.lhs).concat(keys.map((k) => M[k][0]), slo.length ? ['SLO'] : []);
   const body = rows.map((r) => r.values.concat(keys.map((k) => fmtR(r, k, r.mean[k])), slo.length ? [r.slo ? msg("yes") : msg("no")] : []));
   if (opt.csv) {
     // For a spreadsheet: need as the raw mean, and whether it is only a lower bound in a last column of its own
     const need = keys.includes('need'), cells = (r) => r.values.concat(keys.map((k) => (k === 'need' ? (r.mean.need == null ? '' : String(r.mean.need)) : fmtR(r, k, r.mean[k]))),
       slo.length ? [r.slo ? msg("yes") : msg("no")] : [], need ? [r.needAtLeast ? 'true' : 'false'] : []);
-    for (const w of warn) console.error(w);
+    for (const w of dropped ? warn.concat(dropped) : warn) console.error(w);
     return [hd.concat(need ? ['need_lower_bound'] : []), ...rows.map(cells)].map(csvLine).join('\n');
   }
   const failing = rows.filter((r) => r.violations.length).map((r) => `- ${vary.map((v, i) => v.lhs + '=' + r.values[i]).join(', ')} — ${r.violations.join('; ')}`);
   return [msg("# Parameter sweep: {0}", pos[0]), '', basisLine(judged), msg("{0} combinations, {1} seeds each. The table shows means.", rows.length, o.seeds), ...(slo.length ? [msg("Conditions are checked on every seed.")] : []), ...quoted(warn), '', table(hd, body), '',
     ...(failing.length ? [...failing, ''] : []),
     ...(keys.includes('need') && rows.some((r) => r.needAtLeast) ? [msg("A ≥ in the node count column marks a saturated pool. It gives a lower bound. Use capacity --find nodes for SLO-based sizing."), ''] : []),
-    best ? msg("Best by {0}{1}: {2}.", M[bestKey][0], slo.length ? msg(" among variants meeting the SLO") : '', vary.map((v, i) => v.lhs + '=' + best.values[i]).join(', ')) : msg("No variant meets the SLO.")].join('\n');
+    ...(rows.some((r) => r.kvUnfit) ? [kvNote(), ''] : []),
+    best ? msg("Best by {0}{1}: {2}.", M[bestKey][0], slo.length ? msg(" among variants meeting the SLO") : '', vary.map((v, i) => v.lhs + '=' + best.values[i]).join(', ')) : msg("No variant meets the SLO."), ...(dropped ? [dropped] : [])].join('\n');
 }
 
 function cmdCapacity(pos, opt, agent) {

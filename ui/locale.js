@@ -23,6 +23,7 @@ let saved;
 try { saved = localStorage.getItem('drylay.lang'); } catch { /* Private window. */ }
 const requested = new URL(location.href).searchParams.get('lang');
 const fileChoice = location.protocol === 'file:' && history.state?.drylayLang;
-set(fileChoice || (['en', 'ru'].includes(requested) ? requested : saved));
+const browserLang = /^ru\b/i.test((typeof navigator !== 'undefined' && navigator.language) || '') ? 'ru' : 'en';
+set(fileChoice || (['en', 'ru'].includes(requested) ? requested : saved || browserLang));
 
 module.exports = { get lang() { return i18n.lang; }, t: i18n.t, set };

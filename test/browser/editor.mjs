@@ -705,4 +705,220 @@ export const checks = [
       assert.equal(await base(), saved);
     },
   },
+  {
+    name: 'editing the diagram marks a saved baseline stale with dashes and no fake savings, and replay restores honest money verdicts',
+    async run({ open }) {
+      const { page } = await open();
+      await importJSON(page, REPLAY);
+      await stand(page);
+      await page.locator(TEN_MINUTES).click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      await page.locator('#insp [data-ab="save"]').click();
+      // Edit a model parameter: Current and Delta must become dashes, with stale notice and no fake savings.
+      await node(page, 'b').click();
+      await page.locator('#insp [data-k="costHour"]').fill('1');
+      await stand(page);
+      const staleRows = await page.locator('#st-ab tbody tr').evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent)));
+      assert.equal(staleRows.length, 9);
+      for (const [, cur, delta] of staleRows) assert.deepEqual([cur, delta], ['—', '—'], 'stale comparison masks Current and Delta');
+      const staleNote = await page.locator('#st-ab .note').textContent();
+      assert.match(staleNote, /The diagram changed since the last run/);
+      assert.doesNotMatch(staleNote, /Annual savings/);
+      // Replay restores Current/Delta and warns instead of celebrating fake savings when overloaded or dropping requests.
+      await page.locator('#insp [data-ab="rerun"]').click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      const freshNote = await page.locator('#st-ab .note').textContent();
+      assert.match(freshNote, /not a valid saving/);
+      assert.doesNotMatch(freshNote, /Annual savings/);
+      // On a healthy assumed scenario, lower hourly spend prints an illustrative difference, never unqualified Annual savings.
+      const healthy = { ...REPLAY, events: [], nodes: REPLAY.nodes.map((n) => (n.id === 's' ? { ...n, p: { rps: 1 } } : n)) };
+      await importJSON(page, healthy);
+      await stand(page);
+      await page.locator(TEN_MINUTES).click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      await page.locator('#insp [data-ab="save"]').click();
+      await node(page, 'b').click();
+      await page.locator('#insp [data-k="costHour"]').fill('1');
+      await stand(page);
+      await page.locator('#insp [data-ab="rerun"]').click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      const assumedNote = await page.locator('#st-ab .note').textContent();
+      assert.match(assumedNote, /Illustrative difference on assumed prices/);
+      assert.doesNotMatch(assumedNote, /Annual savings/);
+    },
+  },
+  {
+    name: 'Escape closes an open Scenario menu before deselecting, and duplicating a node avoids overlapping existing nodes',
+    async run({ open }) {
+      const { page } = await open();
+      const llms = await page.evaluate(() => window.__drylay.G.nodes.filter((n) => n.type === 'llm').map((n) => n.id));
+      const lastLlm = llms.at(-1);
+      await node(page, lastLlm).click();
+      await page.locator('#menu summary').click();
+      assert.equal(await page.evaluate(() => document.querySelector('#menu').open), true);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.evaluate(() => document.querySelector('#menu').open), false, 'Escape closes Scenario menu');
+      assert.equal(await page.evaluate(() => document.body.classList.contains('has-sel')), true, 'first Escape keeps selection');
+      // Duplicate the bottom LLM node (above External API): the copy must not overlap any existing node.
+      await page.locator('#insp [data-act="dup"]').click();
+      const overlap = await page.evaluate(() => {
+        const nodes = window.__drylay.G.nodes, copy = nodes.at(-1);
+        const hOf = (n) => (n.type === 'llm' ? 104 : ['api', 'service', 'guardrails', 'classifier', 'cache', 'rag', 'tools', 'reranker'].includes(n.type) ? 62 : 54);
+        const h = hOf(copy);
+        return nodes.slice(0, -1).some((m) => Math.abs(m.x - copy.x) < 180 && copy.y < m.y + hOf(m) && m.y < copy.y + h);
+      });
+      assert.equal(overlap, false, 'duplicated node does not overlap existing nodes');
+      // Russian pluralization for agent steps.
+      await page.locator('#pal [data-type="agent"]').click();
+      const agentId = await page.evaluate(() => window.__drylay.G.nodes.at(-1).id);
+      await page.locator('#language').click();
+      for (const [steps, want] of [['1', '1 шаг на запрос'], ['3', '3 шага на запрос'], ['5', '5 шагов на запрос']]) {
+        await page.locator('#insp [data-k="steps"]').fill(steps);
+        assert.equal(await node(page, agentId).locator('.stx').textContent(), want);
+      }
+    },
+  },
+
+  {
+    name: 'a fault injected after the baseline is replayed by Run for the same duration instead of being erased',
+    async run({ open }) {
+      const { page } = await open();
+      await importJSON(page, { ...REPLAY, events: [] });
+      await stand(page);
+      await page.locator(TEN_MINUTES).click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      await page.locator('#insp [data-ab="save"]').click();
+      await node(page, 'a').click();
+      await page.locator('#insp [data-chaos="down"]').click();
+      await node(page, 'b').click();
+      await page.locator('#insp [data-chaos="down"]').click();
+      await stand(page);
+      assert.match(await page.locator('#st-ab .note').textContent(), /A fault was injected after the baseline run/);
+      await page.locator('#insp [data-ab="rerun"]').click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      const got = await page.evaluate(() => window.__drylay.sim.script.map((a) => `${a.t.toFixed(2)} ${a.m} ${a.id}`));
+      assert.deepEqual(got, ['0.01 kill a', '0.01 kill b'], 'both faults act from the start of the repeat');
+      const ok = await page.locator('#st-ab tbody tr').nth(1).evaluate((tr) => [...tr.children].map((td) => td.textContent));
+      assert.equal(ok[0], 'Successful');
+      assert.notEqual(ok[3], '0%', `the success rate shows the faults: ${ok}`);
+      assert.doesNotMatch(await page.locator('#st-ab .note').textContent(), /Run for the same duration/, 'the repeat is comparable');
+    },
+  },
+  {
+    name: 'a drag that reorders a cascade marks the baseline stale; a drag that keeps the order does not',
+    async run({ open }) {
+      const { page } = await open();
+      await importJSON(page, cascade('h'));
+      await page.locator('#run').click();
+      await page.waitForFunction(() => window.__drylay.sim.t > 1);
+      await page.locator('#run').click();
+      await stand(page);
+      await page.locator('#insp [data-ab="save"]').click();
+      const drag = async (id, dx, dy) => {
+        const box = await node(page, id).locator('.body').boundingBox(), x0 = box.x + box.width / 3, y0 = box.y + box.height / 3;
+        await page.mouse.move(x0, y0);
+        await page.mouse.down();
+        await page.mouse.move(x0 + dx, y0 + dy, { steps: 8 });
+        await page.mouse.up();
+      };
+      await drag('b', 60, 0);
+      await stand(page);
+      assert.doesNotMatch(await page.locator('#st-ab').textContent(), /The diagram changed/, 'a move that keeps the order is layout');
+      const a = await node(page, 'a').locator('.body').boundingBox(), b = await node(page, 'b').locator('.body').boundingBox();
+      await drag('b', 0, a.y - b.y - b.height);
+      assert.equal(await page.evaluate(() => window.__drylay.sim.cascadeRoles('r').small.to), 'b');
+      await stand(page);
+      assert.match(await page.locator('#st-ab .note').textContent(), /The diagram changed since the last run/);
+    },
+  },
+  {
+    name: 'the run summary shows both the saturated-pool note and the KV note when queue_full and kv_oom happen together',
+    async run({ open }) {
+      const { page } = await open();
+      const rows = Array.from({ length: 400 }, (_, i) => ({ t: i * 0.05, prompt: i % 10 ? 2000 : 100000, out: 200 }));
+      await importJSON(page, {
+        dir: 'h', cfg: { thr: 75 },
+        nodes: [
+          { id: 's', type: 'source', name: 'Client', x: 40, y: 140, p: { timeout: 600 }, trace: rows },
+          { id: 'r', type: 'router', name: 'Router', x: 280, y: 140, p: { strategy: 'least' } },
+          { id: 'a', type: 'llm', name: 'A', x: 520, y: 30, p: { cacheK: 50, maxSeqs: 2, queueMax: 2, decodeTps: 50 } },
+          { id: 'b', type: 'llm', name: 'B', x: 520, y: 250, p: { cacheK: 50, maxSeqs: 2, queueMax: 2, decodeTps: 50 } },
+        ],
+        edges: [{ id: 'sr', from: 's', to: 'r' }, { id: 'ra', from: 'r', to: 'a' }, { id: 'rb', from: 'r', to: 'b' }],
+      });
+      await stand(page);
+      await page.locator(TEN_MINUTES).click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      const note = await page.locator('#st-need').textContent();
+      assert.match(note, /The pool reached capacity/, note);
+      assert.match(note, /increase cacheK or shorten prompts/, note);
+    },
+  },
+
+  {
+    name: 'a price edit at full success is an illustrative difference even when the target asks for more nodes, and stays one when either side is assumed',
+    async run({ open }) {
+      const { page } = await open();
+      // At 5 requests a second the starter peaks near 80 %: the 75 % target asks for a third node, but nothing is lost.
+      const g = T.template('platform', 'h');
+      g.nodes[0].p.rps = 5;
+      await importJSON(page, g);
+      await stand(page);
+      await page.locator(TEN_MINUTES).click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      await page.locator('#insp [data-ab="save"]').click();
+      await node(page, 'n8').click();
+      await page.locator('#insp [data-k="costHour"]').fill('4');
+      await stand(page);
+      const verdict = async () => {
+        await page.locator('#insp [data-ab="rerun"]').click();
+        await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+        return page.locator('#st-ab .note').textContent();
+      };
+      let note = await verdict();
+      const s = await page.evaluate(() => { const s = window.__drylay.sim.summary(75, true); return { need: s.need, nLlm: s.nLlm, ok: s.okShare, atLeast: s.needAtLeast }; });
+      assert.ok(s.need > s.nLlm && s.ok >= 0.99 && !s.atLeast, JSON.stringify(s));
+      assert.match(note, /Illustrative difference on assumed prices/, note);
+      assert.doesNotMatch(note, /overloaded|not a valid saving/, note);
+      // The current diagram claims validated evidence, the baseline was assumed: the money is still illustrative.
+      await page.evaluate(() => { window.__drylay.G.basis = 'validated'; });
+      note = await verdict();
+      assert.match(note, /Illustrative difference on assumed prices/, note);
+      assert.doesNotMatch(note, /Annual savings/, note);
+    },
+  },
+
+  {
+    name: 'changing the target utilization keeps a saved baseline comparable',
+    async run({ open }) {
+      const { page } = await open();
+      await importJSON(page, { ...REPLAY, events: [] });
+      await stand(page);
+      await page.locator(TEN_MINUTES).click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      await page.locator('#insp [data-ab="save"]').click();
+      await page.locator('#cfg-thr').fill('60');
+      assert.doesNotMatch(await page.locator('#st-ab').textContent(), /The diagram changed/);
+      assert.equal(await page.locator('#st-ab tbody tr').nth(0).locator('td').nth(1).textContent().then((t) => t !== '—'), true, 'Current keeps its numbers');
+    },
+  },
+  {
+    name: 'a copy that the browser refuses says so instead of “Copied”',
+    async run({ open }) {
+      const init = () => {
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('denied')) } });
+        document.execCommand = () => false;
+      };
+      const { page } = await open({ init });
+      await page.locator('#menu summary').click();
+      await page.locator('[data-dlg="json"]').click();
+      await page.locator('#json-copy').click();
+      await page.waitForFunction(() => document.querySelector('#json-msg').textContent !== '');
+      assert.match(await page.locator('#json-msg').textContent(), /^Copy failed\./);
+      assert.notEqual(await page.locator('#json-copy').textContent(), 'Copied');
+      await page.locator('#json-cli-copy').click();
+      await page.waitForFunction(() => document.querySelector('#json-cli-copy').textContent !== 'Copy');
+      assert.equal(await page.locator('#json-cli-copy').textContent(), 'Copy failed');
+    },
+  },
 ];

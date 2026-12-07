@@ -42,9 +42,9 @@ export const checks = [
       assert.deepEqual(await page.evaluate(() => ({ nodes: window.__drylay.G.nodes.length, t: window.__drylay.sim.t, pressed: document.querySelector('#run').getAttribute('aria-pressed') })),
         { nodes: 9, t: 0, pressed: 'false' }, 'opens paused at 0:00 with the 9-node starter platform diagram');
       assert.equal(await nudged(page), true, 'Run is highlighted while paused at 0:00');
-      assert.equal(await hint(page), 'Press Run or Space to start the simulation. Then select a node and try Take node down.');
+      assert.equal(await hint(page), 'Press Run (Space) for live traffic, or 10 minutes in Run summary for steady numbers. Select a node to try Take node down.');
       await page.locator('#language').click();
-      assert.equal(await hint(page), 'Нажмите «Пуск» или пробел, чтобы запустить симуляцию. Потом выберите узел и нажмите «Уронить узел».');
+      assert.equal(await hint(page), 'Нажмите «Пуск» (пробел) для живого прогона или «10 минут» в стенде для устойчивых чисел. Выберите узел, чтобы нажать «Уронить узел».');
       await page.locator('#language').click();
       await blur(page);
       await page.keyboard.press(' ');

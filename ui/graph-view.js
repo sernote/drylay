@@ -38,6 +38,10 @@ function ruSlots(n) {
   const a = Math.abs(Math.round(n)) % 100, b = a % 10;
   return a >= 11 && a <= 19 ? 'слотов' : b === 1 ? 'слот' : b >= 2 && b <= 4 ? 'слота' : 'слотов';
 }
+function stepsRu(n) {
+  const a = Math.abs(Math.round(n)) % 100, b = a % 10;
+  return a >= 11 && a <= 19 ? 'шагов' : b === 1 ? 'шаг' : b >= 2 && b <= 4 ? 'шага' : 'шагов';
+}
 const cacheCaption = (n) => (n.p.cacheK > 0 ? tr('KV ', 'кэш ') + num(n.p.cacheK) + 'k' : tr('cache', 'кэш'));
 
 // A cascade role: [label on the call, its tooltip].
@@ -83,7 +87,7 @@ function idleText(n) {
     case 'source': return (p.klass === 'batch' ? tr('batch, ', 'пакетные, ') : '') + `${rate(p.rps)} rps` + (p.profile === 'day' ? tr(' at peak', ' в пике') : '') + message(', {0} → {1} tok', ', {0} → {1} ток.', num(p.prompt), num(p.out));
     case 'gateway': return p.limit > 0 ? message('{0} rps limit', 'лимит {0} rps', num(p.limit)) : tr('no rate limit', 'без лимита');
     case 'router': return { rr: tr('round robin', 'по кругу'), least: tr('least loaded', 'наименее загруженный'), affinity: tr('prefix and session affinity', 'по префиксу и сессии'), cascade: message('cascade, {0}% to small', 'каскад, {0} % на малую', num(p.easyPct)), standby: tr('primary / standby', 'основной и резервный') }[p.strategy];
-    case 'agent': return message('{0} steps/request', '{0} шагов на запрос', num(p.steps));
+    case 'agent': return message('{0} {1}/request', '{0} {2} на запрос', num(p.steps), Math.round(p.steps) === 1 ? 'step' : 'steps', stepsRu(p.steps));
     case 'llm': return p.cacheK > 0
       ? message('{0} slots · {1}k KV · {2}/h', '{0} {3} · KV {1}k · {2}/ч', num(p.maxSeqs), num(p.cacheK), usd(p.costHour), ruSlots(p.maxSeqs))
       : message('{0} slots · {1}/h', '{0} {2} · {1}/ч', num(p.maxSeqs), usd(p.costHour), ruSlots(p.maxSeqs));
@@ -123,7 +127,7 @@ function createGraphView(ctx) {
   const { session } = ctx;
   const $ = (s) => document.querySelector(s);
   const svg = $('#cv'), world = $('#world'), gNodes = $('#nodes'), gEdges = $('#edges'), draft = $('#draft');
-  let view = { x: 0, y: 0, k: 1 }, linkFrom = null;
+  let view = { x: 0, y: 0, k: 1 }, linkFrom = null, userMoved = false;
   // The view from before the node drawer moved the diagram on a small screen; null once the user pans or zooms.
   let savedView = null;
   const graph = () => session.graph;
@@ -297,16 +301,18 @@ function createGraphView(ctx) {
   }
   function fit() {
     savedView = null;
-    const G = graph(), r = svg.getBoundingClientRect(); if (!G.nodes.length || !r.width) { view = { x: 40, y: 40, k: 1 }; return applyView(); }
+    userMoved = false;
+    const G = graph(), r = svg.getBoundingClientRect(); if (!G.nodes.length || !r.width || !r.height) { view = { x: 40, y: 40, k: 1 }; return applyView(); }
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const n of G.nodes) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x + W); y1 = Math.max(y1, n.y + nodeH(n)); }
-    const pad = r.width < 600 ? 14 : 44;
+    const pad = r.width < 700 ? 18 : 28;
     const k = Math.max(0.3, Math.min(1.1, (r.width - pad * 2) / (x1 - x0), (r.height - pad * 2) / (y1 - y0)));
     view = { k, x: (r.width - (x1 - x0) * k) / 2 - x0 * k, y: (r.height - (y1 - y0) * k) / 2 - y0 * k };
     applyView();
   }
   function zoomAt(cx, cy, f) {
     savedView = null;
+    userMoved = true;
     const k = Math.min(2.2, Math.max(0.25, view.k * f)), r = svg.getBoundingClientRect();
     const px = cx - r.left, py = cy - r.top;
     view.x = px - (px - view.x) * (k / view.k); view.y = py - (py - view.y) * (k / view.k); view.k = k; applyView();
@@ -384,6 +390,8 @@ function createGraphView(ctx) {
     const copy = editModel((G) => {
       const same = G.nodes.filter((m) => m.type === n.type).length;
       const c = { id: newId('n'), type: n.type, name: base + (n.type === 'llm' ? '-' : ' ') + (same + 1), x: V() ? n.x + W + 20 : n.x, y: V() ? n.y : n.y + nodeH(n) + 30, p: { ...n.p } };
+      const h = nodeH(c), hits = () => G.nodes.some((m) => Math.abs(m.x - c.x) < W + 10 && c.y < m.y + nodeH(m) + 10 && m.y < c.y + h + 10);
+      for (let i = 0; i < 60 && hits(); i++) { if (V()) c.x += 20; else c.y += 20; }
       G.nodes.push(c);
       for (const e of G.edges.filter((e) => e.to === n.id)) G.edges.push({ id: newId('e'), from: e.from, to: c.id });
       for (const e of G.edges.filter((e) => e.from === n.id)) G.edges.push({ id: newId('e'), from: c.id, to: e.to });
@@ -431,7 +439,7 @@ function createGraphView(ctx) {
       zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, d / mode.d); mode.d = d; return;
     }
     if (mode.type === 'pan') {
-      if (Math.abs(ev.clientX - mode.sx) + Math.abs(ev.clientY - mode.sy) > 4) { mode.moved = true; savedView = null; }
+      if (Math.abs(ev.clientX - mode.sx) + Math.abs(ev.clientY - mode.sy) > 4) { mode.moved = true; savedView = null; userMoved = true; }
       view.x = mode.vx + ev.clientX - mode.sx; view.y = mode.vy + ev.clientY - mode.sy; applyView();
     } else if (mode.type === 'drag') {
       if (!mode.moved && Math.abs(ev.clientX - mode.sx) + Math.abs(ev.clientY - mode.sy) < 5) return;
@@ -458,7 +466,11 @@ function createGraphView(ctx) {
     if (m.type === 'pinch') { if (ptrs.size < 2) mode = null; return; }
     mode = null;
     if (m.type === 'pan' && !m.moved) { if (linkFrom) setLink(null); else if (ctx.selected()) ctx.select(null); }
-    if (m.type === 'drag' && m.moved) { session.editInputs(() => {}, { before: m.before }); renderEdges(); ctx.renderLive(true); ctx.save(); }
+    if (m.type === 'drag' && m.moved) {
+      // A move that reorders the calls of a router or a cascade is a model edit; any other move is layout.
+      if (session.dragged(m.before).lowered) ctx.toast(LOWERED);
+      renderEdges(); ctx.renderLive(true); ctx.save();
+    }
     if (m.type === 'link') {
       draft.setAttribute('d', ''); document.querySelectorAll('.node.target').forEach((el) => el.classList.remove('target'));
       const over = document.elementFromPoint(ev.clientX, ev.clientY), tn = over && over.closest && over.closest('.node');
@@ -524,7 +536,8 @@ function createGraphView(ctx) {
     renderNodes, renderEdges, rebuildNode, fitName, markSel, fit, fitAboveDrawer, reveal, restoreView, renderLive, displayName,
     addNode, addEdge, removeSel, duplicate, setLink, forgetLink, editModel, applyFault,
     get linking() { return linkFrom; },
-    get measured() { return svg.getBoundingClientRect().width > 0; },
+    get measured() { const r = svg.getBoundingClientRect(); return r.width > 0 && r.height > 0; },
+    get userMoved() { return userMoved; },
   };
 }
 

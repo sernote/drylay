@@ -270,11 +270,15 @@ export const checks = [
       // Opened in the language, and switched to it from the other one after the run.
       for (const start of [language, language === 'en' ? 'ru' : 'en']) {
         const { page } = await open({ viewport: { width: 1440, height: 900 }, hash: `?lang=${start}` });
+        // The starter opens with headroom; 6 requests a second from its product apps keep an LLM card bound.
+        await page.evaluate(() => window.__drylay.select({ kind: 'node', id: window.__drylay.G.nodes.find((n) => n.type === 'source').id }));
+        await page.locator('#insp [data-k="rps"]').fill('6');
+        await page.evaluate(() => window.__drylay.select({ kind: 'stand' }));
         await fastForward(page);
         await setLanguage(page, language);
         await frame(page);
         const cards = await bounds(page), marked = cards.filter((c) => c.mark);
-        assert.ok(marked.length > 0, `after ten minutes the draft has a bound LLM card: ${JSON.stringify(cards)}`);
+        assert.ok(marked.length > 0, `after ten minutes the busier draft has a bound LLM card: ${JSON.stringify(cards)}`);
         const ax = await axCards(page);
         for (const c of cards) {
           const kind = Object.keys(BOUND[language]).find((k) => BOUND[language][k][0] === c.mark);
@@ -548,6 +552,36 @@ export const checks = [
       assert.ok(f.chart.bottom <= f.strip.top + 1.5, 'the chart sits above the metrics');
       assert.ok(f.strip.scrollWidth <= f.strip.clientWidth + 0.5, `metrics wrap without horizontal clipping (${f.strip.scrollWidth} > ${f.strip.clientWidth})`);
       for (const k of f.kpis) assert.ok(k.right <= f.viewport.width + 0.5, `“${k.label}” fits inside 390px viewport`);
+    },
+  },
+  {
+    name: 'at 1024×768 the compact desktop layout keeps footer unclipped and diagram cards readable inside the canvas',
+    async run({ open }) {
+      for (const language of ['en', 'ru']) {
+        const { page } = await open({ viewport: { width: 1024, height: 768 }, hash: `?lang=${language}` });
+        await page.evaluate(() => document.fonts.ready);
+        await setLanguage(page, language);
+        assertFooter(await footer(page), `1024×768, ${language}`);
+        const layout = await page.evaluate(() => {
+          const pal = document.querySelector('#pal').getBoundingClientRect();
+          const insp = document.querySelector('#insp').getBoundingClientRect();
+          const cv = document.querySelector('#cv').getBoundingClientRect();
+          const k = Number(/scale\(([\d.]+)\)/.exec(document.querySelector('#world').getAttribute('transform'))[1]);
+          const cards = [...document.querySelectorAll('#nodes .node .body')].map((b) => {
+            const r = b.getBoundingClientRect();
+            return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+          });
+          return { palW: Math.round(pal.width), inspW: Math.round(insp.width), cv, k, cards };
+        });
+        assert.equal(layout.palW, 136, 'palette uses compact 136px width at 1024px');
+        assert.equal(layout.inspW, 268, 'inspector uses compact 268px width at 1024px');
+        assert.ok(layout.k >= 0.45, `diagram stays readable at 1024×768 (scale=${layout.k})`);
+        for (const c of layout.cards) {
+          assert.ok(c.left >= layout.cv.left - 1 && c.right <= layout.cv.right + 1 && c.top >= layout.cv.top - 1 && c.bottom <= layout.cv.bottom + 1,
+            `card stays inside canvas at 1024×768: ${JSON.stringify({ c, cv: layout.cv })}`);
+        }
+        await page.context().close();
+      }
     },
   },
 ];

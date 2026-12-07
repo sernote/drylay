@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 
 const require = createRequire(import.meta.url);
 const repo = path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..');
@@ -401,6 +402,68 @@ export const checks = [
       assert.equal(await shared.locator('#insp .case-card').count(), 0, 'no case card for a shared diagram');
       const { page: variant } = await open({ hash: '?case=timestamp-in-prompt&variant=z' });
       assert.match(await variant.locator('#toast span').textContent(), /^The case “timestamp-in-prompt” has no variant “z”\./);
+    },
+  },
+  {
+    name: 'saving a baseline on variant A preserves it across the A→B switch, replays variant B events and clears on another case',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=timestamp-in-prompt' });
+      await page.locator('#insp [data-fast="600"]').click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      await page.locator('#insp [data-ab="save"]').click();
+      const baseCol = () => page.locator('#st-ab tbody tr').evaluateAll((trs) => trs.map((tr) => tr.children[1].textContent));
+      const savedBase = await baseCol();
+      // Navigate via the real variant B link.
+      await navigate(page, () => page.locator('#insp .case-card .variants a').click());
+      assert.equal(await page.evaluate(() => new URL(location.href).searchParams.get('variant')), 'b');
+      assert.deepEqual(await baseCol(), savedBase, 'baseline column survives A→B navigation');
+      const staleCells = await page.locator('#st-ab tbody tr').evaluateAll((trs) => trs.map((tr) => [tr.children[2].textContent, tr.children[3].textContent]));
+      for (const pair of staleCells) assert.deepEqual(pair, ['—', '—'], 'variant B starts stale until replayed');
+      // Replaying for the same duration runs variant B's own bust event and shows the cache drop.
+      await page.locator('#insp [data-ab="rerun"]').click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      assert.equal(await page.evaluate(() => window.__drylay.sim.R('n1').bust), true, 'variant B ran its own bust event');
+      const hitDelta = await page.locator('#st-ab tbody tr').last().locator('td').nth(2).textContent();
+      assert.match(hitDelta, /^−\d+%/, `cache hit share dropped vs variant A: ${hitDelta}`);
+      // Switching to a different case clears the stored baseline.
+      await page.locator('#menu summary').click();
+      await navigate(page, () => page.locator('#case-menu a[data-case="percentiles-keep-outcomes"]').click());
+      assert.equal(await page.locator('#st-ab table.ab').count(), 0, 'another case does not inherit timestamp-in-prompt baseline');
+    },
+  },
+  {
+    name: 'the top-level Cases menu lists all bundled cases in EN and RU, stays mutually exclusive with Scenario and closes on Escape',
+    async run({ open }) {
+      const { page } = await open();
+      assert.equal(await page.locator('#cases-menu summary').isVisible(), true);
+      assert.equal(await page.locator('#cases-menu summary').textContent(), 'Cases');
+      await page.locator('#cases-menu summary').click();
+      assert.equal(await page.locator('#cases-pop a').count(), 8);
+      assert.equal(await page.locator('#cases-pop a').first().isVisible(), true);
+      await page.locator('#menu summary').click();
+      assert.deepEqual(await page.evaluate(() => [document.querySelector('#cases-menu').open, document.querySelector('#menu').open]), [false, true], 'opening Scenario closes Cases');
+      await page.locator('#cases-menu summary').click();
+      assert.deepEqual(await page.evaluate(() => [document.querySelector('#cases-menu').open, document.querySelector('#menu').open]), [true, false], 'opening Cases closes Scenario');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.evaluate(() => document.querySelector('#cases-menu').open), false, 'Escape closes Cases menu');
+      await page.locator('#language').click();
+      assert.equal(await page.locator('#cases-menu summary').textContent(), 'Кейсы');
+    },
+  },
+
+  {
+    name: 'a validated case shows what its measurements cover in the language of the page',
+    async run({ open }) {
+      const slug = 'inferencex-glm5-decode', dir = new URL(`../../cases/${slug}/`, import.meta.url);
+      const note = JSON.parse(readFileSync(new URL('scenario.json', dir), 'utf8')).basisNote;
+      const ru = JSON.parse(readFileSync(new URL('case.json', dir), 'utf8')).translations.ru[note];
+      const { page } = await open({ hash: `?case=${slug}&lang=ru` });
+      await page.evaluate(() => window.__drylay.select({ kind: 'stand' }));
+      assert.equal(await page.locator('#insp .basis-scope').textContent(), ru);
+      assert.match(await page.locator('#k-basis').evaluate((b) => b.parentNode.title), new RegExp(ru.slice(0, 40).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      await page.locator('#language').click();
+      await page.evaluate(() => window.__drylay.select({ kind: 'stand' }));
+      assert.equal(await page.locator('#insp .basis-scope').textContent(), note);
     },
   },
 ];

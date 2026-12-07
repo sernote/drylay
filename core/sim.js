@@ -8,6 +8,23 @@ const STEP = 0.01;                       // шаг модельного врем
 const WINDOW = 10;                       // окно живых метрик, с
 const RES_CAP = 40000;
 
+// The calls of each node in call order: by the position of the called card, top to bottom in a left-to-right diagram
+// and left to right in a top-to-bottom one. Moving a card can reorder a cascade or a failover. → { byId, kids }
+function callOrder(g) {
+  const byId = new Map(); for (const n of g.nodes) byId.set(n.id, n);
+  const kids = new Map();
+  for (const e of g.edges) {
+    if (!byId.has(e.from) || !byId.has(e.to)) continue;
+    if (!kids.has(e.from)) kids.set(e.from, []);
+    kids.get(e.from).push(e);
+  }
+  const v = g.dir === 'v';
+  for (const list of kids.values()) {
+    list.sort((a, b) => { const A = byId.get(a.to), B = byId.get(b.to); return v ? (A.x - B.x) || (A.y - B.y) : (A.y - B.y) || (A.x - B.x); });
+  }
+  return { byId, kids };
+}
+
 class Heap {
   constructor() { this.a = []; this.seq = 0; }
   get size() { return this.a.length; }
@@ -88,20 +105,7 @@ class Simulator {
   }
 
   touch() { this.adj = null; }
-  build() {
-    const byId = new Map(); for (const n of this.g.nodes) byId.set(n.id, n);
-    const kids = new Map();
-    for (const e of this.g.edges) {
-      if (!byId.has(e.from) || !byId.has(e.to)) continue;
-      if (!kids.has(e.from)) kids.set(e.from, []);
-      kids.get(e.from).push(e);
-    }
-    const v = this.g.dir === 'v';                 // вертикальная схема: порядок вызовов слева направо
-    for (const list of kids.values()) {
-      list.sort((a, b) => { const A = byId.get(a.to), B = byId.get(b.to); return v ? (A.x - B.x) || (A.y - B.y) : (A.y - B.y) || (A.x - B.x); });
-    }
-    this.adj = { byId, kids };
-  }
+  build() { this.adj = callOrder(this.g); }
   node(id) { if (!this.adj) this.build(); return this.adj.byId.get(id); }
   kids(id) { if (!this.adj) this.build(); return this.adj.kids.get(id) || []; }
 
@@ -119,7 +123,7 @@ class Simulator {
         nCalls: 0, tIn: 0, tCached: 0, tOut: 0, nIn: 0, nErr: 0, ti: 0,
         spikeUntil: 0, bust: false, bloat: false,
         cHit: 0, cLook: 0, sHit: 0, sLook: 0,
-        hop: 0, nShed: 0, gen: [],         // hop — срочные запросы в сетевом переходе к узлу; nShed — отказы LLM из-за мест и таймауты в её очереди; gen — вызовы API в работе
+        hop: 0, nShed: 0, nKvOom: 0, gen: [],   // hop — срочные запросы в сетевом переходе к узлу; nShed — отказы LLM из-за мест и таймауты в её очереди; nKvOom — запросы больше всего KV-пула; gen — вызовы API в работе
       };
       this.rt.set(id, r);
     }
@@ -293,7 +297,7 @@ class Simulator {
   summary(threshold, full) {               // итоги прогона с момента сброса; full — с перцентилями
     const T = this.t - this.t0, hours = T / 3600, tot = this.tot;
     let cost = 0, llmCost = 0, paid = 0, slotW = 0, preW = 0, kvW = 0, capS = 0, capP = 0, capK = 0, chunkedPre = 0, nLlm = 0, nOwn = 0, ownIdle = 0;
-    let calls = 0, tIn = 0, tCached = 0, tOut = 0, allIn = 0, allCached = 0, allOut = 0, api = null, apiName = null, nApi = 0, shed = 0;
+    let calls = 0, tIn = 0, tCached = 0, tOut = 0, allIn = 0, allCached = 0, allOut = 0, api = null, apiName = null, nApi = 0, shed = 0, poolKvOom = 0;
     for (const n of this.g.nodes) {
       const r = this.R(n.id), c = this.report(n); cost += r.cost;
       if (!c) continue;
@@ -302,7 +306,7 @@ class Simulator {
         nLlm++; llmCost += pool.cost; paid += pool.paid;
         slotW += pool.busy; capS += pool.slots; preW += pool.prefill; capP += pool.prefillCap; kvW += pool.kv || 0; capK += pool.kvCap || 0;
         if (pool.chunked) chunkedPre += pool.prefillCap;
-        calls += pool.calls; tIn += pool.tIn; tCached += pool.tCached; tOut += pool.tOut; shed += pool.shed;
+        calls += pool.calls; tIn += pool.tIn; tCached += pool.tCached; tOut += pool.tOut; shed += pool.shed; poolKvOom += pool.kvOom || 0;
         if (pool.own) { nOwn++; ownIdle += 1 - (c.load ? Math.min(1, c.load.v) : 0); }
       }
       if (c.prices) { nApi++; if (!api) { api = c.prices; apiName = n.name; } }   // цены берём у первого внешнего API на схеме
@@ -320,9 +324,21 @@ class Simulator {
     const srt = (res) => (full === false ? [] : res.a.slice().sort((a, b) => a - b)), tt = srt(this.resT), ee = srt(this.resE), pp = srt(this.resP);
     const done = tot.ok + tot.fail, perHour = hours > 0 ? cost / hours : null;
     const peak = this.peak ? this.peak.v : util, thr = Math.max(1, threshold || 75) / 100;
+    // Requests larger than one node's whole KV pool (kv_oom) fail on any number of nodes and never load the pool. When
+    // nothing succeeds or they exceed 0.5 % of arrivals (kvUnfit), KV memory holds the pool back and the load says
+    // nothing about the nodes needed: no number when nothing succeeds or the peak stays under 5 %, else a lower bound.
+    // The pool's own kv_oom rejections count too: a failover to an external API hides them from the clients, yet the
+    // pool still serves nothing that does not fit. kvUnfit appears in the summary only when true, so the output of
+    // every other run keeps its shape.
+    const kvOom = tot.errs.kv_oom || 0;
+    const kvUnfit = (kvOom > 0 && (tot.ok === 0 || kvOom > 0.005 * tot.arr))
+      || (poolKvOom > 0 && (calls === 0 || poolKvOom > 0.005 * (calls + poolKvOom)));
+    const bind = kvUnfit && poolBind != null && !(util >= 0.95) ? 'kv' : poolBind;
     // пул упёрся в потолок: загрузка не выше 100 %, а лишний спрос ушёл в отказы и таймауты. Тогда из загрузки видна только нижняя граница
-    const nodes = nLlm && peak != null ? Math.max(1, Math.ceil(nLlm * Math.min(1, peak) / thr - 1e-6)) : null;
-    const capped = nodes != null && (peak >= 0.95 || shed > 0.005 * tot.arr);
+    const nodes = nLlm && peak != null && !(kvUnfit && (tot.ok === 0 || peak < 0.05)) ? Math.max(1, Math.ceil(nLlm * Math.min(1, peak) / thr - 1e-6)) : null;
+    // saturated: the pool itself ran out of room, apart from requests too large for any node. It is reported next to
+    // kvUnfit only: without kvUnfit it equals needAtLeast.
+    const saturated = nodes != null && (peak >= 0.95 || shed > 0.005 * tot.arr), capped = saturated || (nodes != null && kvUnfit);
     // с какой загрузки свой пул дешевле API: оценка по пулу в среднем, не по отдельной ноде.
     // Вызов через API — те же токены, что прошли через свои ноды, с той же долей из кэша по ценам первого API на схеме
     let even = null;
@@ -338,8 +354,8 @@ class Simulator {
       ttft50: quantile(tt, 0.5), ttft95: quantile(tt, 0.95), e2e50: quantile(ee, 0.5), e2e95: quantile(ee, 0.95),
       tpot50: quantile(pp, 0.5), tpot95: quantile(pp, 0.95),   // мс на токен: среднее по ответу, перцентиль по запросам
       tokPerSec: T > 0 ? allOut / T : null, errs: { ...tot.errs },
-      util, bind: poolBind, peak, peakBy: this.peak ? this.peak.by : null,
-      nLlm, need: nodes, needAtLeast: capped, shed,
+      util, bind, peak, peakBy: this.peak ? this.peak.by : null,
+      nLlm, need: nodes, needAtLeast: capped, shed, ...(kvUnfit ? { kvUnfit, saturated } : {}),
       hit: allIn + allCached > 0 ? allCached / (allIn + allCached) : null, tokOut: allOut,
       nOwn, ownIdleDay: ownIdle * 24, even,
       bArr: tot.bArr, bOk: tot.bOk, bFail: tot.bFail, bWait: tot.bOk ? tot.bWait / tot.bOk : null,
@@ -350,7 +366,7 @@ class Simulator {
     this.t0 = this.t;
     this.tot = { arr: 0, ok: 0, fail: 0, bArr: 0, bOk: 0, bFail: 0, bWait: 0, errs: {} };
     this.resT = { a: [], n: 0 }; this.resE = { a: [], n: 0 }; this.resP = { a: [], n: 0 }; this.ring = []; this.peak = null;
-    for (const r of this.rt.values()) { r.cost = r.paidT = r.slotT = r.preT = r.kvT = r.nCalls = r.tIn = r.tCached = r.tOut = r.nIn = r.nErr = r.nShed = 0; r.busyAt = this.t; }
+    for (const r of this.rt.values()) { r.cost = r.paidT = r.slotT = r.preT = r.kvT = r.nCalls = r.tIn = r.tCached = r.tOut = r.nIn = r.nErr = r.nShed = r.nKvOom = 0; r.busyAt = this.t; }
   }
   nodeReport() {                           // итоги прогона по каждому узлу
     const T = Math.max(1e-9, this.t - this.t0);
@@ -404,4 +420,4 @@ class Simulator {
 
 const createSimulator = (graph, seed, registry) => new Simulator(graph, seed, registry);
 
-module.exports = { Simulator, createSimulator, STEP, HOUR, DAY };
+module.exports = { Simulator, createSimulator, callOrder, STEP, HOUR, DAY };

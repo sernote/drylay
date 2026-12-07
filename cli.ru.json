@@ -130,6 +130,7 @@
   "Consistency": "Надёжность",
   "Spending stayed the same.": "Расход не изменился.",
   "Annual effect at this load: {0} of ${1} (across seeds, {2} to {3}, positive means savings).": "Годовой эффект при такой нагрузке: {0} ${1} (по seed от {2} до {3}; плюс — экономия).",
+  "Hourly spend is ${0}/year lower at this load, but the success rate dropped from {1} % to {2} % (not a valid saving).": "Почасовой расход ниже на ${0} в год при такой нагрузке, но доля успешных упала с {1} % до {2} %: это не экономия.",
   "savings": "экономия",
   "a cost increase": "рост расхода",
   "Arrival counts differ. Traffic volume explains part of the cost difference.": "Запросов пришло разное число: часть разницы в деньгах даёт объём, а не схема.",
@@ -605,5 +606,7 @@
   "removes the timestamp that bust added": "убирает метку времени, которую добавил bust",
   "adds 20,000 shared tokens to every prompt of the client, as if every scenario were pasted into it": "добавляет к каждому промпту клиента 20 000 общих токенов, как будто в промпт вставили все сценарии",
   "removes the tokens that bloat added": "убирает токены, которые добавил bloat",
-  "any node": "любой узел"
+  "any node": "любой узел",
+  "Requests whose prompt and answer exceed one node's KV cache (cacheK) fail with kv_oom. Adding or removing nodes will not make them fit: increase cacheK or shorten prompts.": "Запросы, у которых промпт и ответ вместе больше KV-памяти одной ноды (cacheK), завершаются ошибкой kv_oom. Число нод тут не поможет: увеличьте cacheK или сократите промпты.",
+  "Warning: this variant completes only {0} % of requests. Add --slo \"okShare>=99\" to exclude overloaded variants.": "Внимание: этот вариант успешно завершает только {0} % запросов. Чтобы отсеять перегруженные варианты, добавьте --slo \"okShare>=99\"."
 }

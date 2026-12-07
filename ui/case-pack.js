@@ -65,7 +65,8 @@ function readCase(dir, slug) {
   const copyIn = (dictionary) => {
     const t = (s) => (dictionary && typeof s === 'string' && Object.hasOwn(dictionary, s) ? dictionary[s] : s);
     return { title: t(c.title), question: t(c.question), answer: t(c.answer || ''),
-      variants: Object.fromEntries(Object.keys(variants).map((id) => [id, labels[id] ? t(labels[id]) : id.toUpperCase()])) };
+      variants: Object.fromEntries(Object.keys(variants).map((id) => [id, labels[id] ? t(labels[id]) : id.toUpperCase()])),
+      ...(typeof doc.basisNote === 'string' ? { basisNote: t(doc.basisNote) } : {}) };
   };
   const copy = { en: copyIn(null) };
   for (const [lang, dictionary] of Object.entries(c.translations || {}).sort(([a], [b]) => (a < b ? -1 : 1))) copy[lang] = copyIn(dictionary);

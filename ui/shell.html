@@ -55,6 +55,12 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
   <button id="about" class="btn ibtn" data-about aria-haspopup="dialog" aria-label="About Drylay" data-ru-aria-label="О проекте Drylay" title="About Drylay" data-ru-title="О проекте Drylay"><svg class="i" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7.2"/><path d="M9 8v5M9 5.2v.1"/></svg><span class="lbl" data-ru="О проекте">About</span></button>
   <a id="github" class="btn ibtn" target="_blank" rel="noopener noreferrer" aria-label="Source code on GitHub" data-ru-aria-label="Исходный код на GitHub" title="Source code on GitHub" data-ru-title="Исходный код на GitHub"
     href="https://github.com/sernote/drylay"><!-- rename: keep: the upstream repository --><svg class="gh" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a>
+  <details id="cases-menu" class="menu">
+    <summary class="btn" data-ru="Кейсы">Cases</summary>
+    <div class="pop">
+      <div id="cases-pop" class="cases"></div>
+    </div>
+  </details>
   <details id="menu" class="menu">
     <summary class="btn" data-ru="Схема">Scenario</summary>
     <div class="pop">
@@ -110,13 +116,13 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
   <div class="kpis">
     <div class="kpi basis b-assumed"><b id="k-basis" data-ru="условно">Assumed</b><span data-ru="Основание чисел">Evidence</span></div>
     <div class="kpi"><b id="k-rps">—</b><span data-ru="Вход, rps">Incoming req/s</span></div>
-    <div class="kpi"><b id="k-ok">—</b><span data-ru="Успешных">Success rate</span></div>
+    <div class="kpi"><b id="k-ok">—</b><span data-ru="Успешных, 10 с">Success rate (10 s)</span></div>
     <div class="kpi errs"><b id="k-err">—</b><span data-ru="Ошибки за 10 с">Errors in 10 s</span></div>
-    <div class="kpi"><b id="k-ttft">—</b><span data-ru="TTFT p50 / p95, с">TTFT p50 / p95, s</span></div>
-    <div class="kpi"><b id="k-e2e">—</b><span data-ru="Полный ответ p95, с">End-to-end p95, s</span></div>
-    <div class="kpi" title="Run cost divided by successful completions during the same period" data-ru-title="Расходы за прогон, делённые на успешные завершения за то же время"><b id="k-cost">—</b><span data-ru="$ за успешный запрос">$ per successful request</span></div>
-    <div class="kpi"><b id="k-util">—</b><span data-ru="Загрузка LLM">LLM utilization</span></div>
-    <div class="kpi"><b id="k-hit">—</b><span data-ru="Промпт из кэша">Cached prompt tokens</span></div>
+    <div class="kpi"><b id="k-ttft">—</b><span data-ru="TTFT p50 / p95, с (10 с)">TTFT p50 / p95, s (10 s)</span></div>
+    <div class="kpi"><b id="k-e2e">—</b><span data-ru="Полный ответ p95, с (10 с)">End-to-end p95, s (10 s)</span></div>
+    <div class="kpi" title="Run cost divided by successful completions during the same period" data-ru-title="Расходы за прогон, делённые на успешные завершения за то же время"><b id="k-cost">—</b><span data-ru="$ за успешный (прогон)">$ per successful req (run)</span></div>
+    <div class="kpi"><b id="k-util">—</b><span data-ru="Загрузка LLM (прогон)">LLM utilization (run)</span></div>
+    <div class="kpi"><b id="k-hit">—</b><span data-ru="Промпт из кэша, 10 с">Cached prompt (10 s)</span></div>
     <div class="kpi"><b id="k-tok">—</b><span data-ru="Генерация, ток/с">Output tokens/s</span></div>
   </div>
   <div class="chartbox"><canvas id="chart"></canvas><span id="ch-label">TTFT p95</span></div>
@@ -134,6 +140,7 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
   <h2 data-ru="Экспорт и импорт JSON">Export or import JSON</h2>
   <p data-ru="Скопируйте текст, чтобы сохранить схему. Чтобы открыть чужую, вставьте её JSON и нажмите «Загрузить из текста».">Copy the JSON to save this scenario. To open another one, paste its JSON and select Load JSON.</p>
   <textarea id="json" spellcheck="false" aria-label="Scenario JSON" data-ru-aria-label="JSON схемы"></textarea>
+  <div class="cli-cmd"><span data-ru="Запуск в CLI:">Run in CLI:</span><code>npx @ser_no/drylay run scenario.json</code><button type="button" class="btn copy-cmd" id="json-cli-copy" data-copy-cmd="npx @ser_no/drylay run scenario.json" data-ru="Скопировать">Copy</button></div>
   <p id="json-msg" role="alert"></p>
   <div class="row"><button class="btn" id="json-copy" data-ru="Скопировать">Copy</button><button class="btn" id="json-load" data-ru="Загрузить из текста">Load JSON</button><button class="btn" id="json-rejected" hidden data-ru="Показать отклонённый JSON">Show refused JSON</button><span class="grow"></span><button class="btn" data-close data-ru="Закрыть">Close</button></div>
 </dialog>

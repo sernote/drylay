@@ -72,12 +72,15 @@ function routeInfo(ctx, node, state) {
 }
 
 // The node's load over the run: the largest of its busy slot share, prefill share and reserved KV share of the paid
-// time. Without a KV pool (cacheK = 0) the KV share is not measured and stays null.
+// time. Without a KV pool (cacheK = 0) the KV share is not measured and stays null. Requests larger than the whole KV
+// pool (kv_oom) never load the node, so an idle node rejecting more than 0.5 % of them is held back by KV memory, not
+// by slots; a node already saturated at 95 % keeps the resource that saturated it.
 function load(node, state) {
   if (!(state.paidT > 0)) return null;
   const slot = state.slotT / state.paidT, pre = state.preT / state.paidT;
-  const kv = node.p.cacheK > 0 ? state.kvT / state.paidT : null;
-  return { v: Math.max(slot, pre, kv || 0), slot, pre, kv, by: bindOf(slot, pre, kv, (node.p.maxBatchedTokens || 0) > 0) };
+  const kv = node.p.cacheK > 0 ? state.kvT / state.paidT : null, v = Math.max(slot, pre, kv || 0), oom = state.nKvOom || 0;
+  const unfit = oom > 0 && (state.nCalls === 0 || oom > 0.005 * (state.nCalls + oom)) && v < 0.95;
+  return { v, slot, pre, kv, by: unfit ? 'kv' : bindOf(slot, pre, kv, (node.p.maxBatchedTokens || 0) > 0) };
 }
 
 // The node's share of the run's reports: tokens, the pool's paid time, busy slot-seconds, prefill and money.
@@ -88,7 +91,7 @@ function report(ctx, node, state) {
     pool: {
       cost: state.cost, paid: state.paidT, busy: state.slotT * p.maxSeqs, slots: state.paidT * p.maxSeqs, prefill: state.preT * p.prefillTps, prefillCap: state.paidT * p.prefillTps,
       kv: state.kvT * kvCap, kvCap: state.paidT * kvCap, chunked: (p.maxBatchedTokens || 0) > 0,
-      calls: state.nCalls, tIn: state.tIn, tCached: state.tCached, tOut: state.tOut, shed: state.nShed, own,
+      calls: state.nCalls, tIn: state.tIn, tCached: state.tCached, tOut: state.tOut, shed: state.nShed, kvOom: state.nKvOom || 0, own,
     },
     load: load(node, state), awake: own ? null : state.paidT,
   };

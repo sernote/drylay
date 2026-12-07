@@ -147,4 +147,15 @@ for (const slug of slugs) {
   });
 }
 
+ok('a case scenario’s evidence note speaks the language of the page; any other note stays as written', () => {
+  const slug = 'inferencex-glm5-decode', c = caseFile(slug);
+  const note = JSON.parse(fs.readFileSync(path.join(root, 'cases', slug, 'scenario.json'), 'utf8')).basisNote;
+  i18n.set('ru');
+  assert.equal(catalog.basisNote(slug, note), c.translations.ru[note]);
+  assert.equal(catalog.basisNote(slug, 'measured elsewhere'), 'measured elsewhere');
+  assert.equal(catalog.basisNote(slug, undefined), undefined);
+  i18n.set('en');
+  assert.equal(catalog.basisNote(slug, note), note);
+});
+
 console.log(`\n${n} checks passed`);

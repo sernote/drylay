@@ -397,6 +397,21 @@ test('the CLI reports too many runs before an unknown metric, with the old wordi
       [2, `Error: --best: invalid direction "${direction}". Use :high or :low.\n`], best);
 });
 
+test('sweep without --slo warns when the best variant completes less than 99 % of requests', () => {
+  const run = (lang, ...args) => execFileSync(process.execPath, [path.join(repo, 'cli.js'), 'sweep', 'scenarios/gateway.json', '--vary', 'traffic=0.5,2', '--seeds', '1', '--duration', '60', ...args],
+    { cwd: repo, env: { ...process.env, DRYLAY_LANG: lang }, encoding: 'utf8', stdio: 'pipe' });
+  const text = run('en').trimEnd().split('\n');
+  assert.equal(text.at(-2), 'Best by $ per successful request: traffic=2.');
+  assert.match(text.at(-1), /^Warning: this variant completes only 58\.\d+ % of requests\. Add --slo "okShare>=99" to exclude overloaded variants\.$/);
+  assert.match(run('ru'), /Лучший по «\$ за успешный запрос»: traffic=2\.\nВнимание: этот вариант успешно завершает только 58\.\d+ % запросов\. Чтобы отсеять перегруженные варианты, добавьте --slo "okShare>=99"\./);
+  const doc = JSON.parse(run('en', '--json'));
+  assert.deepEqual(doc.best, ['2']);
+  assert.ok(doc.warnings.some((w) => /completes only 58\.\d+ % of requests/.test(w)), doc.warnings);
+  // With a condition the best row already meets it, and a healthy best row needs no warning.
+  assert.doesNotMatch(run('en', '--slo', 'okShare>=50'), /^Warning: this variant/m);
+  assert.doesNotMatch(run('en', '--best', 'ttft95'), /^Warning: this variant/m);
+});
+
 // Operations stay portable: no files, process, locale or CLI formatting, and the dependency points one way.
 // Only the case runner composes them with evidence/, which itself builds on the measured run.
 test('experiment modules depend only on the engine facades, replicas and the metric catalog, and ship in the package', () => {

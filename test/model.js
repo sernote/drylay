@@ -231,6 +231,93 @@ ok('LLM, сессия: запрос больше KV-кэша отклоняет�
   assert.strictEqual(sm.errs.kv_oom, 1);
   assert.strictEqual(s.R('l').nShed, 0);
 });
+// Промпт 100k на ноде с KV-пулом 50k: ни один запрос не помещается, активной загрузки нет. Раньше итог называл
+// узким местом слоты и советовал одну ноду при трёх на схеме, хотя добавлять или убирать ноды бессмысленно.
+const kvUnfitRun = (rows, nodes = 3) => {
+  const ls = Array.from({ length: nodes }, (_, i) => N('l' + i, 'llm', { cacheK: 50, decodeTps: 1000 }));
+  const g = G([N('s', 'source', { timeout: 600 }, { trace: tr(rows) }), N('r', 'router', { strategy: 'least' }), ...ls], [['s', 'r'], ...ls.map((l) => ['r', l.id])]);
+  const s = steps(sim(g), 30);
+  return { s, sm: s.summary(75, true) };
+};
+ok('LLM: запросы больше KV-пула ноды — узкое место KV, kvUnfit, число нод не советуется', () => {
+  const { s, sm } = kvUnfitRun(Array.from({ length: 20 }, (_, i) => ({ t: i, prompt: 100000, out: 100 })));
+  assert.strictEqual(sm.okShare, 0);
+  assert.strictEqual(sm.bind, 'kv');
+  assert.strictEqual(sm.kvUnfit, true);
+  assert.strictEqual(sm.need, null);
+  const nr = s.nodeReport().filter((x) => x.type === 'llm');
+  assert(nr.some((x) => x.bind === 'kv'), 'нода с kv_oom называет узким местом KV-память');
+  assert(nr.every((x) => x.bind !== 'slot'), 'ни одна нода не называет узким местом слоты');
+  const kvOom = s.g.nodes.filter((x) => x.type === 'llm').reduce((a, x) => a + s.R(x.id).nKvOom, 0);
+  assert.strictEqual(kvOom, 60, 'каждый отказ kv_oom посчитан на ноде: роутер с failover пробует все три');
+  assert.strictEqual(s.report(s.node('l0')).pool.kvOom, s.R('l0').nKvOom);
+  s.resetStats(); assert.strictEqual(s.R('l0').nKvOom, 0, 'сброс статистики обнуляет счётчик kv_oom');
+});
+ok('LLM: часть запросов больше KV-пула — kvUnfit, «Нужно нод» только нижняя граница', () => {
+  const rows = Array.from({ length: 20 }, (_, i) => ({ t: i, prompt: i % 4 ? 2000 : 100000, out: 100 }));
+  const { sm } = kvUnfitRun(rows);
+  assert(sm.ok > 0 && sm.errs.kv_oom === 5);
+  assert.strictEqual(sm.kvUnfit, true);
+  assert.strictEqual(sm.bind, 'kv');
+  assert(sm.need == null || sm.needAtLeast === true, 'число нод не выдаётся за точное');
+});
+ok('LLM: без kv_oom признака kvUnfit в итогах нет, число нод считается как раньше', () => {
+  const { sm } = kvUnfitRun(Array.from({ length: 20 }, (_, i) => ({ t: i, prompt: 2000, out: 100 })));
+  assert(!('kvUnfit' in sm), 'итоги обычного прогона не меняют форму');
+  assert.strictEqual(sm.need, 1);
+  assert.strictEqual(sm.needAtLeast, false);
+});
+ok('run: запросы больше KV-пула — подсказка про cacheK, без совета по числу нод', () => {
+  const out = main(['run', S('gateway.json'), '--set', '@llm.cacheK=50', '--set', '@source.prompt=100000', '--duration', '30', '--seeds', '1']);
+  assert(/больше KV-памяти одной ноды \(cacheK\)/.test(out), out);
+  assert(/увеличьте cacheK или сократите промпты/.test(out), out);
+  assert(!/Лишних|Spare nodes/.test(out), out);
+  assert(/\| KV-память \|/.test(out), 'узкое место нод — KV-память');
+  assert(!/\| слоты \|/.test(out), 'узкое место нод — не слоты');
+  const doc = JSON.parse(main(['run', S('gateway.json'), '--set', '@llm.cacheK=50', '--set', '@source.prompt=100000', '--duration', '30', '--seeds', '1', '--json']));
+  assert.strictEqual(doc.kvUnfit, true);
+  assert.strictEqual(doc.mean.need, null);
+});
+// Внешний API забирает весь failover: клиенты не видят ни одного kv_oom, но LLM-пул отклоняет каждый запрос.
+// Итог всё равно говорит про KV-память, а не про слоты и лишнюю ноду.
+ok('platform с @llm.cacheK=2: kv_oom пула при failover на API — kvUnfit, узкое место KV, число нод не советуется', () => {
+  const g = T.template('platform', 'h');
+  for (const x of g.nodes) if (x.type === 'llm') x.p.cacheK = 2;
+  const s = steps(sim(g), 60), sm = s.summary(75, true);
+  assert(!sm.errs.kv_oom, 'клиенты не видят kv_oom: внешний API забрал failover');
+  assert(sm.ok > 0);
+  assert.strictEqual(sm.kvUnfit, true);
+  assert.strictEqual(sm.bind, 'kv');
+  assert.strictEqual(sm.need, null);
+  assert.strictEqual(sm.saturated, false);
+  const f = path.join(require('os').tmpdir(), `drylay-platform-kv-${process.pid}.json`);
+  require('fs').writeFileSync(f, JSON.stringify(T.template('platform', 'h')));
+  const out = main(['run', f, '--set', '@llm.cacheK=2', '--duration', '60', '--seeds', '1']);
+  assert(/увеличьте cacheK или сократите промпты/.test(out), out);
+  assert(!/Лишних/.test(out), out);
+});
+// Перегрузка (queue_full) и запросы больше KV-пула (kv_oom) в одном прогоне: нужны обе подсказки.
+ok('queue_full и kv_oom вместе: итог помечает saturated и kvUnfit, run печатает и нижнюю границу нод, и подсказку про cacheK', () => {
+  const rows = Array.from({ length: 400 }, (_, i) => ({ t: i * 0.05, prompt: i % 10 ? 2000 : 100000, out: 200 }));
+  const ls = [0, 1].map((i) => N('l' + i, 'llm', { cacheK: 50, maxSeqs: 2, queueMax: 2, decodeTps: 50 }));
+  const g = G([N('s', 'source', { timeout: 600 }, { trace: tr(rows) }), N('r', 'router', { strategy: 'least' }), ...ls], [['s', 'r'], ...ls.map((l) => ['r', l.id])]);
+  const sm = steps(sim(g), 30).summary(75, true);
+  assert(sm.errs.kv_oom > 0 && sm.errs.queue_full > 0, JSON.stringify(sm.errs));
+  assert.strictEqual(sm.kvUnfit, true);
+  assert.strictEqual(sm.saturated, true);
+  assert.strictEqual(sm.needAtLeast, true);
+  const out = main(['run', S('gateway.json'), '--set', '@llm.cacheK=3.4', '--set', '@source.rps=40', '--duration', '60', '--seeds', '1']);
+  assert(/очередь полна/.test(out) && /не хватает KV-памяти/.test(out), out);
+  assert(/увеличьте cacheK или сократите промпты/.test(out), 'подсказка про cacheK');
+  assert(/нижняя граница|capacity .* --find nodes/.test(out), 'подсказка про нижнюю границу числа нод не спрятана: ' + out);
+  const cmp = main(['compare', S('gateway.json'), '--set-b', '@llm.cacheK=3.4', '--set-b', '@source.rps=40', '--duration', '60', '--seeds', '1']);
+  const tail = cmp.slice(cmp.indexOf('\nB: ', cmp.indexOf('Δ')));
+  assert(/увеличьте cacheK/.test(tail) && /--find nodes/.test(tail), 'compare печатает обе подсказки для B: ' + cmp);
+});
+ok('без kv_oom признака saturated в итогах нет: его заменяет needAtLeast', () => {
+  const { sm } = kvUnfitRun(Array.from({ length: 20 }, (_, i) => ({ t: i, prompt: 2000, out: 100 })));
+  assert(!('saturated' in sm), 'итоги обычного прогона не меняют форму');
+});
 ok('LLM, сессия: общий префикс вытеснен, хвост сессии остался — сессия не засчитывается', () => {
   const { got, snap } = sess([{ session: 'x', prompt: 1600, shared: 1500, out: 100 }, { prefix: 'q', prompt: 2500, shared: 2500, out: 1 },
     { session: 'x', prompt: 1800, shared: 1500, out: 100 }], 3);

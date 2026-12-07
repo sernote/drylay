@@ -1371,7 +1371,8 @@ test('compare and sweep report an --event that changes nothing on its node once;
 
   const sj = JSON.parse(cli(['sweep', GATEWAY, '--vary', 'traffic=1,2', ...NOOP, ...SHORT, '--json']).stdout);
   assert.equal(sj.warnings.filter((w) => /no effect/.test(w)).length, 1, 'one warning for every combination');
-  assert.equal('warnings' in JSON.parse(cli(['sweep', GATEWAY, '--vary', 'traffic=1,2', ...SHORT, '--json']).stdout), false);
+  // traffic=2 would be the cheapest and warn that it drops requests; a grid whose best row serves everything has no warnings
+  assert.equal('warnings' in JSON.parse(cli(['sweep', GATEWAY, '--vary', 'traffic=0.5,1', ...SHORT, '--json']).stdout), false);
   const st = cli(['sweep', GATEWAY, '--vary', 'traffic=1', ...NOOP, ...SHORT]).stdout;
   assert.ok(st.split('\n').some((l) => l.startsWith('> ') && /no effect/.test(l)), st);
   const csv = cli(['sweep', GATEWAY, '--vary', 'traffic=1', ...NOOP, ...SHORT, '--csv']);

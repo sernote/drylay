@@ -93,7 +93,10 @@ function createInspector(ctx) {
       rows.push(['<i class="sw pre"></i>prefill', num(r.pre)], [tr('Queue', 'Очередь'), message('{0} of {1}', '{0} из {1}', num(r.queued), num(n.p.queueMax))]);
       if (r.batchQueued) rows.push([tr('Queued batch requests', 'Пакетных ждёт'), num(r.batchQueued)]);
       rows.push([tr('Slots occupied', 'Слоты заняты'), pct(Math.min(1, r.eSlot))], [tr('Prefill utilization', 'Prefill занят'), pct(Math.min(1, r.ePre))], [tr('Generation', 'Генерация'), num(r.tokRate) + tr(' tok/s', ' ток/с')],
-        [tr('Cached prompt share', 'Промпт из кэша'), pct(r.sPrompt > 1 ? r.sCached / r.sPrompt : null)], [tr('KV cache used', 'KV-память занята'), pct(n.p.cacheK > 0 ? r.kvUsed / (n.p.cacheK * 1000) : null)], [tr('Cost', 'Потрачено'), usd(r.cost)]);
+        [tr('Cached prompt share', 'Промпт из кэша'), pct(r.sPrompt > 1 ? r.sCached / r.sPrompt : null)],
+        [tr('Active KV reserved', 'Активный KV'), pct(n.p.cacheK > 0 ? Math.min(1, r.eKv) : null)],
+        [tr('Total KV with cache', 'KV с кэшем префиксов'), pct(n.p.cacheK > 0 ? r.kvUsed / (n.p.cacheK * 1000) : null)],
+        [tr('Cost', 'Потрачено'), usd(r.cost)]);
     } else if (k === 'api') rows.push([tr('In flight', 'В работе'), num(r.busy)], [tr('Generation', 'Генерация'), num(r.tokRate) + tr(' tok/s', ' ток/с')], [tr('Cached prompt share', 'Промпт из кэша'), pct(r.sPrompt > 1 ? r.sCached / r.sPrompt : null)], [tr('Cost', 'Потрачено'), usd(r.cost)]);
     else if (k === 'classifier') rows.push([tr('Resolved by classifier', 'Решил сам'), pct(r.sLook > 0 ? r.sHit / r.sLook : null)], [tr('Cost', 'Потрачено'), usd(r.cost)]);
     else if (k === 'service') { rows.push([tr('Workers busy', 'Занято потоков'), message('{0} of {1}', '{0} из {1}', num(r.busy), num(n.p.conc))], [tr('Queue', 'Очередь'), num(r.queued)]); if (n.p.costHour > 0) rows.push([tr('Cost', 'Потрачено'), usd(r.cost)]); }
@@ -126,7 +129,7 @@ function createInspector(ctx) {
     const sel = ctx.selected(), n = sel && sel.kind === 'node' && nodeById(sel.id); if (!n) return; const el = ev.target;
     // Typing in one field is one undo step: its key joins the edits until the field commits its value (change). A pick
     // in a list or a checkbox is always a step of its own: one that redraws the form may lose its control before change.
-    if (el.hasAttribute('data-name')) { session.editInputs(() => { n.name = el.value || TYPES[n.type].label; }, { key: 'name:' + n.id }); diagram.fitName(n); ctx.save(); return; }
+    if (el.hasAttribute('data-name')) { session.editInputs(() => { n.name = el.value || TYPES[n.type].label; }, { key: 'name:' + n.id, layoutOnly: true }); diagram.fitName(n); ctx.save(); return; }
     const k = el.dataset.k; if (!k) return; const f = TYPES[n.type].fields.find((x) => x.k === k), key = 'field:' + n.id + ':' + k;
     if (f.bool) { diagram.editModel(() => { n.p[k] = el.checked; }); if (TYPES[n.type].fields.some((x) => x.showIf)) render(); }   // флажок может показать или скрыть зависимые поля
     else if (f.ref !== undefined) {
