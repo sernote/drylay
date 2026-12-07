@@ -32,6 +32,7 @@ const {
 } = require('../experiments/variants.js');
 const { evaluateCase } = require('../experiments/cases.js');
 const { readCases, caseJSON } = require('../ui/case-pack.js');
+const { createCaseCatalog } = require('../ui/cases.js');
 const { loadScenario } = require('../cli.js');
 const { template, exportScenario } = require('../types.js');
 
@@ -193,6 +194,14 @@ test('case packaging rejects scenarios, traces and case directories outside the 
   const [nestedPacked] = readCases(nestedRoot);
   assert.ok(Array.isArray(nestedPacked.scenario.nodes[0].trace), 'numeric node ID receives embedded trace rows');
   assert.equal(nestedPacked.scenario.nodes[0].trace.length, 1);
+  assert.equal(createCaseCatalog([nestedPacked]).document('nested').nodes[0].trace.length, 1);
+
+  // 9. File-backed trace exceeding MAX_DOCUMENT_TRACE_ROWS is rejected at packaging time.
+  const bigTraceDoc = JSON.parse(JSON.stringify(baseDoc));
+  bigTraceDoc.nodes[0].trace = 'big.jsonl';
+  const bigTrace = makePackRoot(t, { title: 'Big trace', question: 'Q?' }, bigTraceDoc);
+  write(bigTrace.slugDir, 'big.jsonl', '{"t":0,"prompt_tokens":10,"completion_tokens":5}\n'.repeat(MAX_DOCUMENT_TRACE_ROWS + 1));
+  assert.throws(() => readCases(bigTrace.root), /exceed the limit/);
 });
 
 /* ---------- Finding 8: graph validation complexity & bounds ---------- */

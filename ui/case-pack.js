@@ -6,7 +6,7 @@
 // directory stays the only source; nothing here is written to disk.
 const fs = require('node:fs');
 const path = require('node:path');
-const { inspectDocument, userInputErrors, EVENTS, MAX_DOCUMENT_EVENTS } = require('../scenario/document.js');
+const { inspectDocument, userInputErrors, EVENTS, MAX_DOCUMENT_EVENTS, MAX_DOCUMENT_TRACE_ROWS } = require('../scenario/document.js');
 const { parseTrace, alignTraceClock } = require('../scenario/trace.js');
 const { registry } = require('../nodes/index.js');
 const { parseDuration, plan } = require('../experiments/run.js');
@@ -46,17 +46,22 @@ function scenarioDocument(caseRoot, name, from) {
   const { graph, diagnostics } = inspectDocument(raw, registry);
   if (userInputErrors(diagnostics).length) fail(file, 'has node types this build does not include.');
   const rows = new Map();
+  let totalTraceRows = 0;
+  for (const n of graph.nodes) if (Array.isArray(n.trace)) totalTraceRows += n.trace.length;
   for (const n of graph.nodes) {
     if (typeof n.trace !== 'string') continue;
     n.traceFile = n.trace;
     const tracePath = caseInput(caseRoot, path.dirname(file), n.traceFile, file);
     n.trace = parseTrace(fs.readFileSync(tracePath, 'utf8'), n.traceFile).rows;
+    totalTraceRows += n.trace.length;
+    if (totalTraceRows > MAX_DOCUMENT_TRACE_ROWS) fail(file, `embedded traffic traces exceed the limit (${MAX_DOCUMENT_TRACE_ROWS} rows).`);
   }
   alignTraceClock(graph);
   for (const n of graph.nodes) if (n.traceFile) rows.set(n.id, n.trace);
   // The document as written, each file path replaced by its rows: a scenario with embedded rows keeps their time.
   const doc = JSON.parse(JSON.stringify(raw));
   for (const node of doc.nodes) if (node && rows.has(String(node.id))) node.trace = rows.get(String(node.id));
+  inspectDocument(doc, registry);
   return { doc, graph };
 }
 
