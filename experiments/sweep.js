@@ -27,7 +27,7 @@ function sweep(base, variations, o, conditions, bestKey, better = getMetric(best
   const rows = combinations(variations).map((c) => {
     const g = cloneGraph(base); c.forEach((v, i) => applySet(g, variations[i].lhs + '=' + v));
     const r = runSeeds(g, o), all = r.runs.map((x) => violations(conditions, x.s)), i = all.findIndex((v) => v.length), bad = i < 0 ? [] : all[i];
-    return { values: c, duration: r.duration, warmup: r.warmup, mean: r.mean, min: r.min, max: r.max, needAtLeast: r.needAtLeast, slo: conditions.length ? !bad.length : null, violations: bad, violationSeed: i < 0 ? null : o.seed + i, lowered: !!g.lowered };
+    return { values: c, duration: r.duration, warmup: r.warmup, mean: r.mean, min: r.min, max: r.max, needAtLeast: r.needAtLeast, kvUnfit: r.kvUnfit, slo: conditions.length ? !bad.length : null, violations: bad, violationSeed: i < 0 ? null : o.seed + i, lowered: !!g.lowered };
   });
   const pool = rows.filter((r) => r.slo !== false && r.mean[bestKey] != null), low = better !== 'high';
   const best = pool.length ? pool.reduce((a, b) => ((low ? b.mean[bestKey] < a.mean[bestKey] : b.mean[bestKey] > a.mean[bestKey]) ? b : a)) : null;

@@ -93,11 +93,12 @@ function drop(state, i) {
   return j;
 }
 
-// A request arrives: if it cannot fit even in an empty KV pool, reject with kv_oom without counting it as shed load.
+// A request arrives: if it cannot fit even in an empty KV pool, reject with kv_oom without counting it as shed load;
+// nKvOom counts these rejections for the node's report.
 // Otherwise take a slot + KV reservation or wait in queue. Nothing is admitted while the model loads.
 function enqueue(ctx, node, state, req, fin) {
   const p = node.p, kvCap = p.cacheK * 1000;
-  if (kvCap > 0 && req.prompt + req.out > kvCap) { fin(false, 'kv_oom'); return; }
+  if (kvCap > 0 && req.prompt + req.out > kvCap) { state.nKvOom = (state.nKvOom || 0) + 1; fin(false, 'kv_oom'); return; }
   const job = { req, fin, pre: 0, dec: 0, n: 0, pk: null, plen: 0, kvOwn: 0, msPerTokenBase: null, msPerTokenOffset: 0, paused0: null, b: !!req.batch };
   if (job.b) {
     if (state.loadingUntil <= ctx.now() && !state.bq.length && canBatch(node, state) && canFitKv(state, req, kvCap)) admit(state, job, kvCap);
@@ -201,7 +202,7 @@ function step(ctx, node, state, dt) {
   while (a.length < p.maxSeqs && state.queue.length) {
     const j = state.queue[0];
     if (j.req.dead) { state.queue.shift(); state.nShed++; j.fin(false, 'timeout'); continue; }
-    if (cap > 0 && j.req.prompt + j.req.out > cap) { state.queue.shift(); j.fin(false, 'kv_oom'); continue; }
+    if (cap > 0 && j.req.prompt + j.req.out > cap) { state.queue.shift(); state.nKvOom = (state.nKvOom || 0) + 1; j.fin(false, 'kv_oom'); continue; }
     if (!canFitKv(state, j.req, cap)) break;
     state.queue.shift();
     admit(state, j, cap);
@@ -209,7 +210,7 @@ function step(ctx, node, state, dt) {
   while (state.bq.length && canBatch(node, state)) {
     const j = state.bq[0];
     if (j.req.dead) { state.bq.shift(); state.nShed++; j.fin(false, 'timeout'); continue; }
-    if (cap > 0 && j.req.prompt + j.req.out > cap) { state.bq.shift(); j.fin(false, 'kv_oom'); continue; }
+    if (cap > 0 && j.req.prompt + j.req.out > cap) { state.bq.shift(); state.nKvOom = (state.nKvOom || 0) + 1; j.fin(false, 'kv_oom'); continue; }
     if (!canFitKv(state, j.req, cap)) break;
     state.bq.shift();
     admit(state, j, cap);

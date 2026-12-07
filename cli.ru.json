@@ -605,5 +605,6 @@
   "removes the timestamp that bust added": "убирает метку времени, которую добавил bust",
   "adds 20,000 shared tokens to every prompt of the client, as if every scenario were pasted into it": "добавляет к каждому промпту клиента 20 000 общих токенов, как будто в промпт вставили все сценарии",
   "removes the tokens that bloat added": "убирает токены, которые добавил bloat",
-  "any node": "любой узел"
+  "any node": "любой узел",
+  "Requests whose prompt and answer exceed one node's KV cache (cacheK) fail with kv_oom. Adding or removing nodes will not make them fit: increase cacheK or shorten prompts.": "Запросы, у которых промпт и ответ вместе больше KV-памяти одной ноды (cacheK), завершаются ошибкой kv_oom. Число нод тут не поможет: увеличьте cacheK или сократите промпты."
 }

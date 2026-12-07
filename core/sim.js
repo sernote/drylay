@@ -119,7 +119,7 @@ class Simulator {
         nCalls: 0, tIn: 0, tCached: 0, tOut: 0, nIn: 0, nErr: 0, ti: 0,
         spikeUntil: 0, bust: false, bloat: false,
         cHit: 0, cLook: 0, sHit: 0, sLook: 0,
-        hop: 0, nShed: 0, gen: [],         // hop — срочные запросы в сетевом переходе к узлу; nShed — отказы LLM из-за мест и таймауты в её очереди; gen — вызовы API в работе
+        hop: 0, nShed: 0, nKvOom: 0, gen: [],   // hop — срочные запросы в сетевом переходе к узлу; nShed — отказы LLM из-за мест и таймауты в её очереди; nKvOom — запросы больше всего KV-пула; gen — вызовы API в работе
       };
       this.rt.set(id, r);
     }
@@ -320,9 +320,15 @@ class Simulator {
     const srt = (res) => (full === false ? [] : res.a.slice().sort((a, b) => a - b)), tt = srt(this.resT), ee = srt(this.resE), pp = srt(this.resP);
     const done = tot.ok + tot.fail, perHour = hours > 0 ? cost / hours : null;
     const peak = this.peak ? this.peak.v : util, thr = Math.max(1, threshold || 75) / 100;
+    // Requests larger than one node's whole KV pool (kv_oom) fail on any number of nodes and never load the pool. When
+    // nothing succeeds or they exceed 0.5 % of arrivals (kvUnfit), KV memory holds the pool back and the load says
+    // nothing about the nodes needed: no number when nothing succeeds or the peak stays under 5 %, else a lower bound.
+    // kvUnfit appears in the summary only when true, so the output of every other run keeps its shape.
+    const kvOom = tot.errs.kv_oom || 0, kvUnfit = kvOom > 0 && (tot.ok === 0 || kvOom > 0.005 * tot.arr);
+    const bind = kvUnfit && poolBind != null && !(util >= 0.95) ? 'kv' : poolBind;
     // пул упёрся в потолок: загрузка не выше 100 %, а лишний спрос ушёл в отказы и таймауты. Тогда из загрузки видна только нижняя граница
-    const nodes = nLlm && peak != null ? Math.max(1, Math.ceil(nLlm * Math.min(1, peak) / thr - 1e-6)) : null;
-    const capped = nodes != null && (peak >= 0.95 || shed > 0.005 * tot.arr);
+    const nodes = nLlm && peak != null && !(kvUnfit && (tot.ok === 0 || peak < 0.05)) ? Math.max(1, Math.ceil(nLlm * Math.min(1, peak) / thr - 1e-6)) : null;
+    const capped = nodes != null && (peak >= 0.95 || shed > 0.005 * tot.arr || kvUnfit);
     // с какой загрузки свой пул дешевле API: оценка по пулу в среднем, не по отдельной ноде.
     // Вызов через API — те же токены, что прошли через свои ноды, с той же долей из кэша по ценам первого API на схеме
     let even = null;
@@ -338,8 +344,8 @@ class Simulator {
       ttft50: quantile(tt, 0.5), ttft95: quantile(tt, 0.95), e2e50: quantile(ee, 0.5), e2e95: quantile(ee, 0.95),
       tpot50: quantile(pp, 0.5), tpot95: quantile(pp, 0.95),   // мс на токен: среднее по ответу, перцентиль по запросам
       tokPerSec: T > 0 ? allOut / T : null, errs: { ...tot.errs },
-      util, bind: poolBind, peak, peakBy: this.peak ? this.peak.by : null,
-      nLlm, need: nodes, needAtLeast: capped, shed,
+      util, bind, peak, peakBy: this.peak ? this.peak.by : null,
+      nLlm, need: nodes, needAtLeast: capped, shed, ...(kvUnfit ? { kvUnfit } : {}),
       hit: allIn + allCached > 0 ? allCached / (allIn + allCached) : null, tokOut: allOut,
       nOwn, ownIdleDay: ownIdle * 24, even,
       bArr: tot.bArr, bOk: tot.bOk, bFail: tot.bFail, bWait: tot.bOk ? tot.bWait / tot.bOk : null,
@@ -350,7 +356,7 @@ class Simulator {
     this.t0 = this.t;
     this.tot = { arr: 0, ok: 0, fail: 0, bArr: 0, bOk: 0, bFail: 0, bWait: 0, errs: {} };
     this.resT = { a: [], n: 0 }; this.resE = { a: [], n: 0 }; this.resP = { a: [], n: 0 }; this.ring = []; this.peak = null;
-    for (const r of this.rt.values()) { r.cost = r.paidT = r.slotT = r.preT = r.kvT = r.nCalls = r.tIn = r.tCached = r.tOut = r.nIn = r.nErr = r.nShed = 0; r.busyAt = this.t; }
+    for (const r of this.rt.values()) { r.cost = r.paidT = r.slotT = r.preT = r.kvT = r.nCalls = r.tIn = r.tCached = r.tOut = r.nIn = r.nErr = r.nShed = r.nKvOom = 0; r.busyAt = this.t; }
   }
   nodeReport() {                           // итоги прогона по каждому узлу
     const T = Math.max(1e-9, this.t - this.t0);

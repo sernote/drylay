@@ -100,7 +100,12 @@ function createResults(ctx) {
       [tr('TPOT p50 / p95, ms/token', 'TPOT p50 / p95, мс на токен'), ms('tpot50') + ' / ' + ms('tpot95')],
     ]));
     let need = '';
-    if (started && s.need != null) {
+    if (started && s.kvUnfit) {
+      need = tr(
+        'Requests whose prompt and answer exceed one node\'s KV cache (<code>cacheK</code>) fail with <code>kv_oom</code>. Adding or removing nodes will not make them fit: increase <code>cacheK</code> or shorten prompts.',
+        'Запросы, у которых промпт и ответ вместе больше KV-памяти одной ноды (<code>cacheK</code>), завершаются ошибкой <code>kv_oom</code>. Число нод тут не поможет: увеличьте <code>cacheK</code> или сократите промпты.'
+      );
+    } else if (started && s.need != null) {
       if (s.needAtLeast) {
         need = message('The pool reached capacity at {0} peak utilization', 'Пул упёрся в потолок: загрузка в пике {0}', metricPct('peak', s.peak));
         if (s.shed) need += tr(', with requests rejected or timing out in node queues', ', ноды отказывали в месте или запросы истекали в их очереди');
