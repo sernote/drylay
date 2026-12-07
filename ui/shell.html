@@ -116,13 +116,13 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
   <div class="kpis">
     <div class="kpi basis b-assumed"><b id="k-basis" data-ru="условно">Assumed</b><span data-ru="Основание чисел">Evidence</span></div>
     <div class="kpi"><b id="k-rps">—</b><span data-ru="Вход, rps">Incoming req/s</span></div>
-    <div class="kpi"><b id="k-ok">—</b><span data-ru="Успешных">Success rate</span></div>
+    <div class="kpi"><b id="k-ok">—</b><span data-ru="Успешных, 10 с">Success rate (10 s)</span></div>
     <div class="kpi errs"><b id="k-err">—</b><span data-ru="Ошибки за 10 с">Errors in 10 s</span></div>
-    <div class="kpi"><b id="k-ttft">—</b><span data-ru="TTFT p50 / p95, с">TTFT p50 / p95, s</span></div>
-    <div class="kpi"><b id="k-e2e">—</b><span data-ru="Полный ответ p95, с">End-to-end p95, s</span></div>
-    <div class="kpi" title="Run cost divided by successful completions during the same period" data-ru-title="Расходы за прогон, делённые на успешные завершения за то же время"><b id="k-cost">—</b><span data-ru="$ за успешный запрос">$ per successful request</span></div>
-    <div class="kpi"><b id="k-util">—</b><span data-ru="Загрузка LLM">LLM utilization</span></div>
-    <div class="kpi"><b id="k-hit">—</b><span data-ru="Промпт из кэша">Cached prompt tokens</span></div>
+    <div class="kpi"><b id="k-ttft">—</b><span data-ru="TTFT p50 / p95, с (10 с)">TTFT p50 / p95, s (10 s)</span></div>
+    <div class="kpi"><b id="k-e2e">—</b><span data-ru="Полный ответ p95, с (10 с)">End-to-end p95, s (10 s)</span></div>
+    <div class="kpi" title="Run cost divided by successful completions during the same period" data-ru-title="Расходы за прогон, делённые на успешные завершения за то же время"><b id="k-cost">—</b><span data-ru="$ за успешный (прогон)">$ per successful req (run)</span></div>
+    <div class="kpi"><b id="k-util">—</b><span data-ru="Загрузка LLM (прогон)">LLM utilization (run)</span></div>
+    <div class="kpi"><b id="k-hit">—</b><span data-ru="Промпт из кэша, 10 с">Cached prompt (10 s)</span></div>
     <div class="kpi"><b id="k-tok">—</b><span data-ru="Генерация, ток/с">Output tokens/s</span></div>
   </div>
   <div class="chartbox"><canvas id="chart"></canvas><span id="ch-label">TTFT p95</span></div>

@@ -239,6 +239,7 @@ table.keys td:first-child { font: 500 13px ui-monospace, Menlo, Consolas, monosp
 .kv dt { white-space: normal; }
 .note { margin: 6px 0 0; font-size: 12.5px; line-height: 1.4; color: var(--ink-2); }
 .note:empty { display: none; }
+.basis-scope { padding-left: 8px; border-left: 2px solid var(--ok); color: var(--ink); }
 .case-card .variants { display: flex; flex-wrap: wrap; gap: 6px 10px; margin: 8px 0; }
 .case-card .variants a, .case-card .variants span { padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; text-decoration: none; font-size: 13px; }
 .case-card .variants a { color: var(--ink); background: var(--card); }

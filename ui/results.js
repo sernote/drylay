@@ -28,7 +28,9 @@ function createResults(ctx) {
   const $ = (s) => document.querySelector(s);
 
   function renderStand() {
-    $('#insp').innerHTML = `<h2>${tr('Run summary', 'Стенд')}<button class="x" data-act="close" aria-label="${tr('Close', 'Закрыть')}">×</button></h2>${ctx.caseCard()}
+    const G = session.graph;
+    const scope = G.basis === 'validated' && G.basisNote ? `<p class="note basis-scope">${esc(G.basisNote)}</p>` : '';
+    $('#insp').innerHTML = `<h2>${tr('Run summary', 'Стенд')}<button class="x" data-act="close" aria-label="${tr('Close', 'Закрыть')}">×</button></h2>${ctx.caseCard()}${scope}
     <h3>${tr('Run cost', 'Деньги за прогон')}</h3><dl class="kv" id="st-money"></dl><p class="note" id="st-perreq"></p><p class="note" id="st-even"></p>
     <h3>${tr('LLM capacity', 'Мощность LLM')}</h3><dl class="kv" id="st-cap"></dl><dl class="kv" id="st-tpot"></dl><p class="note" id="st-need"></p>
     <div class="fields"><label class="fld numf"><span>${tr('Target peak utilization, %', 'Порог закупки, % загрузки в пике')}</span><input type="number" inputmode="decimal" id="cfg-thr" min="10" max="100" value="${session.graph.cfg.thr}"></label></div>
@@ -48,6 +50,8 @@ function createResults(ctx) {
     if (!$('#st-money')) return;
     const now = performance.now(); if (!force && now - standT < 700) return; standT = now;
     const sim = session.sim, G = session.graph, s = sim.summary(G.cfg.thr, true), started = sim.t > 0;
+    const scopeEl = $('#insp .basis-scope');
+    if (scopeEl && (G.basis !== 'validated' || !G.basisNote)) scopeEl.remove();
     const kv = (rows) => rows.map((x) => `<dt>${x[0]}</dt><dd>${x[1]}</dd>`).join('');
     const idle = `<div class="idle">${tr('Click Run or fast-forward to see results.', 'Нажмите «Пуск» или запустите быстрый прогон.')}</div>`;
     const warming = started && session.running && s.T < 25 && s.ok < 20;
