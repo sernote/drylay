@@ -18,15 +18,17 @@ function template(name, dir) {
   };
   const link = (a, b) => E.push({ id: 'e' + (E.length + 1), from: a, to: b });
   if (name === 'platform') {
-    const n1 = add('source', typeText('Product apps', 'Продуктовые сервисы'), 0, 0.4, { rps: 8, prompt: 3000, sharedPct: 65, prefixes: 5, out: 250 });
-    const n2 = add('source', typeText('Assistant', 'Ассистент'), 0, 1.9, { rps: 1.2, prompt: 2500, sharedPct: 70, prefixes: 4, out: 300, timeout: 120 });
+    // Two nodes at about 70 % peak with a slower external API for overflow: taking a node down sends traffic to the
+    // API and makes both latency and spending worse, the first thing a new visitor tries.
+    const n1 = add('source', typeText('Product apps', 'Продуктовые сервисы'), 0, 0.4, { rps: 5, prompt: 3000, sharedPct: 65, prefixes: 5, out: 250 });
+    const n2 = add('source', typeText('Assistant', 'Ассистент'), 0, 1.9, { rps: 0.2, prompt: 2500, sharedPct: 70, prefixes: 4, out: 300, timeout: 120 });
     const n3 = add('gateway', typeText('LLM gateway', 'LLM-шлюз'), 2, 0.8, { limit: 25 });
     const n4 = add('agent', typeText('Agent', 'Агент'), 1, 1.9, { steps: 3 });
     const n5 = add('tools', typeText('Tools', 'Инструменты'), 2, 2.5);
     const n6 = add('router', typeText('Router', 'Роутер'), 3, 1.1, { strategy: 'affinity', failover: true, burst: true });
     const n7 = add('llm', 'LLM-1', 4, 0);
     const n8 = add('llm', 'LLM-2', 4, 1.1);
-    const n9 = add('api', typeText('External API', 'Внешний API'), 4, 2.2);
+    const n9 = add('api', typeText('External API', 'Внешний API'), 4, 2.2, { ttftMs: 1200, tps: 45 });
     link(n1, n3); link(n3, n6); link(n2, n4); link(n4, n3); link(n4, n5);
     link(n6, n7); link(n6, n8); link(n6, n9);
   } else if (name === 'gateway') {
