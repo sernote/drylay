@@ -466,15 +466,18 @@ function cmdSweep(pos, opt) {
   const warn = unique(loaded, check.warnings());
   const res = local(() => X.sweep.sweep(base, vary, o, slo, bestKey, better)), best = res.best;
   const judged = { ...base, lowered: base.lowered || res.rows.some((r) => r.lowered) };   // the basis of every row
+  // Without a condition the cheapest row may be an overloaded one that drops requests: say so next to the pick
+  const dropped = !slo.length && best && best.mean.okShare != null && best.mean.okShare < 0.99
+    ? msg("Warning: this variant completes only {0} % of requests. Add --slo \"okShare>=99\" to exclude overloaded variants.", fmt('okShare', best.mean.okShare)) : null;
   const rows = res.rows.map((r) => ({ values: r.values, mean: r.mean, min: r.min, max: r.max, needAtLeast: r.needAtLeast, ...(r.kvUnfit ? { kvUnfit: true } : {}), slo: r.slo, violations: violationTexts(r.violations).map((t) => msg("Seed {0}: {1}", r.violationSeed, t)) }));
-  if (opt.json) return JSON.stringify({ command: 'sweep', scenario: pos[0], basis: basisOf(judged), vary, seeds: o.seeds, rows, best: best ? best.values : null, bestBy: bestKey, ...(warn.length ? { warnings: warn } : {}) }, null, 1);
+  if (opt.json) return JSON.stringify({ command: 'sweep', scenario: pos[0], basis: basisOf(judged), vary, seeds: o.seeds, rows, best: best ? best.values : null, bestBy: bestKey, ...(warn.length || dropped ? { warnings: dropped ? warn.concat(dropped) : warn } : {}) }, null, 1);
   const hd = vary.map((v) => v.lhs).concat(keys.map((k) => M[k][0]), slo.length ? ['SLO'] : []);
   const body = rows.map((r) => r.values.concat(keys.map((k) => fmtR(r, k, r.mean[k])), slo.length ? [r.slo ? msg("yes") : msg("no")] : []));
   if (opt.csv) {
     // For a spreadsheet: need as the raw mean, and whether it is only a lower bound in a last column of its own
     const need = keys.includes('need'), cells = (r) => r.values.concat(keys.map((k) => (k === 'need' ? (r.mean.need == null ? '' : String(r.mean.need)) : fmtR(r, k, r.mean[k]))),
       slo.length ? [r.slo ? msg("yes") : msg("no")] : [], need ? [r.needAtLeast ? 'true' : 'false'] : []);
-    for (const w of warn) console.error(w);
+    for (const w of dropped ? warn.concat(dropped) : warn) console.error(w);
     return [hd.concat(need ? ['need_lower_bound'] : []), ...rows.map(cells)].map(csvLine).join('\n');
   }
   const failing = rows.filter((r) => r.violations.length).map((r) => `- ${vary.map((v, i) => v.lhs + '=' + r.values[i]).join(', ')} — ${r.violations.join('; ')}`);
@@ -482,7 +485,7 @@ function cmdSweep(pos, opt) {
     ...(failing.length ? [...failing, ''] : []),
     ...(keys.includes('need') && rows.some((r) => r.needAtLeast) ? [msg("A ≥ in the node count column marks a saturated pool. It gives a lower bound. Use capacity --find nodes for SLO-based sizing."), ''] : []),
     ...(rows.some((r) => r.kvUnfit) ? [kvNote(), ''] : []),
-    best ? msg("Best by {0}{1}: {2}.", M[bestKey][0], slo.length ? msg(" among variants meeting the SLO") : '', vary.map((v, i) => v.lhs + '=' + best.values[i]).join(', ')) : msg("No variant meets the SLO.")].join('\n');
+    best ? msg("Best by {0}{1}: {2}.", M[bestKey][0], slo.length ? msg(" among variants meeting the SLO") : '', vary.map((v, i) => v.lhs + '=' + best.values[i]).join(', ')) : msg("No variant meets the SLO."), ...(dropped ? [dropped] : [])].join('\n');
 }
 
 function cmdCapacity(pos, opt, agent) {
