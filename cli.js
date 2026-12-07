@@ -21,7 +21,7 @@ const T = require('./types.js');
 const R = require('./replicas.js');
 const { METRICS, getMetric, toDisplay } = require('./metrics/catalog.js');
 const V = require('./experiments/variants.js');
-const { parseDuration, plan, runSeeds, violations, aggregate } = require('./experiments/run.js');
+const { SOURCE_KEYS, parseDuration, plan, runSeeds, resolveSlo, metricValue, violations, aggregate } = require('./experiments/run.js');
 const X = { compare: require('./experiments/compare.js'), sweep: require('./experiments/sweep.js'), capacity: require('./experiments/capacity.js') };
 const { linfit, fitNode } = require('./evidence/calibration.js');
 const { isGuideReport } = require('./evidence/guidellm.js');
@@ -142,6 +142,8 @@ const INPUT = {
   vllm_empty: () => msg("No supported vLLM measurements in this window."),
   vllm_duration: (d) => msg("The requested duration must match the vLLM window of {0} seconds.", d.series),
   vllm_cache: () => msg("Cache measurements need both prefix cache counters, with hits at most equal to queries."),
+  unknown_source: (d) => (d.available.length ? msg("Unknown source \"{0}\" in --slo. Available sources: {1}", d.source, nameList(d.available)) : msg("Unknown source \"{0}\" in --slo: the scenario has no sources.", d.source)),
+  ambiguous_source: (d) => msg("More than one source is named \"{0}\"; use its node ID in --slo instead ({1}).", d.source, d.ids.join(', ')),
   no_known_metrics: () => msg("The observations contain no known metrics. Supported: {0}", KEYS.join(', ')),
 };
 // Ошибка входа из операции становится ошибкой CLI с прежним текстом; ошибки окон реплик уже написаны на языке вывода.
@@ -323,13 +325,22 @@ const head = (file, r, o) => msg("Measurement duration {0} s", r.duration) + (r.
 function parseSlo(s) {
   if (!s) return [];
   return s.split(',').map((x) => {
-    const m = /^\s*(\w+)\s*(<=|>=|<|>)\s*([\d.]+)\s*%?\s*$/.exec(x); if (!m || !getMetric(m[1])?.slo) die(msg("Invalid condition \"{0}\". Example: --slo \"ttft95<=1.5,okShare>=99.5\". Metrics: {1}", x, KEYS.join(', ')), { code: 'invalid_condition', field: '--slo' });
+    const m = /^\s*(?:source:(.+?)\.)?(\w+)\s*(<=|>=|<|>)\s*([\d.]+)\s*%?\s*$/.exec(x);
+    const src = m && m[1] != null ? m[1].trim() : null;
+    if (!m || (m[1] != null && !src)) die(msg("Invalid condition \"{0}\". Example: --slo \"ttft95<=1.5,okShare>=99.5\". Metrics: {1}", x, KEYS.join(', ')), { code: 'invalid_condition', field: '--slo' });
+    if (src != null) {
+      if (!SOURCE_KEYS.includes(m[2])) die(msg("Invalid condition \"{0}\". Source conditions support: {1}.", x, SOURCE_KEYS.join(', ')), { code: 'invalid_condition', field: '--slo' });
+      const v = +m[4]; return { source: src, k: m[2], op: m[3], v: Number.isFinite(v) ? fromUser(m[2], v) : v };
+    }
+    if (!getMetric(m[2])?.slo) die(msg("Invalid condition \"{0}\". Example: --slo \"ttft95<=1.5,okShare>=99.5\". Metrics: {1}", x, KEYS.join(', ')), { code: 'invalid_condition', field: '--slo' });
     // Как в v0.1: «..» или «1.2.3» дают NaN — условие не выполняется, порог печатается прочерком; слишком длинное число — Infinity
-    const v = +m[3]; return { k: m[1], op: m[2], v: Number.isFinite(v) ? fromUser(m[1], v) : v };
+    const v = +m[4]; return { k: m[2], op: m[3], v: Number.isFinite(v) ? fromUser(m[2], v) : v };
   });
 }
 // Нарушение условия из операции → строка отчёта
-const violationText = (x) => msg("{0}: {1} (requires {2} {3})", M[x.k][0], fmt(x.k, x.value), x.op, fmt(x.k, x.v));
+const violationText = (x) => (x.source
+  ? msg("{0} ({1}): {2} (requires {3} {4})", M[x.k][0], x.source, fmt(x.k, x.value), x.op, fmt(x.k, x.v))
+  : msg("{0}: {1} (requires {2} {3})", M[x.k][0], fmt(x.k, x.value), x.op, fmt(x.k, x.v)));
 const violationTexts = (list) => list.map(violationText);
 
 /* ---------- ответ agent-v1 ---------- */
@@ -343,7 +354,45 @@ const metricTable = (keys, r) => Object.fromEntries(keys.map((k) => [k, { unit: 
 const windowOf = (r) => ({ duration: r.duration, warmup: r.warmup, unit: 's' });
 const planned = (r) => ({ duration: r.duration, warmup: r.warmup });
 const seedsOf = (o) => ({ first: o.seed, count: o.seeds });
-const conditionOf = (c) => ({ metric: c.k, op: c.op, threshold: c.v, unit: unitOf(c.k) });
+const conditionOf = (c) => ({ ...(c.source || c.sourceName ? { source: c.sourceName || c.source } : {}), ...(c.src != null ? { sourceId: c.src } : {}), metric: c.k, op: c.op, threshold: c.v, unit: unitOf(c.k) });
+const sourcesOf = (g) => g.nodes.filter((n) => kindOf(n.type) === 'source');
+const multiSource = (g) => sourcesOf(g).length >= 2;
+const summaryOut = (s, g) => { if (!s || multiSource(g)) return s; const { bySource: _, ...rest } = s; return rest; };
+function bySourceDoc(g, r) {
+  if (!multiSource(g) || !r || !r.bySource) return null;
+  const out = {};
+  for (const n of sourcesOf(g)) {
+    const s = r.bySource[n.id]; if (!s) continue;
+    out[n.id] = { id: n.id, name: n.name, klass: n.p.klass, mean: s.mean, min: s.min, max: s.max, errs: s.errs };
+  }
+  return out;
+}
+function agentBySource(g, r) {
+  if (!multiSource(g) || !r || !r.bySource) return null;
+  const out = {};
+  for (const n of sourcesOf(g)) {
+    const s = r.bySource[n.id]; if (!s) continue;
+    out[n.id] = {
+      id: n.id, name: n.name, klass: n.p.klass, metrics: metricTable(SOURCE_KEYS, s),
+      cost: { unit: 'USD', mean: orNull(s.mean.cost), min: orNull(s.min.cost), max: orNull(s.max.cost) },
+      ok: orNull(s.mean.ok), fail: orNull(s.mean.fail), errors: s.errs,
+    };
+  }
+  return out;
+}
+const fmtUsd = (v) => (v == null ? '—' : fixed(v, 4));
+const mdCell = (s) => String(s).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+function byClientTable(g, r) {
+  const srcs = sourcesOf(g);
+  if (srcs.length < 2 || !r || !r.bySource) return [];
+  return [msg("## By client"), '', table(
+    [msg("Client"), msg("Requests"), msg("Successful, %"), msg("TTFT p95, s"), msg("E2E p95, s"), msg("Spend, $"), msg("$/task")],
+    srcs.map((n) => {
+      const m = (r.bySource[n.id] && r.bySource[n.id].mean) || {};
+      return [mdCell(n.name), fmt('arr', m.arr), fmt('okShare', m.okShare), fmt('ttft95', m.ttft95), fmt('e2e95', m.e2e95), fmtUsd(m.cost), fmt('perReq', m.perReq)];
+    }),
+  )];
+}
 
 // Validated evidence holds for the scenario as measured: a failure injected with --event takes the run out of it
 const withEvents = (g, events) => { if (events.length && g.basis === 'validated') g.lowered = true; return g; };
@@ -357,16 +406,18 @@ function cmdRun(pos, opt, agent) {
   const { g: g0, warn } = loadMeasured(pos[0]), o = common(opt), g = withEvents(withSets(g0, opt.set), o.events);
   warn.push(...inspectEvents([g], o.events), ...standbyProblems(g).map((x) => x.message));
   const r = runSeeds(g, o), nodes = nodeMeans(r.runs), standby = standbyMeans(r.runs), even = evenMeans(r.runs);
-  const doc = () => ({ command: 'run', scenario: pos[0], set: opt.set || [], duration: r.duration, warmup: r.warmup, seeds: o.seeds, basis: basisOf(g), warnings: warn, needAtLeast: r.needAtLeast, ...(r.kvUnfit ? { kvUnfit: true } : {}), mean: r.mean, min: r.min, max: r.max, errors: r.errs, nodes, ...(standby ? { standby } : {}), runs: r.runs.map((x) => x.s) });
+  const bySrc = bySourceDoc(g, r), agentBySrc = agentBySource(g, r), runs = r.runs.map((x) => summaryOut(x.s, g));
+  const doc = () => ({ command: 'run', scenario: pos[0], set: opt.set || [], duration: r.duration, warmup: r.warmup, seeds: o.seeds, basis: basisOf(g), warnings: warn, needAtLeast: r.needAtLeast, ...(r.kvUnfit ? { kvUnfit: true } : {}), mean: r.mean, min: r.min, max: r.max, errors: r.errs, ...(bySrc ? { bySource: bySrc } : {}), nodes, ...(standby ? { standby } : {}), runs });
   if (agent) return { status: 'ok', basis: basisOf(g), warnings: warn, detail: doc(),
     result: { window: windowOf(r), seeds: seedsOf(o), metrics: metricTable(KEYS, r), needAtLeast: r.needAtLeast, errors: r.errs,
-      nodes: nodes.map((n) => ({ id: n.id, name: n.name, type: n.type, load: orNull(n.load), bind: orNull(n.bind) })), even },
+      nodes: nodes.map((n) => ({ id: n.id, name: n.name, type: n.type, load: orNull(n.load), bind: orNull(n.bind) })), even, ...(agentBySrc ? { bySource: agentBySrc } : {}) },
     recipe: { seed: o.seed, seeds: o.seeds, windows: { run: planned(r) }, scenarios: { run: path.resolve(pos[0]) }, overrides: { run: opt.set || [] }, events: { run: o.events }, metrics: KEYS } };
   if (opt.json) return JSON.stringify(doc(), null, 1);
   const keys = KEYS.filter((k) => r.mean[k] != null && !((k === 'bOk' || k === 'bFail') && !r.runs[0].s.bArr));
   const pc = (v) => (v == null ? '—' : (v * 100).toFixed(1));
   return [msg("# Run: {0}", pos[0]), '', basisLine(g), head(pos[0], r, o) + (opt.set ? msg(" Overrides: ") + opt.set.join('; ') + '.' : ''), ...warn.map((w) => '> ' + w), '',
     table([msg("Metric"), msg("Mean"), msg("Min"), msg("Max")], keys.map((k) => [M[k][0], fmtR(r, k, r.mean[k]), fmtR(r, k, r.min[k]), fmtR(r, k, r.max[k])])), '', ...(keys.includes('perReq') ? [`${quote(M.perReq[0])} — ${NOTE.perReq}.`, ''] : []), ...(r.needAtLeast || r.kvUnfit ? [sizeNote(r, pos[0], opt.set), ''] : []), ...(even ? [evenLine(even), ''] : []), errLine(r.errs), '',
+    ...byClientTable(g, r), ...(bySrc ? [''] : []),
     table([msg("Node"), msg("Type"), msg("Input, rps"), msg("Errors, %"), msg("Utilization, %"), msg("Bottleneck"), msg("From cache, %"), msg("Awake, %"), msg("$ per run")],
       nodes.map((n) => [n.name, n.type, n.rps.toFixed(2), pc(n.errShare), pc(n.load), n.bind ? (n.bind === 'kv' ? msg("KV cache") : n.bind === 'pre' ? 'prefill' : msg("slots")) : '—', pc(n.hit), n.awake != null && n.awake < 0.9995 ? pc(n.awake) : '—', n.cost ? n.cost.toFixed(4) : '—'])),
     ...(standby ? ['', ...standbyTable(standby)] : []),
@@ -395,7 +446,9 @@ function cmdCompare(pos, opt, agent) {
   const gA = withEvents(withSets(A0.g, opt.set), o.events), gB = withEvents(withSets(B0.g, setsB, () => { try { V.withSets(B0.g, opt.set); return '--set-b'; } catch (e) { return '--set'; } }), o.events);
   const sideless = (e, lacking) => { const [no, yes] = lacking[0] === 0 ? ['A', 'B'] : ['B', 'A']; return msg("Variant {0} has no node \"{1}\", so the event at {2} s applies only to variant {3}.", no, e.node, e.t, yes); };
   const evWarn = unique(A0.warn, B0.warn, inspectEvents([gA, gB], o.events, { partial: sideless }));
-  const slo = parseSlo(opt.slo), res = X.compare.compare(gA, gB, o, slo), { a, b } = res;
+  const rawSlo = parseSlo(opt.slo);
+  const slo = local(() => resolveSlo(rawSlo, gA), '--slo'); local(() => resolveSlo(rawSlo, gB), '--slo');
+  const res = local(() => X.compare.compare(gA, gB, o, rawSlo), '--slo'), { a, b } = res;
   for (const e of o.events) {
     const inA = e.t < a.duration, inB = e.t < b.duration;
     if (inA && !inB) evWarn.push(msg("Event at {0} s falls after variant B ends ({1} s) and only runs in A.", e.t, b.duration));
@@ -412,13 +465,29 @@ function cmdCompare(pos, opt, agent) {
   const sloA = res.slo ? violationTexts(res.slo.a) : [], sloB = res.slo ? violationTexts(res.slo.b) : [];
   const basis = basisOf(gB) === basisOf(gA) ? basisOf(gA) : 'assumed';
   const ownWindows = a.duration !== b.duration || a.warmup !== b.warmup;   // no --duration and B planned to another window
-  const doc = () => ({ command: 'compare', a: pos[0], b: pos[1] || pos[0], set: opt.set || [], setB: opt['set-b'] || [], basis, duration: a.duration, warmup: a.warmup, ...(ownWindows ? { windows: { a: planned(a), b: planned(b) } } : {}), seeds: o.seeds, metrics: out,
+  const multi = multiSource(gA) || multiSource(gB), bySrc = multi ? { a: bySourceDoc(gA, a), b: bySourceDoc(gB, b) } : null;
+  const agentBySrc = multi ? { a: agentBySource(gA, a), b: agentBySource(gB, b) } : null;
+  const doc = () => ({ command: 'compare', a: pos[0], b: pos[1] || pos[0], set: opt.set || [], setB: opt['set-b'] || [], basis, duration: a.duration, warmup: a.warmup, ...(ownWindows ? { windows: { a: planned(a), b: planned(b) } } : {}), seeds: o.seeds, metrics: out, ...(bySrc ? { bySource: bySrc } : {}),
     annualEffect: { mean: effMean, min: effMin, max: effMax }, volumeDiffers: volume, slo: slo.length ? { a: sloA, b: sloB } : null, errors: { a: a.errs, b: b.errs }, ...(a.kvUnfit || b.kvUnfit ? { kvUnfit: { a: a.kvUnfit, b: b.kvUnfit } } : {}), ...(evWarn.length ? { warnings: evWarn } : {}) });
-  if (agent) return compareOutcome(pos, opt, o, slo, res, { basis, setsB, sloA, sloB, detail: doc(), warnings: evWarn });
+  if (agent) return compareOutcome(pos, opt, o, slo, res, { basis, setsB, sloA, sloB, bySrc: agentBySrc, detail: doc(), warnings: evWarn });
   if (opt.json) return JSON.stringify(doc(), null, 1);
+  const cmpClients = () => {
+    if (!multi) return [];
+    const sA = sourcesOf(gA), sB = sourcesOf(gB);
+    if (sA.length === sB.length && sA.every((n, i) => n.id === sB[i].id && n.name === sB[i].name)) {
+      return ['', msg("## By client"), '', table(
+        [msg("Client"), 'A: ' + msg("$/task"), 'B: ' + msg("$/task"), 'A: ' + msg("Successful, %"), 'B: ' + msg("Successful, %"), 'A: ' + msg("TTFT p95, s"), 'B: ' + msg("TTFT p95, s")],
+        sA.map((n) => {
+          const ma = (a.bySource && a.bySource[n.id] && a.bySource[n.id].mean) || {}, mb = (b.bySource && b.bySource[n.id] && b.bySource[n.id].mean) || {};
+          return [mdCell(n.name), fmt('perReq', ma.perReq), fmt('perReq', mb.perReq), fmt('okShare', ma.okShare), fmt('okShare', mb.okShare), fmt('ttft95', ma.ttft95), fmt('ttft95', mb.ttft95)];
+        }),
+      )];
+    }
+    return [...(multiSource(gA) ? ['', '### A', ...byClientTable(gA, a)] : []), ...(multiSource(gB) ? ['', '### B', ...byClientTable(gB, b)] : [])];
+  };
   const lines = [msg("# Before and after"), '', msg("A (baseline): {0}", pos[0]) + (opt.set ? ' + ' + opt.set.join('; ') : ''), `B: ${pos[1] || pos[0]}` + (opt['set-b'] ? ' + ' + opt['set-b'].join('; ') : ''), basisLine(basis === basisOf(gA) ? gA : { ...gB, basis: 'assumed', lowered: true, basisNote: undefined }), head(pos[0], a, o),
     ...(ownWindows ? [msg("Each variant ran in its own window: A {0} s after {1} s of warmup, B {2} s after {3} s of warmup.", a.duration, a.warmup, b.duration, b.warmup)] : []), ...quoted(evWarn), '',
-    table([msg("Metric"), 'A', 'B', 'Δ', msg("Direction"), msg("Consistency")], rows), '', changeNote('Δ'), '',
+    table([msg("Metric"), 'A', 'B', 'Δ', msg("Direction"), msg("Consistency")], rows), '', changeNote('Δ'), ...cmpClients(), '',
     Math.abs(effMean) < 1 ? msg("Spending stayed the same.")
       : effMean > 0 && lostRequests(a, b) ? msg("Hourly spend is ${0}/year lower at this load, but the success rate dropped from {1} % to {2} % (not a valid saving).", effMean.toFixed(0), fmt('okShare', a.mean.okShare), fmt('okShare', b.mean.okShare))
         : msg("Annual effect at this load: {0} of ${1} (across seeds, {2} to {3}, positive means savings).", effMean > 0 ? msg("savings") : msg("a cost increase"), Math.abs(effMean).toFixed(0), effMin.toFixed(0), effMax.toFixed(0))];
@@ -440,7 +509,7 @@ function compareOutcome(pos, opt, o, slo, res, x) {
   const met = (list) => (list.length ? msg("failed — ") + list.join('; ') : msg("met"));
   return { status: failed ? 'failed' : 'ok', basis: x.basis, warnings: x.warnings, detail: x.detail,
     ...(failed ? { error: { code: 'slo_violated', field: '--slo', message: [msg("SLO for A: {0}.", met(x.sloA)), msg("SLO for B: {0}.", met(x.sloB))].join(' ') } } : {}),
-    result: { window: windowOf(res), seeds: seedsOf(o), metrics, annualEffect: { unit: 'USD/year', ...res.annualEffect }, volumeDiffers: res.volumeDiffers,
+    result: { window: windowOf(res), seeds: seedsOf(o), metrics, ...(x.bySrc ? { bySource: x.bySrc } : {}), annualEffect: { unit: 'USD/year', ...res.annualEffect }, volumeDiffers: res.volumeDiffers,
       slo: conditions ? { conditions, a: side(res.slo.a), b: side(res.slo.b) } : null },
     recipe: { seed: o.seed, seeds: o.seeds, windows: { a: planned(a), b: planned(b) }, scenarios: { a: path.resolve(pos[0]), b: path.resolve(pos[1] || pos[0]) },
       overrides: { a: opt.set || [], b: x.setsB }, events: { a: o.events, b: o.events }, conditions, metrics: Object.keys(metrics) } };
@@ -460,7 +529,7 @@ function parseVary(list) {
 function cmdSweep(pos, opt) {
   if (!pos[0]) die(msg("Supply a scenario file"));
   const vary = parseVary(opt.vary); if (!vary.length) die(msg("Supply at least one --vary, e.g. --vary \"traffic=1,1.5,2\" --vary \"pool:@llm=3,4,5\""));
-  const { g: g0, warn: loaded } = loadMeasured(pos[0]), o = common(opt), base = withEvents(withSets(g0, opt.set), o.events), slo = parseSlo(opt.slo);
+  const { g: g0, warn: loaded } = loadMeasured(pos[0]), o = common(opt), base = withEvents(withSets(g0, opt.set), o.events), slo = local(() => resolveSlo(parseSlo(opt.slo), base), '--slo');
   const size = local(() => X.sweep.checkSweepSize(vary, o.seeds));   // предел числа прогонов по размерам — до проверки метрик, как раньше
   const keys = (opt.metrics ? opt.metrics.split(',').map((x) => x.trim()) : ['okShare', 'ttft95', 'e2e95', 'perReq', 'perHour', 'util', 'peak', 'need']);
   for (const k of keys) if (!getMetric(k)) die(msg("Unknown metric {0}. Available: {1}", k, KEYS.join(', ')));
@@ -499,21 +568,23 @@ function cmdSweep(pos, opt) {
 function cmdCapacity(pos, opt, agent) {
   if (agent) return capacityOutcome(pos, opt);
   if (!pos[0]) die(msg("Supply a scenario file"));
-  const slo = parseSlo(opt.slo); if (!slo.length) die(msg("Supply a condition, e.g. --slo \"ttft95<=1.5,okShare>=99.5\""));
+  const rawSlo = parseSlo(opt.slo); if (!rawSlo.length) die(msg("Supply a condition, e.g. --slo \"ttft95<=1.5,okShare>=99.5\""));
   if (opt['node-range'] != null && opt.find !== 'nodes') die(msg("--{0} applies only to --find nodes.", 'node-range'));
   const range = nodeRange(opt);
   const { g: g0, warn: loaded } = loadMeasured(pos[0]), o = { ...common(opt), seeds: Math.max(1, int(opt.seeds, 'seeds', 3)) }, base = withSets(g0, opt.set);
+  const slo = local(() => resolveSlo(rawSlo, base), '--slo');
   const mode = opt.find || 'traffic', keys = ['okShare', 'ttft95', 'e2e95', 'perHour', 'perReq', 'util', 'peak'];
-  for (const c of slo) if (!keys.includes(c.k)) keys.splice(3, 0, c.k);   // метрика из условия видна в таблице на пределе
-  const show = (r) => table([msg("Metric"), msg("Value")], keys.map((k) => [M[k][0], fmt(k, r.mean[k])]));
+  for (const c of slo) if (!c.source && !keys.includes(c.k)) keys.splice(3, 0, c.k);   // метрика из условия видна в таблице на пределе
+  const show = (r) => [table([msg("Metric"), msg("Value")], keys.map((k) => [M[k][0], fmt(k, r.mean[k])])), ...byClientTable(base, r)].filter(Boolean).join('\n\n');
   if (mode !== 'traffic' && mode !== 'nodes') die(msg("--find accepts traffic (traffic limit) or nodes (minimum node count)"));
   if (mode === 'traffic' && (opt.pool != null || opt.traffic != null)) die(msg("--pool and --traffic apply only to --find nodes. With --find traffic the multiplier is the result"));
   const warned = (warn) => (warn.length ? { warnings: warn } : {}), after = (text, warn) => [text, ...quoted(warn)].join('\n');
+  const atOut = (r) => (!r ? null : multiSource(base) ? { ...r.mean, bySource: bySourceDoc(base, r) } : r.mean);
   if (mode === 'traffic') {
     const warn = unique(loaded, capacityEvents(base, o.events, null));
     const res = local(() => X.capacity.capacity(base, { find: 'traffic' }, o, slo)), lo = res.maxFactor, hi = res.failsAt, rps = res.baseRps;
     const rLo = res.atLimit, bad = violationTexts(res.firstViolation), judged = searched(base, o.events, 1, res.probes.map((p) => p.value), 1);
-    if (opt.json) return JSON.stringify({ command: 'capacity', find: 'traffic', scenario: pos[0], basis: basisOf(judged), slo: opt.slo, seeds: o.seeds, maxFactor: lo, failsAt: hi, baseRps: rps, atLimit: rLo ? rLo.mean : null, firstViolation: bad, ...warned(warn) }, null, 1);
+    if (opt.json) return JSON.stringify({ command: 'capacity', find: 'traffic', scenario: pos[0], basis: basisOf(judged), slo: opt.slo, seeds: o.seeds, maxFactor: lo, failsAt: hi, baseRps: rps, atLimit: atOut(rLo), firstViolation: bad, ...warned(warn) }, null, 1);
     if (lo == null) return after(msg("# Traffic headroom: {0}\n\nThe SLO fails even at 1/64 of current traffic: {1}.", pos[0], bad.join('; ')), warn);
     return [msg("# Traffic headroom: {0}", pos[0]), '', basisLine(judged), msg("Condition: {0}. Each of the {1} seeds must pass.", opt.slo, o.seeds), ...quoted(warn), '',
       hi == null ? msg("No limit found through {0}× current traffic.", lo) : msg("Limit: {0}× current traffic", lo.toFixed(2)) + (rps ? msg(" ({0} rps across clients{1})", (rps * lo).toFixed(1), base.nodes.some((n) => n.p.profile === 'day') ? msg(" at peak") : '') : '') + '.',
@@ -524,11 +595,11 @@ function cmdCapacity(pos, opt, agent) {
   // The legacy bisection doubles the pool from its current size while it fails and hi < 256, then halves toward one node
   let top = cur * 2; while (top < 256) top *= 2;
   const warn = unique(loaded, mixedPool(base, sel), capacityEvents(base, o.events, { sel, lo: range ? range.min : 1, hi: range ? range.max : top }));
-  if (range) return capacityRange(pos[0], opt, { base, sel, f, cur, o, slo, range, show, warn });
+  if (range) return capacityRange(pos[0], opt, { base, sel, f, cur, o, slo, range, show, warn, atOut });
   const res = local(() => X.capacity.capacity(base, { find: 'nodes', pool: sel, traffic: f }, o, slo)), hi = res.minNodes, rHi = res.atMin;
   warn.push(...testedEvents(base, o.events, sel, res.probes.map((p) => p.value)));
   const lo = res.below ? res.below.nodes : null, below = res.below ? violationTexts(res.below.violations) : [], judged = searched(base, o.events, f, res.probes.map((p) => p.value), cur);
-  if (opt.json) return JSON.stringify({ command: 'capacity', find: 'nodes', scenario: pos[0], basis: basisOf(judged), slo: opt.slo, pool: sel, traffic: f, seeds: o.seeds, current: cur, minNodes: hi, atMin: rHi ? rHi.mean : null, belowViolation: below, ...warned(warn) }, null, 1);
+  if (opt.json) return JSON.stringify({ command: 'capacity', find: 'nodes', scenario: pos[0], basis: basisOf(judged), slo: opt.slo, pool: sel, traffic: f, seeds: o.seeds, current: cur, minNodes: hi, atMin: atOut(rHi), belowViolation: below, ...warned(warn) }, null, 1);
   if (hi == null) return after(msg("# Minimum nodes: {0}\n\nEven {1} nodes are insufficient at {2}× traffic: {3}. The bottleneck may be elsewhere.", pos[0], lo, f, below.join('; ')), warn);
   return [msg("# Minimum nodes: {0}", pos[0]), '', basisLine(judged), msg("Pool: {0}, traffic {1}×. Condition: {2} on each of {3} seeds.", sel, f, opt.slo, o.seeds), ...quoted(warn), '',
     msg("Nodes needed: {0}. Nodes in the scenario: {1}.", hi, cur) + (hi < cur ? msg(" Spare nodes: {0}.", cur - hi) : hi > cur ? msg(" Additional nodes needed: {0}.", hi - cur) : msg(" The current pool is exactly this size.")),
@@ -538,7 +609,7 @@ function cmdCapacity(pos, opt, agent) {
 // capacity --find nodes --node-range without the agent format: every size from MIN upward until one meets the conditions
 // on every seed, within the bounds of experiments/capacity.js. The words and JSON fields are those of the bisection
 // search, with the range and the status of the search added.
-function capacityRange(file, opt, { base, sel, f, cur, o, slo, range, show, warn }) {
+function capacityRange(file, opt, { base, sel, f, cur, o, slo, range, show, warn, atOut }) {
   const res = local(() => X.capacity.searchNodes(base, { pool: sel, traffic: f, range }, o, slo)), min = res.minimum;
   warn.push(...testedEvents(base, o.events, sel, res.observations.map((x) => x.nodes)));
   const at = (n) => res.observations.filter((x) => x.nodes === n), failed = (n) => at(n).find((x) => !x.ok);
@@ -547,7 +618,7 @@ function capacityRange(file, opt, { base, sel, f, cur, o, slo, range, show, warn
   const below = lastBad != null ? violationTexts(failed(lastBad).violations) : [], rMin = min != null ? meanAt(min) : null;
   const judged = searched(base, o.events, f, res.observations.map((x) => x.nodes), cur);
   if (opt.json) return JSON.stringify({ command: 'capacity', find: 'nodes', scenario: file, basis: basisOf(judged), slo: opt.slo, pool: sel, traffic: f, seeds: o.seeds, current: cur,
-    range: res.range, status: res.status, minNodes: min, atMin: rMin ? rMin.mean : null, belowViolation: below, ...(warn.length ? { warnings: warn } : {}) }, null, 1);
+    range: res.range, status: res.status, minNodes: min, atMin: atOut(rMin), belowViolation: below, ...(warn.length ? { warnings: warn } : {}) }, null, 1);
   const nodesWord = (n) => (n === 1 ? msg("node") : msg("nodes"));
   const L = [msg("# Minimum nodes: {0}", file), '', basisLine(judged), msg("Pool: {0}, traffic {1}×. Condition: {2} on each of {3} seeds.", sel, f, opt.slo, o.seeds), ...quoted(warn), ''];
   if (min == null) {
@@ -581,7 +652,7 @@ const stopText = (res) => (!res.stopped ? '' : ' ' + (res.stopped.code === 'pair
 function capacityOutcome(pos, opt) {
   const L = X.capacity.LIMITS, nodes = opt.find === 'nodes';
   if (!pos[0]) die(msg("Supply a scenario file"), missing('scenario'));
-  const slo = parseSlo(opt.slo); if (!slo.length) die(msg("Supply a condition, e.g. --slo \"ttft95<=1.5,okShare>=99.5\""), missing('--slo'));
+  const rawSlo = parseSlo(opt.slo); if (!rawSlo.length) die(msg("Supply a condition, e.g. --slo \"ttft95<=1.5,okShare>=99.5\""), missing('--slo'));
   if (opt.find != null && !nodes && opt.find !== 'traffic') die(msg("--find accepts traffic (traffic limit) or nodes (minimum node count)"), { code: 'allowed_values', field: '--find' });
   const only = nodes ? null : ['pool', 'traffic', 'node-range'].find((k) => opt[k] != null);
   if (only) die(msg("--{0} applies only to --find nodes.", only), { code: 'flag_not_applicable', field: '--' + only });
@@ -610,7 +681,7 @@ function capacityOutcome(pos, opt) {
   // копии графа
   const projected = V.projectPools(g0, opt.set, (pool, n) => { if (n > L.maxNodes) tooLarge(pool, n, '--set'); });
   if (nodes && find(projected, sel).length > L.maxNodes) tooLarge(sel, find(projected, sel).length, '--pool');
-  const base = withSets(g0, opt.set), cur = nodes ? find(base, sel).length : null;
+  const base = withSets(g0, opt.set), slo = local(() => resolveSlo(rawSlo, base), '--slo'), cur = nodes ? find(base, sel).length : null;
   if (nodes && !cur) die(msg("--pool: node \"{0}\" was not found. Available: {1}", sel, names(base)), { code: 'pool_not_found', field: '--pool' });
   if (nodes && cur > L.maxNodes) tooLarge(sel, cur, '--pool');
   if (nodes) warn.push(...mixedPool(base, sel));
@@ -624,7 +695,7 @@ function capacityOutcome(pos, opt) {
   // все прогоны — в отчёте
   const key = nodes ? 'nodes' : 'factor', conditions = slo.map(conditionOf), groups = new Map();
   for (const x of res.observations) { if (!groups.has(x[key])) groups.set(x[key], []); groups.get(x[key]).push(x); }
-  const valueOf = (x, c) => orNull(x.summary[c.k]), meets = (x, c) => !violations([c], x.summary).length;
+  const valueOf = (x, c) => orNull(metricValue(x.summary, c)), meets = (x, c) => !violations([c], x.summary).length;
   const spans = (list) => list.reduce((out, n) => { const last = out[out.length - 1]; if (last && last[1] === n - 1) last[1] = n; else out.push([n, n]); return out; }, []);
   const worstOf = (xs, c) => xs.reduce((w, x) => { const v = valueOf(x, c); return w && (w.value === null || (v !== null && ((c.op[0] === '<') ? v <= w.value : v >= w.value))) ? w : { seed: x.seed, value: v }; }, null);
   const tested = [...groups].map(([at, xs]) => {
@@ -649,7 +720,7 @@ function capacityOutcome(pos, opt) {
     else error = { code: 'search_incomplete', field: nodes ? '--node-range' : null, message: (nodes ? msg("No checked pool size met the conditions on every seed, and some sizes from {0} to {1} were not checked.", res.range.min, res.range.max) : msg("No tested traffic multiplier met the conditions on every seed.")) + stop };
   }
   const detail = { command: 'capacity', scenario: pos[0], basis: basisOf(judged), slo: opt.slo, set: opt.set || [], seed: o.seed, seeds: o.seeds, ...head, search, budget,
-    observations: res.observations.map((x) => ({ [key]: x[key], seed: x.seed, ok: x.ok, window: windowOf(x.window), violations: x.violations.map((v) => ({ ...conditionOf(v), value: orNull(v.value) })), metrics: x.summary })) };
+    observations: res.observations.map((x) => ({ [key]: x[key], seed: x.seed, ok: x.ok, window: windowOf(x.window), violations: x.violations.map((v) => ({ ...conditionOf(v), value: orNull(v.value) })), metrics: summaryOut(x.summary, base) })) };
   return { status: error ? 'failed' : 'ok', basis: basisOf(judged), warnings: unique(warn), detail, ...(error ? { error } : {}),
     result: { ...head, seeds: seedsOf(o), conditions, search, budget, tested },
     recipe: { seed: o.seed, seeds: o.seeds, windows: { search: planned(plan(base, o)) }, scenarios: { search: path.resolve(pos[0]) }, overrides: { search: opt.set || [] }, events: { search: o.events },

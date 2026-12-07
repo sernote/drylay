@@ -5,8 +5,11 @@ const { Sim, STEP, DAY, kindOf } = require('../sim.js');
 const T = require('../types.js');
 const R = require('../replicas.js');
 const { METRICS, summarizeMetric } = require('../metrics/catalog.js');
+const { InputError } = require('./variants.js');
 
 const KEYS = METRICS.map((m) => m.key);
+const SOURCE_KEYS = ['arr', 'okShare', 'ttft50', 'ttft95', 'e2e50', 'e2e95', 'tpot50', 'tpot95', 'perReq'];
+const SOURCE_EXTRA = ['ok', 'fail', 'cost'];
 
 // A duration as written in a command or a file: seconds, or a number with s, m, h or d (one compressed day).
 // Returns null for no value and undefined for text that is not a duration.
@@ -62,13 +65,40 @@ function runOnce(g, o) {
   return { s: sim.summary(g.cfg.thr, true), nodes: sim.nodeReport(), replicas: meter.windows };
 }
 
+function summarizeRaw(values) {
+  const v = values.filter(Number.isFinite);
+  return v.length ? { mean: v.reduce((a, b) => a + b, 0) / v.length, min: Math.min(...v), max: Math.max(...v) } : { mean: null, min: null, max: null };
+}
+
+function aggregateBySource(runs) {
+  const ids = [], seen = new Set();
+  for (const r of runs) {
+    if (!r.s || !r.s.bySource) continue;
+    for (const id of Object.keys(r.s.bySource)) if (!seen.has(id)) { seen.add(id); ids.push(id); }
+  }
+  if (!ids.length) return null;
+  const out = {};
+  for (const id of ids) {
+    const mean = {}, min = {}, max = {}, errs = {};
+    for (const k of SOURCE_KEYS) ({ mean: mean[k], min: min[k], max: max[k] } = summarizeMetric(k, runs.map((r) => r.s && r.s.bySource && r.s.bySource[id] ? r.s.bySource[id][k] : null)));
+    for (const k of SOURCE_EXTRA) ({ mean: mean[k], min: min[k], max: max[k] } = summarizeRaw(runs.map((r) => r.s && r.s.bySource && r.s.bySource[id] ? r.s.bySource[id][k] : null)));
+    for (const r of runs) {
+      const se = r.s && r.s.bySource && r.s.bySource[id] && r.s.bySource[id].errs;
+      if (se) for (const [k, n] of Object.entries(se)) errs[k] = (errs[k] || 0) + n;
+    }
+    out[id] = { mean, min, max, errs };
+  }
+  return out;
+}
+
 // Mean, min and max of each metric over the seeds that have it, errors summed, whether any seed's node count is only a
 // lower bound, whether any saturated its pool and whether any had requests larger than one node's KV pool.
 function aggregate(runs) {
   const mean = {}, min = {}, max = {};
   for (const k of KEYS) ({ mean: mean[k], min: min[k], max: max[k] } = summarizeMetric(k, runs.map((r) => r.s[k])));
   const errs = {}; for (const r of runs) for (const [k, n] of Object.entries(r.s.errs || {})) errs[k] = (errs[k] || 0) + n;
-  return { mean, min, max, errs, needAtLeast: runs.some((r) => r.s.needAtLeast), saturated: runs.some((r) => (r.s.kvUnfit ? r.s.saturated : r.s.needAtLeast)), kvUnfit: runs.some((r) => r.s.kvUnfit) };
+  const bySource = aggregateBySource(runs);
+  return { mean, min, max, errs, ...(bySource ? { bySource } : {}), needAtLeast: runs.some((r) => r.s.needAtLeast), saturated: runs.some((r) => (r.s.kvUnfit ? r.s.saturated : r.s.needAtLeast)), kvUnfit: runs.some((r) => r.s.kvUnfit) };
 }
 
 // Seeds seed, seed + 1, … in the window planned for this graph.
@@ -78,8 +108,31 @@ function runSeeds(g, o) {
   return { ...p, runs, ...aggregate(runs) };
 }
 
+function resolveSlo(conditions, g) {
+  if (!conditions || !conditions.length || !g) return conditions;
+  const sources = g.nodes.filter((n) => kindOf(n.type) === 'source');
+  return conditions.map((c) => {
+    if (!c.source) return c;
+    const byId = sources.filter((n) => n.id === c.source);
+    if (byId.length === 1) return { ...c, src: byId[0].id, sourceName: byId[0].name };
+    const byName = sources.filter((n) => n.name === c.source);
+    if (!byName.length) throw new InputError('unknown_source', { source: c.source, available: sources.map((n) => n.name) });
+    if (byName.length > 1) throw new InputError('ambiguous_source', { source: c.source, ids: byName.map((n) => n.id) });
+    return { ...c, src: byName[0].id, sourceName: byName[0].name };
+  });
+}
+
 // Conditions { k, op, v } that a summary breaks. A missing value breaks every condition, and so does a NaN bound.
 const holds = (c, x) => x != null && (c.op === '<=' ? x <= c.v : c.op === '>=' ? x >= c.v : c.op === '<' ? x < c.v : x > c.v);
-const violations = (conditions, summary) => conditions.filter((c) => !holds(c, summary[c.k])).map((c) => ({ k: c.k, op: c.op, v: c.v, value: summary[c.k] }));
+const metricValue = (target, c) => {
+  if (c.src == null) return target ? target[c.k] : undefined;
+  const src = target && target.bySource && Object.prototype.hasOwnProperty.call(target.bySource, c.src) ? target.bySource[c.src] : null;
+  if (!src) return undefined;
+  return src.mean ? src.mean[c.k] : src[c.k];
+};
+const violations = (conditions, target) => conditions.filter((c) => !holds(c, metricValue(target, c))).map((c) => ({
+  ...(c.src != null ? { src: c.src } : {}), ...(c.source || c.sourceName ? { source: c.sourceName || c.source } : {}),
+  k: c.k, op: c.op, v: c.v, value: metricValue(target, c),
+}));
 
-module.exports = { KEYS, parseDuration, plan, runOnce, standbyCounts, aggregate, runSeeds, violations };
+module.exports = { KEYS, SOURCE_KEYS, parseDuration, plan, runOnce, standbyCounts, aggregate, runSeeds, resolveSlo, metricValue, violations };

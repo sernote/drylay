@@ -47,7 +47,7 @@ const RUN = (seeds = 5) => [
   multi('event', 'second:action:node[:seconds]', msg("Failure or load event after the given second of measurement"),
     run({ row: '{--event} "120:kill:LLM-2"', text: msg("Inject a failure after 120 seconds. Repeatable") })),
 ];
-const slo = (o) => value('slo', 'ttft95<=1.5,okShare>=99.5', msg("Conditions on metrics, comma-separated"), o);
+const slo = (o) => value('slo', 'ttft95<=1.5,okShare>=99.5', msg("Conditions on metrics, comma-separated. Scope to one client with source:<name>.<metric>"), o);
 const out = { flag: GLOBAL[0].alias, target: msg("the file named after -o, instead of standard output") };
 const markdown = { id: 'markdown', default: true }, asJson = { id: 'json', flag: '--json' };
 const scenario = [{ name: 'scenario', required: true }];

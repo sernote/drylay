@@ -37,6 +37,8 @@ const HINT = {
   invalid_number: msg("Give a nonnegative whole number."),
   invalid_event: msg("Use \"second:action:node[:seconds]\", e.g. \"120:kill:LLM-2\"."),
   invalid_condition: msg("Use metric<=value or metric>=value, comma-separated, e.g. \"ttft95<=1.5,okShare>=99.5\"."),
+  unknown_source: msg("Check the client name or node ID on the scenario, e.g. \"source:Client.ttft95<=1.5\"."),
+  ambiguous_source: msg("Use the source node ID after source: when multiple sources share a name."),
   report_collision: msg("Name a new file for the report. It may not be an input of this call, nor a link to one."),
   report_unwritable: msg("Name a report file in a directory this process can write."),
   recipe_unportable: msg("Keep each file beside the file that names it, or in a folder below that one, and name it by a relative path."),

@@ -100,6 +100,7 @@ class Simulator {
     this.adj = null;
     this.tot = { arr: 0, ok: 0, fail: 0, bArr: 0, bOk: 0, bFail: 0, bWait: 0, errs: {} };
     this.resT = { a: [], n: 0 }; this.resE = { a: [], n: 0 }; this.resP = { a: [], n: 0 };   // resP — TPOT, мс на токен
+    this.srcs = new Map(); this.nodeCost = new Map(); this.genNodes = new Set(); this.useNodes = new Set(); this.genG = new WeakMap(); this.useT = 0;
     this.ring = []; this.peak = null;        // пик загрузки пула LLM: {v, by}
     this.plan = []; this.script = [];        // сценарий поломок: что проиграть и что записано
   }
@@ -170,13 +171,127 @@ class Simulator {
   busySlotSeconds(id) { const n = this.node(id), c = n && this.report(n); return c && c.pool ? c.pool.busy : null; }
 
   /* ---------- вызовы ---------- */
+  S(id) {
+    let s = this.srcs.get(id);
+    if (!s) {
+      s = {
+        arr: 0, ok: 0, fail: 0, errs: {}, cost: 0,
+        resT: { a: [], n: 0 }, resE: { a: [], n: 0 }, resP: { a: [], n: 0 },
+        statRand: mulberry32(hashStr(this.seed + '|src-stats|' + id)),
+        tpotRand: mulberry32(hashStr(this.seed + '|src-tpot|' + id)),
+      };
+      this.srcs.set(id, s);
+    }
+    return s;
+  }
+  M(id) {
+    let m = this.nodeCost.get(id);
+    if (!m) {
+      m = { held: new Map(), stepUse: new Map(), stepCalls: new Map(), use: new Map(), calls: new Map(), bySrc: new Map(), genSet: new Set(), idle: 0, credited: 0 };
+      this.nodeCost.set(id, m);
+    }
+    return m;
+  }
+  addNodeCost(m, src, amount) {
+    if (!(amount > 0) || src == null) return;
+    this.S(src);
+    m.bySrc.set(src, (m.bySrc.get(src) || 0) + amount);
+  }
+  flushUse(now) {
+    const dt = now - this.useT;
+    if (dt <= 0) return;
+    this.useT = now;
+    for (const id of this.useNodes) {
+      const m = this.nodeCost.get(id), r = this.R(id);
+      if (!m || !m.held.size) { this.useNodes.delete(id); continue; }
+      let queued = null;
+      if (r.queue.length || r.bq.length) {
+        queued = new Set();
+        for (const q of r.queue) if (q && q.req) queued.add(q.req);
+        for (const q of r.bq) if (q && q.req) queued.add(q.req);
+      }
+      for (const [req, src] of m.held) {
+        if (queued && queued.has(req)) continue;
+        m.stepUse.set(src, (m.stepUse.get(src) || 0) + dt);
+      }
+    }
+  }
+  endUse(id, req) {
+    if (!this.useNodes.has(id)) return;
+    const m = this.nodeCost.get(id);
+    if (!m || !m.held.has(req)) return;
+    this.flushUse(this.t);
+    m.held.delete(req);
+    if (!m.held.size) this.useNodes.delete(id);
+  }
+  creditGen(id, r) {
+    const m = this.M(id), dc = r.cost - m.credited;
+    if (!(dc > 0)) {
+      if (!r.gen.length) { m.genSet.clear(); this.genNodes.delete(id); }
+      return 0;
+    }
+    let sumW = 0;
+    const deltas = [];
+    for (const j of m.genSet) {
+      const prev = this.genG.get(j) || 0, d = j.g - prev;
+      if (d > 0) {
+        this.genG.set(j, j.g);
+        const price = j.p && j.p.priceOut != null ? j.p.priceOut : 1;
+        const w = d * price;
+        if (w > 0) { deltas.push([j.req && j.req.src, w]); sumW += w; }
+      }
+      if (j.gone) m.genSet.delete(j);
+    }
+    if (!r.gen.length && !m.genSet.size) this.genNodes.delete(id);
+    if (!(sumW > 0)) return 0;
+    m.credited = r.cost;
+    for (const [src, w] of deltas) {
+      if (src == null) continue;
+      const share = dc * (w / sumW);
+      this.addNodeCost(m, src, share);
+      m.use.set(src, (m.use.get(src) || 0) + share);
+    }
+    return dc;
+  }
+  creditStep(id, act, m, dc, dt) {
+    if (act && act.length) {
+      const w = 1 / act.length, part = dc * w;
+      for (const src of act) {
+        this.addNodeCost(m, src, part);
+        m.use.set(src, (m.use.get(src) || 0) + w);
+      }
+      return;
+    }
+    let sumW = 0; for (const v of m.stepUse.values()) sumW += v;
+    if (sumW > 0) {
+      const activeFrac = dt > 0 ? Math.min(1, sumW / dt) : 1, activeCost = dc * activeFrac;
+      for (const [src, v] of m.stepUse) {
+        if (!(v > 0)) continue;
+        this.addNodeCost(m, src, activeCost * (v / sumW));
+        m.use.set(src, (m.use.get(src) || 0) + v);
+      }
+      if (dc > activeCost) m.idle += dc - activeCost;
+      return;
+    }
+    let sumC = 0; for (const v of m.stepCalls.values()) sumC += v;
+    if (sumC > 0) {
+      for (const [src, v] of m.stepCalls) {
+        if (!(v > 0)) continue;
+        this.addNodeCost(m, src, dc * (v / sumC));
+        m.calls.set(src, (m.calls.get(src) || 0) + v);
+      }
+      return;
+    }
+    m.idle += dc;
+  }
   call(id, req, done) {
     const n = this.node(id);
     if (!n) { this.after(HOP, () => done(false, 'down')); return; }
     const r = this.R(id); r.cIn++; r.nIn++; r.inflight++;
-    const ep = r.epoch, hop = req.batch ? 0 : 1; let closed = false; r.hop += hop;
+    const ep = r.epoch, hop = req.batch ? 0 : 1; let closed = false, callOk = false; r.hop += hop;
     const fin = (ok, err) => {
-      if (closed) return; closed = true;
+      if (closed) return; closed = true; callOk = !!ok;
+      this.endUse(id, req);
       if (r.epoch !== ep) { ok = false; err = 'down'; } else r.inflight--;
       if (!ok) { r.cErr++; r.nErr++; }
       done(ok, err);
@@ -185,14 +300,32 @@ class Simulator {
       r.hop -= hop;
       if (req.dead) return fin(false, 'timeout');
       if (r.epoch !== ep || this.unhealthy(r)) return fin(false, 'down');
+      const src = req.src, track = src != null && n.p.costHour > 0;
+      if (track) { this.flushUse(this.t); this.M(id).held.set(req, src); this.useNodes.add(id); }
+      const m = this.M(id), c0 = r.cost, genLen = r.gen.length;
       this.typeOf(n).onRequest(this.ctx, n, r, req, fin);
+      if (r.gen.length > genLen) {
+        for (let i = genLen; i < r.gen.length; i++) { m.genSet.add(r.gen[i]); this.genG.set(r.gen[i], r.gen[i].g || 0); }
+        this.genNodes.add(id);
+      }
+      const dc = r.cost - c0;
+      if (dc > 0 && src != null) {
+        m.credited = r.cost;
+        this.addNodeCost(m, src, dc);
+        m.use.set(src, (m.use.get(src) || 0) + dc);
+      }
+      if (track && (!closed || callOk)) {
+        m.stepCalls.set(src, (m.stepCalls.get(src) || 0) + 1);
+      }
     });
   }
   callEdge(e, req, cb) {
+    this.endUse(e.from, req);
     const er = this.E(e.id); er.c++;
     this.call(e.to, req, (ok, err) => { if (!ok) er.ce++; cb(ok, err); });
   }
   callKids(n, req, done) {
+    this.endUse(n.id, req);
     const ks = this.kids(n.id); let i = 0;
     const next = () => {
       if (i >= ks.length) return done(true);
@@ -208,15 +341,19 @@ class Simulator {
   // Запрос клиента пришёл от источника: ядро считает поступление и отдаёт единственное завершение запроса,
   // которое записывает исход, задержки и ошибку источника.
   arrive(n, req) {
-    const r = this.R(n.id), batch = req.batch;
-    r.cIn++; r.nIn++; this.cArr++; this.tot.arr++; if (batch) this.tot.bArr++;
+    const r = this.R(n.id), batch = req.batch, s = this.S(req.src || n.id);
+    r.cIn++; r.nIn++; this.cArr++; this.tot.arr++; s.arr++; if (batch) this.tot.bArr++;
     return (ok, err) => {
       if (req.closed) return; req.closed = true;
       const e2e = this.t - req.t0, ttft = ok ? (req.tft != null ? req.tft : this.t) - req.t0 : null;
       this.cDone++; if (!ok) { this.cFail++; r.cErr++; }
-      if (ok) this.tot.ok++; else { this.tot.fail++; r.nErr++; this.tot.errs[err] = (this.tot.errs[err] || 0) + 1; }
+      if (ok) { this.tot.ok++; s.ok++; }
+      else { this.tot.fail++; s.fail++; r.nErr++; this.tot.errs[err] = (this.tot.errs[err] || 0) + 1; s.errs[err] = (s.errs[err] || 0) + 1; }
       if (batch) { if (ok) { this.tot.bOk++; this.tot.bWait += e2e; } else this.tot.bFail++; }
-      else if (ok) { this.sample(this.resT, ttft); this.sample(this.resE, e2e); if (req.tpot != null) this.sample(this.resP, req.tpot, this.tpotRand); }
+      else if (ok) {
+        this.sample(this.resT, ttft); this.sample(this.resE, e2e); if (req.tpot != null) this.sample(this.resP, req.tpot, this.tpotRand);
+        this.sample(s.resT, ttft, s.statRand); this.sample(s.resE, e2e, s.statRand); if (req.tpot != null) this.sample(s.resP, req.tpot, s.tpotRand);
+      }
       this.done.push({ t: this.t, ok, b: batch, err: ok ? null : err, e2e, ttft });
     };
   }
@@ -232,16 +369,27 @@ class Simulator {
   // типов, чьё семейство объявило billsOwnHours и платит за своё время само (LLM: оплата простоя и сна).
   step(dt) {
     const target = this.t + dt;
-    while (this.timers.size && this.timers.peek().t <= target) { const e = this.timers.pop(); if (e.t > this.t) this.t = e.t; e.f(); }
+    while (this.timers.size && this.timers.peek().t <= target) {
+      const e = this.timers.pop();
+      if (e.t > this.t) { this.flushUse(e.t); this.t = e.t; }
+      e.f();
+      if (this.genNodes.size) for (const id of this.genNodes) this.creditGen(id, this.R(id));
+    }
+    this.flushUse(target);
     this.t = target;
     while (this.plan.length && !(this.plan[0].t > this.t)) {   // событие без годного времени выбрасываем, а не держим в голове плана
       const a = this.plan.shift(); if (!isFinite(a.t)) continue;
       if (this.node(a.id) && typeof this[a.m] === 'function') this[a.m](a.id, a.a);
     }
     for (const n of this.g.nodes) {
-      const type = this.registry.get(n.type), p = n.p;
-      if (type && type.onStep) type.onStep(this.ctx, n, this.R(n.id), dt);
-      if (!(type && type.billsOwnHours) && p.costHour > 0) this.R(n.id).cost += p.costHour / 3600 * dt;
+      const r = this.R(n.id), type = this.registry.get(n.type), p = n.p;
+      const m = this.M(n.id), act = r.active.length ? r.active.map((j) => j.req && j.req.src).filter((s) => s != null) : null;
+      if (type && type.onStep) type.onStep(this.ctx, n, r, dt);
+      if (this.genNodes.has(n.id)) this.creditGen(n.id, r);
+      if (!(type && type.billsOwnHours) && p.costHour > 0) r.cost += p.costHour / 3600 * dt;
+      const stepCost = r.cost - m.credited;
+      if (stepCost > 0) { m.credited = r.cost; this.creditStep(n.id, act, m, stepCost, dt); }
+      m.stepUse.clear(); m.stepCalls.clear();
     }
     if (this.t >= this.nextSec) { this.second(); this.nextSec += 1; }
   }
@@ -347,6 +495,60 @@ class Simulator {
       const fullPerHour = calls / (paid / 3600) / util, nodeHour = llmCost / (paid / 3600);
       if (apiCall > 0 && fullPerHour > 0) even = { u: nodeHour / (fullPerHour * apiCall), apiCall, ownCall: llmCost / calls, apiName, nApi };
     }
+    const srcNodes = this.g.nodes.filter((n) => this.kind(n.type) === 'source');
+    for (const n of srcNodes) this.S(n.id);
+    const costBySrc = new Map();
+    for (const n of this.g.nodes) {
+      const m = this.nodeCost.get(n.id);
+      if (m) for (const [id, v] of m.bySrc) costBySrc.set(id, (costBySrc.get(id) || 0) + v);
+    }
+    let reachMap = null;
+    const reachOf = (targetId) => {
+      if (!reachMap) {
+        reachMap = new Map();
+        for (const sNode of srcNodes) {
+          const seen = new Set([sNode.id]), q = [sNode.id];
+          while (q.length) {
+            const cur = q.pop();
+            if (!reachMap.has(cur)) reachMap.set(cur, []);
+            reachMap.get(cur).push(sNode.id);
+            for (const e of this.kids(cur)) if (!seen.has(e.to)) { seen.add(e.to); q.push(e.to); }
+          }
+        }
+      }
+      return reachMap.get(targetId) || [];
+    };
+    const distribute = (amount, weights) => {
+      let sum = 0; for (const [, w] of weights) sum += w;
+      if (!(sum > 0)) return false;
+      for (const [id, w] of weights) if (w > 0) costBySrc.set(id, (costBySrc.get(id) || 0) + amount * (w / sum));
+      return true;
+    };
+    for (const n of this.g.nodes) {
+      const m = this.nodeCost.get(n.id);
+      if (!m || !(m.idle > 0)) continue;
+      if (distribute(m.idle, m.use)) continue;
+      if (distribute(m.idle, m.calls)) continue;
+      const reach = reachOf(n.id);
+      if (distribute(m.idle, reach.map((id) => [id, this.S(id).arr]).filter((x) => x[1] > 0))) continue;
+      if (distribute(m.idle, reach.map((id) => [id, 1]))) continue;
+      if (distribute(m.idle, [...this.srcs.entries()].map(([id, s]) => [id, s.arr]).filter((x) => x[1] > 0))) continue;
+      distribute(m.idle, [...this.srcs.keys()].map((id) => [id, 1]));
+    }
+    const bySource = {}, singleSrc = this.srcs.size === 1;
+    for (const [id, s] of this.srcs) {
+      const sDone = s.ok + s.fail, sCost = costBySrc.get(id) || 0;
+      const st = singleSrc ? tt : srt(s.resT), se = singleSrc ? ee : srt(s.resE), sp = singleSrc ? pp : srt(s.resP);
+      Object.defineProperty(bySource, id, {
+        enumerable: true, configurable: true, writable: true,
+        value: {
+          arr: s.arr, ok: s.ok, fail: s.fail, okShare: sDone ? s.ok / sDone : null,
+          ttft50: quantile(st, 0.5), ttft95: quantile(st, 0.95), e2e50: quantile(se, 0.5), e2e95: quantile(se, 0.95),
+          tpot50: quantile(sp, 0.5), tpot95: quantile(sp, 0.95), errs: { ...s.errs },
+          cost: sCost, perReq: s.ok ? sCost / s.ok : null,
+        },
+      });
+    }
     return {
       T, arr: tot.arr, ok: tot.ok, fail: tot.fail, okShare: done ? tot.ok / done : null,
       cost, perHour, perYear: perHour == null ? null : perHour * 8760,
@@ -359,13 +561,20 @@ class Simulator {
       hit: allIn + allCached > 0 ? allCached / (allIn + allCached) : null, tokOut: allOut,
       nOwn, ownIdleDay: ownIdle * 24, even,
       bArr: tot.bArr, bOk: tot.bOk, bFail: tot.bFail, bWait: tot.bOk ? tot.bWait / tot.bOk : null,
+      bySource,
     };
   }
 
   resetStats() {                           // выбросить разогрев: статистика прогона копится заново
-    this.t0 = this.t;
+    this.t0 = this.t; this.useT = this.t;
     this.tot = { arr: 0, ok: 0, fail: 0, bArr: 0, bOk: 0, bFail: 0, bWait: 0, errs: {} };
     this.resT = { a: [], n: 0 }; this.resE = { a: [], n: 0 }; this.resP = { a: [], n: 0 }; this.ring = []; this.peak = null;
+    const live = new Set(this.g.nodes.map((n) => n.id));
+    for (const [id, s] of this.srcs) {
+      if (!live.has(id)) { this.srcs.delete(id); continue; }
+      s.arr = s.ok = s.fail = s.cost = 0; s.errs = {}; s.resT = { a: [], n: 0 }; s.resE = { a: [], n: 0 }; s.resP = { a: [], n: 0 };
+    }
+    for (const m of this.nodeCost.values()) { m.stepUse.clear(); m.stepCalls.clear(); m.use.clear(); m.calls.clear(); m.bySrc.clear(); m.idle = 0; m.credited = 0; }
     for (const r of this.rt.values()) { r.cost = r.paidT = r.slotT = r.preT = r.kvT = r.nCalls = r.tIn = r.tCached = r.tOut = r.nIn = r.nErr = r.nShed = r.nKvOom = 0; r.busyAt = this.t; }
   }
   nodeReport() {                           // итоги прогона по каждому узлу
@@ -388,9 +597,12 @@ class Simulator {
   rec(m, id, a) { this.script.push({ t: this.t, m, id, a }); }
   kill(id) {
     const n = this.node(id); if (!n) return; const r = this.R(id); this.rec('kill', id);
+    this.flushUse(this.t);
     r.down = true; r.epoch++; r.inflight = 0; r.nBatch = 0; r.asleep = false; r.waking = false;
     const type = this.registry.get(n.type);
     if (type && type.onKill) type.onKill(this.ctx, n, r);   // до очистки работ: внешний API и сервисы учитывают занятость по момент падения
+    if (this.genNodes.has(id)) this.creditGen(id, r);
+    const m = this.nodeCost.get(id); if (m) { m.held.clear(); m.genSet.clear(); this.useNodes.delete(id); this.genNodes.delete(id); }
     r.busy = 0;
     const jobs = r.active.concat(r.queue, r.bq, r.gen); r.active = []; r.queue = []; r.bq = []; r.gen = [];
     r.cache.clear(); r.cacheUsed = 0; r.bucket = null; r.loadingUntil = 0; r.sPrompt = r.sCached = r.cPrompt = r.cCached = 0;
