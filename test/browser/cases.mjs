@@ -430,4 +430,23 @@ export const checks = [
       assert.equal(await page.locator('#st-ab table.ab').count(), 0, 'another case does not inherit timestamp-in-prompt baseline');
     },
   },
+  {
+    name: 'the top-level Cases menu lists all bundled cases in EN and RU, stays mutually exclusive with Scenario and closes on Escape',
+    async run({ open }) {
+      const { page } = await open();
+      assert.equal(await page.locator('#cases-menu summary').isVisible(), true);
+      assert.equal(await page.locator('#cases-menu summary').textContent(), 'Cases');
+      await page.locator('#cases-menu summary').click();
+      assert.equal(await page.locator('#cases-pop a').count(), 8);
+      assert.equal(await page.locator('#cases-pop a').first().isVisible(), true);
+      await page.locator('#menu summary').click();
+      assert.deepEqual(await page.evaluate(() => [document.querySelector('#cases-menu').open, document.querySelector('#menu').open]), [false, true], 'opening Scenario closes Cases');
+      await page.locator('#cases-menu summary').click();
+      assert.deepEqual(await page.evaluate(() => [document.querySelector('#cases-menu').open, document.querySelector('#menu').open]), [true, false], 'opening Cases closes Scenario');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.evaluate(() => document.querySelector('#cases-menu').open), false, 'Escape closes Cases menu');
+      await page.locator('#language').click();
+      assert.equal(await page.locator('#cases-menu summary').textContent(), 'Кейсы');
+    },
+  },
 ];

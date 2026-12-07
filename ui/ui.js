@@ -329,7 +329,9 @@ function caseHref(slug, variant = 'a') {
   return '?' + q;
 }
 function renderCaseMenu() {
-  $('#case-menu').innerHTML = cases.list().map((c) => `<a href="${esc(caseHref(c.slug))}" data-case="${esc(c.slug)}" title="${esc(c.question)}"${openCase && openCase.slug === c.slug ? ' aria-current="page"' : ''}>${esc(c.title)}</a>`).join('');
+  const html = cases.list().map((c) => `<a href="${esc(caseHref(c.slug))}" data-case="${esc(c.slug)}" title="${esc(c.question)}"${openCase && openCase.slug === c.slug ? ' aria-current="page"' : ''}>${esc(c.title)}</a>`).join('');
+  $('#case-menu').innerHTML = html;
+  $('#cases-pop').innerHTML = html;
 }
 // The open case at the top of the run summary: its question, its variants as links, the answer the CLI check gives,
 // and how the CLI measures it. '' when the diagram is not a bundled case.
@@ -375,7 +377,9 @@ document.querySelector('.seg').addEventListener('click', (ev) => {
 });
 inspector.renderPalette();
 
-const menu = $('#menu');
+const menu = $('#menu'), casesMenu = $('#cases-menu');
+menu.addEventListener('toggle', () => { if (menu.open) casesMenu.open = false; });
+casesMenu.addEventListener('toggle', () => { if (casesMenu.open) menu.open = false; });
 menu.addEventListener('click', (ev) => {
   const b = ev.target.closest('.pop button'); if (!b) return; menu.open = false;
   if (b.dataset.tpl != null) {
@@ -390,7 +394,10 @@ menu.addEventListener('click', (ev) => {
   else if (b.dataset.dlg === 'keys') openKeys();
   else if (b.dataset.stand != null) select({ kind: 'stand' });
 });
-document.addEventListener('pointerdown', (ev) => { if (menu.open && !menu.contains(ev.target)) menu.open = false; });
+document.addEventListener('pointerdown', (ev) => {
+  if (menu.open && !menu.contains(ev.target)) menu.open = false;
+  if (casesMenu.open && !casesMenu.contains(ev.target)) casesMenu.open = false;
+});
 const exportJSON = () => JSON.stringify(exportScenario(session.graph), null, 1);
 function openJSON() { $('#json').value = exportJSON(); $('#json-msg').textContent = ''; $('#json-rejected').hidden = !rejected; $('#dlg-json').showModal(); }
 $('#json-copy').addEventListener('click', async () => {
@@ -409,7 +416,7 @@ $('#json-load').addEventListener('click', () => {
 $('#json-rejected').addEventListener('click', showRejected);
 // About: in the header on a wide screen, on the canvas on a narrow one. Escape or Close returns focus to the opener.
 let aboutOpener = null;
-document.querySelectorAll('[data-about]').forEach((b) => b.addEventListener('click', () => { menu.open = false; aboutOpener = b; $('#dlg-about').showModal(); }));
+document.querySelectorAll('[data-about]').forEach((b) => b.addEventListener('click', () => { menu.open = false; casesMenu.open = false; aboutOpener = b; $('#dlg-about').showModal(); }));
 $('#dlg-about').addEventListener('close', () => { if (aboutOpener && aboutOpener.offsetParent) aboutOpener.focus(); aboutOpener = null; });
 document.querySelectorAll('dialog [data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
 
@@ -453,7 +460,7 @@ document.addEventListener('keydown', (ev) => {
   const tag = (ev.target.tagName || '').toLowerCase();
   if (tag === 'input' || tag === 'textarea' || tag === 'select' || ev.target.isContentEditable || document.querySelector('dialog[open]')) return;
   const action = shortcutOf(ev);
-  if (action === 'escape') { if (diagram.linking) diagram.setLink(null); else if (sel) select(null); }
+  if (action === 'escape') { if (menu.open || casesMenu.open) { menu.open = false; casesMenu.open = false; } else if (diagram.linking) diagram.setLink(null); else if (sel) select(null); }
   else if (action === 'delete' && sel) { ev.preventDefault(); diagram.removeSel(); }
   else if (action === 'run' && tag !== 'button' && tag !== 'summary' && tag !== 'a') { ev.preventDefault(); setRunning(!session.running); }
   else if (action === 'duplicate' && sel) { ev.preventDefault(); diagram.duplicate(); }
