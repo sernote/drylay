@@ -100,7 +100,7 @@ class Simulator {
     this.adj = null;
     this.tot = { arr: 0, ok: 0, fail: 0, bArr: 0, bOk: 0, bFail: 0, bWait: 0, errs: {} };
     this.resT = { a: [], n: 0 }; this.resE = { a: [], n: 0 }; this.resP = { a: [], n: 0 };   // resP — TPOT, мс на токен
-    this.srcs = new Map(); this.nodeCost = new Map(); this.genNodes = new Set(); this.useNodes = new Set(); this.genG = new WeakMap(); this.useT = 0;
+    this.srcs = new Map(); this.nodeCost = new Map(); this.genNodes = new Set(); this.useNodes = new Set(); this.genG = new WeakMap(); this.genW = new WeakMap(); this.useT = 0;
     this.ring = []; this.peak = null;        // пик загрузки пула LLM: {v, by}
     this.plan = []; this.script = [];        // сценарий поломок: что проиграть и что записано
   }
@@ -193,7 +193,7 @@ class Simulator {
     return m;
   }
   addNodeCost(m, src, amount) {
-    if (!(amount > 0) || src == null) return;
+    if (!amount || src == null) return;
     this.S(src);
     m.bySrc.set(src, (m.bySrc.get(src) || 0) + amount);
   }
@@ -225,10 +225,26 @@ class Simulator {
     if (!m.held.size) this.useNodes.delete(id);
   }
   creditGen(id, r) {
-    const m = this.M(id), dc = r.cost - m.credited;
+    const m = this.M(id);
+    let credited = 0;
+    for (const j of m.genSet) {
+      const wc = j.writeCost || 0, prevW = this.genW.get(j) || 0, dw = wc - prevW;
+      if (dw !== 0) {
+        this.genW.set(j, wc);
+        m.credited += dw;
+        credited += dw;
+        const src = j.req && j.req.src;
+        if (src != null) {
+          this.addNodeCost(m, src, dw);
+          m.use.set(src, Math.max(0, (m.use.get(src) || 0) + dw));
+        }
+      }
+    }
+    const dc = r.cost - m.credited;
     if (!(dc > 0)) {
-      if (!r.gen.length) { m.genSet.clear(); this.genNodes.delete(id); }
-      return 0;
+      for (const j of m.genSet) if (j.gone) m.genSet.delete(j);
+      if (!r.gen.length && !m.genSet.size) this.genNodes.delete(id);
+      return credited;
     }
     let sumW = 0;
     const deltas = [];
@@ -243,7 +259,7 @@ class Simulator {
       if (j.gone) m.genSet.delete(j);
     }
     if (!r.gen.length && !m.genSet.size) this.genNodes.delete(id);
-    if (!(sumW > 0)) return 0;
+    if (!(sumW > 0)) return credited;
     m.credited = r.cost;
     for (const [src, w] of deltas) {
       if (src == null) continue;
@@ -251,7 +267,7 @@ class Simulator {
       this.addNodeCost(m, src, share);
       m.use.set(src, (m.use.get(src) || 0) + share);
     }
-    return dc;
+    return credited + dc;
   }
   creditStep(id, act, m, dc, dt) {
     if (act && act.length) {
@@ -305,7 +321,7 @@ class Simulator {
       const m = this.M(id), c0 = r.cost, genLen = r.gen.length;
       this.typeOf(n).onRequest(this.ctx, n, r, req, fin);
       if (r.gen.length > genLen) {
-        for (let i = genLen; i < r.gen.length; i++) { m.genSet.add(r.gen[i]); this.genG.set(r.gen[i], r.gen[i].g || 0); }
+        for (let i = genLen; i < r.gen.length; i++) { m.genSet.add(r.gen[i]); this.genG.set(r.gen[i], r.gen[i].g || 0); this.genW.set(r.gen[i], r.gen[i].writeCost || 0); }
         this.genNodes.add(id);
       }
       const dc = r.cost - c0;

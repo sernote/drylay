@@ -50,7 +50,7 @@ function end(ctx, state, job, t, ok, err) {
     state.cache.set('S' + req.session, { len: req.prompt + req.out, exp: ctx.now() + Math.max(0, job.p.cacheTtl) });
     if (job.p.cacheTtl > 0 && job.p.priceCacheWrite > 0) {
       const w = Math.max(0, (req.prompt - job.cached) - job.writeCharged);
-      if (w > 0) state.cost += w * (job.p.priceCacheWrite - job.priceIn) / 1e6;
+      if (w > 0) { const delta = w * (job.p.priceCacheWrite - job.priceIn) / 1e6; state.cost += delta; job.writeCost += delta; }
     }
   }
   job.fin(ok, err);
@@ -91,7 +91,7 @@ function onRequest(ctx, node, state, req, fin) {
   state.cPrompt += req.prompt; state.cCached += cached; state.cInTok = (state.cInTok || 0) + req.prompt;
   state.nCalls++; state.tIn += fresh; state.tCached += cached;
   state.busy++;
-  const job = { req, fin, p, priceIn: p.priceIn, t0: Infinity, dur: 0, out: req.out, g: 0, otpm, otpmB, cached, writeCharged: 0, gone: false };
+  const job = { req, fin, p, priceIn: p.priceIn, t0: Infinity, dur: 0, out: req.out, g: 0, otpm, otpmB, cached, writeCharged: 0, writeCost: 0, gone: false };
   state.gen.push(job);
   const ttft = p.ttftMs / 1000 + (p.prefillTps > 0 ? fresh / p.prefillTps : 0);
   ctx.after(ttft * ctx.lognormal(0.3) * ctx.slowFactor(state), () => {
@@ -103,7 +103,7 @@ function onRequest(ctx, node, state, req, fin) {
       state.cache.set(pk, { len: Math.max(req.shared, o ? o.len : 0), exp: ctx.now() + Math.max(0, p.cacheTtl) });
       if (p.cacheTtl > 0 && p.priceCacheWrite > 0) {
         const w = Math.max(0, Math.min(req.shared, req.prompt) - job.cached);
-        if (w > 0) { state.cost += w * (p.priceCacheWrite - job.priceIn) / 1e6; job.writeCharged = w; }
+        if (w > 0) { const delta = w * (p.priceCacheWrite - job.priceIn) / 1e6; state.cost += delta; job.writeCharged = w; job.writeCost += delta; }
       }
     }
     job.t0 = ctx.now(); job.dur = job.out / Math.max(1, p.tps) * ctx.slowFactor(state);

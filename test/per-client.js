@@ -309,3 +309,21 @@ test('engine regressions: timed kill, overlapping API price change, deleted back
   near(sm3.bySource.a.cost + sm3.bySource.b.cost, sm3.cost, 1e-12, 'service cost conserved');
 });
 
+test('per-client attribution handles External API priceCacheWrite surcharge and discount', () => {
+  for (const [priceIn, priceCacheWrite, label] of [[2, 5, 'surcharge'], [5, 2, 'discount']]) {
+    const g = G([
+      N('a', 'source', { timeout: 10 }, { trace: [{ t: 0, prompt: 1000, shared: 1000, out: 100 }] }),
+      N('b', 'source', { timeout: 10 }, { trace: [{ t: 0, prompt: 1000, shared: 0, out: 100 }] }),
+      N('api', 'api', { priceIn, priceCached: 0.5, priceCacheWrite, priceOut: 10, ttftMs: 20, tps: 100, cacheTtl: 300 }),
+    ], [['a', 'api'], ['b', 'api']]);
+    const sim = new Sim(g, 1);
+    for (let i = 0; i < 300; i++) sim.step(STEP);
+    const sm = sim.summary(75, true);
+    const expA = (1000 * priceCacheWrite + 100 * 10) / 1e6;
+    const expB = (1000 * priceIn + 100 * 10) / 1e6;
+    near(sm.bySource.a.cost, expA, 1e-9, `${label}: client A pays priceCacheWrite for its cached prefix`);
+    near(sm.bySource.b.cost, expB, 1e-9, `${label}: client B pays regular priceIn`);
+    near(sm.bySource.a.cost + sm.bySource.b.cost, sm.cost, 1e-9, `${label}: total cost conserved`);
+  }
+});
+
