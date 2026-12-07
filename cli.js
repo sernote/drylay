@@ -23,7 +23,7 @@ const { METRICS, getMetric, toDisplay } = require('./metrics/catalog.js');
 const V = require('./experiments/variants.js');
 const { SOURCE_KEYS, parseDuration, plan, runSeeds, resolveSlo, metricValue, violations, aggregate } = require('./experiments/run.js');
 const X = { compare: require('./experiments/compare.js'), sweep: require('./experiments/sweep.js'), capacity: require('./experiments/capacity.js') };
-const { linfit, fitNode } = require('./evidence/calibration.js');
+const { linfit, fitNode, calibrationProof } = require('./evidence/calibration.js');
 const { isGuideReport } = require('./evidence/guidellm.js');
 const { isPrometheus } = require('./evidence/vllm.js');
 const { basisOf, fromUser, backtestGraph, proposeMark } = require('./evidence/backtest.js');
@@ -747,6 +747,8 @@ function cmdCalibrate(pos, opt) {
   lines.push('', msg("Scenario overrides:"), '', ...sets.map(([k, v]) => `    --set "${sel}.${k}=${v}"`));
   if (opt.apply) {
     const { g } = loadMeasured(opt.apply, { noTraces: true }); for (const [k, v] of sets) applySet(g, `${sel}.${k}=${v}`);
+    const proof = calibrationProof(g, sel, sets);
+    if (proof.length) die(PROOF[proof[0].code](proof[0]));
     g.lowered = false; g.basis = 'calibrated'; g.basisNote = msg("Calibrated on {0} using {1}", today(), path.basename(opt.obs));
     const out = opt.out || opt.apply; writeOutput(out, dumpScenario(g), opt.protectedObservations); opt.out = null;
     lines.push('', msg("Wrote {0}, covering {2} nodes: {1}. Evidence is now calibrated.", out, sel, find(g, sel).length),
@@ -1033,7 +1035,7 @@ function cmdSchema(pos, opt) {
     '```bash', documentName() + ' compare scenarios/gateway.json --set-b "@router.spillGap=4" --set-b "@router.spillRatio=1.2"', '```', '',
     msg("Compare TTFT p95 and the share of prompt tokens served from cache."), '');
   L.push(msg("## Metrics"), '', table([msg("Key"), msg("Description")], KEYS.map((k) => ['`' + k + '`', M[k][0] + (NOTE[k] ? ': ' + NOTE[k] : '')])), '',
-    msg("Break-even is available per seed in `run --json` as `runs[].even` = `{ u, apiCall, ownCall, apiName, nApi }`. It is a pool-wide estimate. `u` is the utilization above which the LLM pool is cheaper than the external API. `ownCall` estimates cost per call on your pool and `apiCall` prices those tokens on the API. The first external API in `nodes[]` supplies prices. Its name is `apiName`, and `nApi` counts the APIs on the graph. The estimate assumes the provider would cache the same fraction of the prompt and charge `priceCached` for those tokens. Missing external API, no calls on your nodes, or zero prices give `even` = null. `run --format agent-v1` gives the mean over seeds as `result.even`, null when a seed has none, and the `run` report prints it in one line. No SLO or `--metrics` selector is available for break-even."), '',
+    msg("Break-even is available per seed in `run --json` as `runs[].even` = `{ u, apiCall, ownCall, apiName, nApi }`. It is a pool-wide estimate. `u` is the utilization above which the LLM pool is cheaper than the external API. `ownCall` estimates cost per call on your pool and `apiCall` prices those tokens on the API. The first external API in `nodes[]` supplies prices. Its name is `apiName`, and `nApi` counts the APIs on the graph. The estimate assumes the provider would cache the same fraction of the prompt and charge `priceCached` for those tokens. Missing external API, no calls on your nodes, zero prices, or active `priceCacheWrite` (`priceCacheWrite > 0` with `cacheTtl > 0`) give `even` = null. `run --format agent-v1` gives the mean over seeds as `result.even`, null when a seed has none, and the `run` report prints it in one line. No SLO or `--metrics` selector is available for break-even."), '',
     msg("## Command-line overrides"), '', msg("- `--set \"node.parameter=value\"`: select a node by name, ID, wildcard (`LLM-*`) or type (`@llm`, `@source`, `@router`)."),
     msg("- `--set \"traffic=1.5\"`: scale traffic from all sources."), msg("- `--set \"pool:@llm=6\"`: resize the pool to six nodes by cloning the first node or removing extra nodes."), msg("- `--set \"cfg.thr=80\"`: set the target peak utilization for sizing."));
   return L.join('\n');

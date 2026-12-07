@@ -124,6 +124,10 @@ Optional: `prefix` (system prompt ID), `shared` (number of leading prompt tokens
 | `priceCached` | Cached input | 0.05 | min 0 |
 | `priceOut` | Output | 1.5 | min 0 |
 | `cacheTtl` | Provider cache lifetime, s | 300 | min 0 |
+| `prefillTps` | Prefill throughput, tokens/s (0 to disable) | 0 | min 0 |
+| `itpm` | Input token limit, tokens/min (0 for unlimited) | 0 | min 0 |
+| `otpm` | Output token limit, tokens/min (0 for unlimited) | 0 | min 0 |
+| `priceCacheWrite` | Cache write, $ per 1M tokens (0 to use input price) | 0 | min 0 |
 
 ### embedder — Embedder
 
@@ -243,7 +247,7 @@ Compare TTFT p95 and the share of prompt tokens served from cache.
 | `bOk` | Batch requests completed |
 | `bFail` | Batch requests missed deadline |
 
-Break-even is available per seed in `run --json` as `runs[].even` = `{ u, apiCall, ownCall, apiName, nApi }`. It is a pool-wide estimate. `u` is the utilization above which the LLM pool is cheaper than the external API. `ownCall` estimates cost per call on your pool and `apiCall` prices those tokens on the API. The first external API in `nodes[]` supplies prices. Its name is `apiName`, and `nApi` counts the APIs on the graph. The estimate assumes the provider would cache the same fraction of the prompt and charge `priceCached` for those tokens. Missing external API, no calls on your nodes, or zero prices give `even` = null. `run --format agent-v1` gives the mean over seeds as `result.even`, null when a seed has none, and the `run` report prints it in one line. No SLO or `--metrics` selector is available for break-even.
+Break-even is available per seed in `run --json` as `runs[].even` = `{ u, apiCall, ownCall, apiName, nApi }`. It is a pool-wide estimate. `u` is the utilization above which the LLM pool is cheaper than the external API. `ownCall` estimates cost per call on your pool and `apiCall` prices those tokens on the API. The first external API in `nodes[]` supplies prices. Its name is `apiName`, and `nApi` counts the APIs on the graph. The estimate assumes the provider would cache the same fraction of the prompt and charge `priceCached` for those tokens. Missing external API, no calls on your nodes, zero prices, or active `priceCacheWrite` (`priceCacheWrite > 0` with `cacheTtl > 0`) give `even` = null. `run --format agent-v1` gives the mean over seeds as `result.even`, null when a seed has none, and the `run` report prints it in one line. No SLO or `--metrics` selector is available for break-even.
 
 ## Command-line overrides
 

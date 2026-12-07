@@ -887,7 +887,7 @@ test('the source and the external API are each defined once in their own module,
   }
   assert.deepEqual({ source: T.defaults('source'), api: T.defaults('api') }, {
     source: { rps: 8, prompt: 3000, sharedPct: 70, prefixes: 20, out: 300, profile: 'flat', nightPct: 15, klass: 'interactive', timeout: 60, deadline: 1800 },
-    api: { ttftMs: 600, tps: 80, limit: 0, priceIn: 0.5, priceCached: 0.05, priceOut: 1.5, cacheTtl: 300 },
+    api: { ttftMs: 600, tps: 80, limit: 0, priceIn: 0.5, priceCached: 0.05, priceOut: 1.5, cacheTtl: 300, prefillTps: 0, itpm: 0, otpm: 0, priceCacheWrite: 0 },
   });
 });
 
@@ -1275,4 +1275,157 @@ test('a private type declares its terminal port, events, tool role and calibrati
   assert.deepEqual([tools.TYPES.sink.terminal, tools.TYPES.sink.role, tools.TYPES.sink.actions, tools.TYPES.sink.fields.at(-2).calibration], [true, 'tool', ['flush'], true]);
   assert.deepEqual([tools.TYPES.service.terminal, tools.TYPES.service.actions, tools.TYPES.llm.fields.find((f) => f.k === 'decodeTps').calibration], [false, ['slow'], true]);
   assert.throws(() => createRegistry([custom({ actions: ['explode'] })]), /"probe".*action.*explode/);
+});
+
+test('external API exposes advanced optional fields without altering MODEL_KEYS', () => {
+  const byKey = new Map(T.TYPES.api.fields.map((f) => [f.k, f]));
+  const rawByKey = new Map(require('../nodes/api.js').fields.map((f) => [f.k, f]));
+  for (const k of ['prefillTps', 'itpm', 'otpm', 'priceCacheWrite']) {
+    const f = byKey.get(k), raw = rawByKey.get(k);
+    assert.ok(f && raw, `missing api field ${k}`);
+    assert.equal(f.def, 0, `${k}.def`);
+    assert.equal(f.min, 0, `${k}.min`);
+    assert.equal(f.advanced, true, `${k}.advanced`);
+    assert.equal(Boolean(f.calibration), false, `${k}.calibration`);
+    assert.ok(Array.isArray(raw.label) && raw.label[0] && raw.label[1], `${k} raw EN/RU labels`);
+    assert.equal(typeof f.label, 'string', `${k} active label`);
+  }
+  assert.deepEqual(T.MODEL_KEYS, ['prefillTps', 'decodeTps', 'batchPenalty']);
+});
+
+test('external API reports itpm/otpm saturation and load, refills over time, fails over in router, and rejects atomically', () => {
+  const req = (id, prompt = 1000, out = 20) => ({ id, src: 'c', prefix: 0, session: null, prompt, shared: 0, out, tpot: null });
+  // 1) itpm saturation tracks rejected request cost even when partial tokens (>1) have refilled.
+  const sim = new Sim(graph([N('a', 'api', { ...PAID, itpm: 60000 })], []), 1);
+  const api = sim.registry.get('api');
+  const results = [];
+  for (let i = 0; i < 3; i++) api.onRequest(sim.ctx, sim.node('a'), sim.R('a'), req(i, 25000, 10), (ok, err) => results.push([i, ok, err ?? null]));
+  assert.deepEqual(results, [[2, false, 'api_429']], 'third 25k call exceeds 60k itpm bucket');
+  assert.equal(sim.ctx.routeInfo('a').saturated, true, 'itpm exhaustion marks node saturated');
+  assert.ok(sim.ctx.routeInfo('a').load >= 1, 'saturated itpm node reports load >= 1');
+  // After 1 s (+1000 tokens = 11k left): still saturated for the rejected 25k call.
+  steps(sim, 100);
+  assert.equal(sim.ctx.routeInfo('a').saturated, true, 'partial refill below rejected cost stays saturated');
+  // After 15 more seconds (+15k -> 26k >= 25k): saturation clears.
+  steps(sim, 1500);
+  assert.equal(sim.ctx.routeInfo('a').saturated, false, 'saturation clears once bucket covers rejected cost');
+
+  // 2) otpm saturation & router failover around saturated node.
+  const failSim = new Sim(graph([
+    N('r', 'router', { strategy: 'least', burst: false, failover: true }),
+    N('a', 'api', { ...PAID, otpm: 200 }, 10),
+    N('b', 'api', PAID, 20),
+  ], [['r', 'a'], ['r', 'b']]), 1);
+  api.onRequest(failSim.ctx, failSim.node('a'), failSim.R('a'), req(10, 100, 150), () => {});
+  const outRes = [];
+  api.onRequest(failSim.ctx, failSim.node('a'), failSim.R('a'), req(11, 100, 100), (ok, err) => outRes.push([ok, err ?? null]));
+  assert.deepEqual(outRes, [[false, 'api_429']]);
+  assert.equal(failSim.ctx.routeInfo('a').saturated, true, 'otpm rejection marks node saturated');
+  // Next routed calls go to b without hitting a while a is saturated.
+  const router = failSim.registry.get('router');
+  for (let i = 12; i < 16; i++) router.onRequest(failSim.ctx, failSim.node('r'), failSim.R('r'), req(i, 100, 100), () => {});
+  assert.equal(failSim.R('a').nIn, 0, 'router skips otpm-saturated exit a');
+  assert.equal(failSim.R('b').nIn, 4, 'router sends all 4 calls to unsaturated exit b');
+
+  // 3) Atomicity: failing one bucket must never drain any other bucket.
+  const aSim = new Sim(graph([N('a', 'api', { ...PAID, limit: 2, itpm: 5000, otpm: 100 })], []), 1);
+  const log = [];
+  const call = (id, prompt, out) => api.onRequest(aSim.ctx, aSim.node('a'), aSim.R('a'), req(id, prompt, out), (ok, err) => log.push([id, ok, err ?? null]));
+  // Fails otpm (150 > 100) -> limit & itpm remain untouched.
+  call(0, 5000, 150);
+  call(1, 5000, 100);
+  // Reset with bigger otpm: fail itpm -> limit & otpm remain untouched.
+  const bSim = new Sim(graph([N('a', 'api', { ...PAID, limit: 2, itpm: 5000, otpm: 200 })], []), 1);
+  const logB = [];
+  const callB = (id, prompt, out) => api.onRequest(bSim.ctx, bSim.node('a'), bSim.R('a'), req(id, prompt, out), (ok, err) => logB.push([id, ok, err ?? null]));
+  callB(0, 3000, 50); // passes: left limit=1, itpm=2000, otpm=150
+  callB(1, 3000, 50); // fails itpm (3000 > 2000) -> must NOT drain limit or otpm
+  callB(2, 2000, 150); // uses remaining limit=1, itpm=2000, otpm=150
+  // Fail limit on cSim -> itpm & otpm remain untouched (check via routeInfo after limit refill).
+  const cSim = new Sim(graph([N('a', 'api', { ...PAID, limit: 1, itpm: 5000, otpm: 200 })], []), 1);
+  const logC = [];
+  const callC = (id, prompt, out) => api.onRequest(cSim.ctx, cSim.node('a'), cSim.R('a'), req(id, prompt, out), (ok, err) => logC.push([id, ok, err ?? null]));
+  callC(0, 1000, 50); // drains limit=1 -> left itpm=4000, otpm=150
+  callC(1, 4000, 150); // fails limit=1 (api_429) -> must NOT drain itpm or otpm
+  steps(cSim, 100); // 1s refills limit back to 1
+  callC(2, 4000, 150); // must succeed using intact itpm & otpm
+  steps(aSim, 300); steps(bSim, 300); steps(cSim, 300);
+  assert.deepEqual(log, [[0, false, 'api_429'], [1, true, null]], 'failed otpm did not drain limit or itpm');
+  assert.deepEqual(logB, [[1, false, 'api_429'], [0, true, null], [2, true, null]], 'failed itpm did not drain limit or otpm');
+  assert.deepEqual(logC, [[1, false, 'api_429'], [0, true, null], [2, true, null]], 'failed limit did not drain itpm or otpm');
+
+  // 4) P0 #2: RPS-only saturation does not floor load to 1 (preserves existing least-loaded routing).
+  const rpsSim = new Sim(graph([N('a', 'api', { ...PAID, limit: 1.6 })], []), 1);
+  api.onRequest(rpsSim.ctx, rpsSim.node('a'), rpsSim.R('a'), req(20, 100, 10), () => {});
+  rpsSim.R('a').cIn = 1;
+  assert.equal(rpsSim.ctx.routeInfo('a').saturated, true, 'RPS bucket drained below 1');
+  assert.ok(Math.abs(rpsSim.ctx.routeInfo('a').load - 1 / 1.6) < 1e-12, `RPS-only load stays rate/limit, got ${rpsSim.ctx.routeInfo('a').load}`);
+
+  // 5) P0 #3: Legacy pre-change API node passed directly to Sim without new fields never produces NaN cost.
+  const legG = graph([{ id: 'a', type: 'api', name: 'a', x: 0, y: 0, p: { ttftMs: 100, tps: 100, limit: 0, priceIn: 0.5, priceCached: 0.05, priceOut: 1.5, cacheTtl: 300 } }], []);
+  const legSim = new Sim(legG, 1);
+  api.onRequest(legSim.ctx, legSim.node('a'), legSim.R('a'), req(30, 1000, 10), () => {});
+  assert.equal(legSim.R('a').cost, 0.0005, 'legacy API admission cost is finite and exact');
+  steps(legSim, 200);
+  assert.ok(Math.abs(legSim.R('a').cost - 0.000515) < 1e-12, `legacy API completion cost exact, got ${legSim.R('a').cost}`);
+
+  // 6) P1 #6 & #3: Live quota edit disables/re-enables otpm -> old job cancellation does not refund into new bucket,
+  // and reading routeInfo() while disabled never changes the outcome of toggling otpm off and back on.
+  const editSim = new Sim(graph([N('a', 'api', { ttftMs: 2000, tps: 100, otpm: 100 })], []), 1);
+  const r1 = { ...req(40, 100, 80), dead: false, deadAt: 0 };
+  api.onRequest(editSim.ctx, editSim.node('a'), editSim.R('a'), r1, () => {});
+  editSim.node('a').p.otpm = 0;
+  api.onRequest(editSim.ctx, editSim.node('a'), editSim.R('a'), req(49, 100, 1), () => {}); // call while disabled drops old bucket
+  editSim.node('a').p.otpm = 100;
+  const r2 = { ...req(41, 100, 100), dead: false, deadAt: 0 };
+  api.onRequest(editSim.ctx, editSim.node('a'), editSim.R('a'), r2, () => {});
+  r1.dead = true; r1.deadAt = editSim.t;
+  steps(editSim, 2);
+  const r3Log = [];
+  api.onRequest(editSim.ctx, editSim.node('a'), editSim.R('a'), req(42, 100, 80), (ok, err) => r3Log.push([ok, err ?? null]));
+  assert.deepEqual(r3Log, [[false, 'api_429']], 'old otpm job did not refund into replacement bucket');
+
+  const toggleOutcome = (readRouteInfo) => {
+    const tSim = new Sim(graph([N('a', 'api', { ttftMs: 2000, tps: 100, otpm: 100 })], []), 1);
+    api.onRequest(tSim.ctx, tSim.node('a'), tSim.R('a'), req(43, 100, 100), () => {});
+    tSim.node('a').p.otpm = 0;
+    if (readRouteInfo) tSim.ctx.routeInfo('a');
+    tSim.node('a').p.otpm = 100;
+    const out = [];
+    api.onRequest(tSim.ctx, tSim.node('a'), tSim.R('a'), req(44, 100, 100), (ok, err) => out.push([ok, err ?? null]));
+    return out;
+  };
+  assert.deepEqual(toggleOutcome(true), toggleOutcome(false), 'reading routeInfo() does not alter live quota toggle outcome');
+
+  // 7) P1 #7: Fractional sub-one TPM (0.5) is consistent in admission, saturation, load and refill.
+  for (const fieldKey of ['itpm', 'otpm']) {
+    const fSim = new Sim(graph([N('a', 'api', { ...PAID, [fieldKey]: 0.5 })], []), 1);
+    const fLog = [];
+    api.onRequest(fSim.ctx, fSim.node('a'), fSim.R('a'), req(50, 1, 1), (ok, err) => fLog.push([50, ok, err ?? null]));
+    assert.equal(fSim.ctx.routeInfo('a').saturated, true, `${fieldKey}=0.5 saturated after 1-token call`);
+    assert.ok(fSim.ctx.routeInfo('a').load >= 1, `${fieldKey}=0.5 load >= 1 while saturated`);
+    api.onRequest(fSim.ctx, fSim.node('a'), fSim.R('a'), req(51, 1, 1), (ok, err) => fLog.push([51, ok, err ?? null]));
+    assert.deepEqual(fLog, [[51, false, 'api_429']], `${fieldKey}=0.5 rejects immediate 2nd 1-token call`);
+    steps(fSim, 12100); // > 120 s refills 1 token at 0.5/60 tok/s
+    assert.equal(fSim.ctx.routeInfo('a').saturated, false, `${fieldKey}=0.5 clears saturation after 120 s`);
+    api.onRequest(fSim.ctx, fSim.node('a'), fSim.R('a'), req(52, 1, 1), (ok, err) => fLog.push([52, ok, err ?? null]));
+    steps(fSim, 200);
+    assert.deepEqual(fLog, [[51, false, 'api_429'], [50, true, null], [52, true, null]], `${fieldKey}=0.5 admits after refill`);
+  }
+
+  // 8) P2 #10: Genuine router failover where primary actually receives the call, returns api_429, and fails over.
+  for (const failover of [true, false]) {
+    const foSim = new Sim(graph([
+      N('r', 'router', { strategy: 'rr', burst: false, failover }),
+      N('a', 'api', { ...PAID, itpm: 1000 }, 10),
+      N('b', 'api', PAID, 20),
+    ], [['r', 'a'], ['r', 'b']]), 1);
+    const foLog = [];
+    foSim.registry.get('router').onRequest(foSim.ctx, foSim.node('r'), foSim.R('r'), req(60, 2000, 10), (ok, err) => foLog.push([ok, err ?? null]));
+    steps(foSim, 200);
+    assert.equal(foSim.R('a').nIn, 1, `failover=${failover}: primary a received the call`);
+    assert.equal(foSim.R('a').nErr, 1, `failover=${failover}: primary a failed with api_429`);
+    assert.equal(foSim.R('b').nIn, failover ? 1 : 0, `failover=${failover}: secondary b call count`);
+    assert.deepEqual(foLog, [failover ? [true, null] : [false, 'api_429']], `failover=${failover}: outcome`);
+  }
 });

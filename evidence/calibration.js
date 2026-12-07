@@ -81,10 +81,14 @@ function calibrationProof(g, selector, sets) {
   const out = fields.filter(([, v]) => !Number.isFinite(v)).map(([key, v]) => ({ code: 'calibration_overflow', key, fitted: v }));
   const nodes = selectNodes(g, selector);
   if (!nodes.length) return [...out, { code: 'calibration_no_nodes', node: selector }];
-  for (const n of nodes) for (const [key, v] of fields.filter(([, x]) => Number.isFinite(x))) {
-    const value = n.p[key];
-    if (typeof value !== 'number' || !Number.isFinite(value)) out.push({ code: 'calibration_missing', node: n.name, key, fitted: v });
-    else if (Math.abs(value - v) > 0.05 * Math.abs(v) + 1e-9) out.push({ code: 'calibration_mismatch', node: n.name, key, value, fitted: v });
+  for (const n of nodes) {
+    const type = T.TYPES[n.type];
+    for (const [key, v] of fields.filter(([, x]) => Number.isFinite(x))) {
+      const field = type && type.fields.find((f) => f.k === key);
+      const value = field && field.calibration ? n.p[key] : undefined;
+      if (typeof value !== 'number' || !Number.isFinite(value)) out.push({ code: 'calibration_missing', node: n.name, key, fitted: v });
+      else if (Math.abs(value - v) > 0.05 * Math.abs(v) + 1e-9) out.push({ code: 'calibration_mismatch', node: n.name, key, value, fitted: v });
+    }
   }
   return out;
 }

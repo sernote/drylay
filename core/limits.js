@@ -1,21 +1,26 @@
 'use strict';
 // Rate limits shared by the gateway and the external API, and the errors that no retry can fix.
 
-// A token bucket in state.bucket and state.lastRefill: up to max(1, limit) requests at once, refilled at limit per
-// second. A limit of 0 or less lets everything through.
-function takeToken(state, limit, now) {
+// A token bucket in state.bucket, state.lastRefill (and optional state.need): up to cap tokens at once
+// (default max(1, limit)), refilled at limit per second; cost tokens per call (negative cost refunds up to cap).
+// A limit of 0 or less lets everything through.
+function takeToken(state, limit, now, cost = 1, cap = Math.max(1, limit)) {
   if (!(limit > 0)) return true;
-  state.bucket = tokensLeft(state, limit, now); state.lastRefill = now;
-  if (state.bucket < 1) return false;
-  state.bucket -= 1; return true;
+  state.bucket = tokensLeft(state, limit, now, cap); state.lastRefill = now;
+  if (cost < 0) {
+    state.bucket = Math.min(cap, state.bucket - cost);
+    if (state.need > 0 && state.bucket >= state.need) state.need = 0;
+    return true;
+  }
+  if (state.bucket < cost) { state.need = Math.min(cap, cost); return false; }
+  state.bucket -= cost; state.need = 0; return true;
 }
 
-// How many tokens the bucket holds at now, without taking one: what a router may read between calls, where the
+// How many tokens the bucket holds at now, without taking any: what a router may read between calls, where the
 // stored bucket is as old as the last request. A bucket no call has touched yet is full, and no limit is no bound.
-function tokensLeft(state, limit, now) {
+function tokensLeft(state, limit, now, cap = Math.max(1, limit)) {
   if (!(limit > 0)) return Infinity;
-  const burst = Math.max(1, limit);
-  return state.bucket == null ? burst : Math.min(burst, state.bucket + (now - state.lastRefill) * limit);
+  return state.bucket == null ? cap : Math.min(cap, state.bucket + (now - state.lastRefill) * limit);
 }
 
 // Whether no retry can fix an error. '429' is a gateway's own limit: it goes back to the client and is not retried.

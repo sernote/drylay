@@ -145,6 +145,15 @@ test('calibration without a fitted model field, without selected nodes or withou
   const gateways = g.nodes.filter((x) => x.type === 'gateway').map((x) => x.name);
   assert.ok(gateways.length);
   assert.deepEqual(calibrationProof(g, '@gateway', [['decodeTps', tps], ['costHour', 5]]), gateways.map((node) => ({ code: 'calibration_missing', node, key: 'decodeTps', fitted: tps })));
+  // External API declares prefillTps without calibration: true, so it must not pass calibrationProof or calibrate --apply.
+  const apiG = require('../types.js').sanitize({ nodes: [{ id: 'a', type: 'api', name: 'API', p: { prefillTps: 1000 } }], edges: [] });
+  assert.deepEqual(calibrationProof(apiG, '@api', [['prefillTps', 1000]]), [{ code: 'calibration_missing', node: 'API', key: 'prefillTps', fitted: 1000 }]);
+  const dir = tmp(), sc = path.join(dir, 'api.json'), obs = path.join(dir, 'pre.json'), out = path.join(dir, 'out.json');
+  fs.writeFileSync(sc, JSON.stringify(apiG));
+  fs.writeFileSync(obs, JSON.stringify({ prefill: [{ uncached_tokens: 1000, ttft_ms: 1000 }, { uncached_tokens: 2000, ttft_ms: 2000 }] }));
+  const r = run(['calibrate', '--obs', obs, '--apply', sc, '--node', '@api', '-o', out]);
+  assert.equal(r.code, 2, r.err);
+  assert.equal(fs.existsSync(out), false);
 });
 
 // Measurements so small that the fitted rate overflows: no number on a node can be within 5 % of it.
