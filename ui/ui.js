@@ -216,6 +216,7 @@ const diagram = createGraphView({
 });
 const results = createResults({
   session, setRunning, blocked: traceFilesBlock, renderLive, save, caseCard,
+  basisNote: () => (openCase ? cases.basisNote(openCase.slug, session.graph.basisNote) : session.graph.basisNote),
   renderChaos: () => inspector.renderChaos(), onBaselineChange: saveCaseBase,
 });
 const inspector = createInspector({
@@ -405,7 +406,12 @@ function openJSON() { $('#json').value = exportJSON(); $('#json-msg').textConten
 $('#json-copy').addEventListener('click', async () => {
   const ta = $('#json'); ta.select();
   try { await navigator.clipboard.writeText(ta.value); $('#json-copy').textContent = tr('Copied', 'Скопировано'); }
-  catch (e) { try { document.execCommand('copy'); $('#json-copy').textContent = tr('Copied', 'Скопировано'); } catch (e2) { $('#json-msg').textContent = tr('Copy failed. The text is selected so you can copy it manually.', 'Не получилось скопировать. Текст выделен: скопируйте его вручную.'); } }
+  catch (e) {
+    let copied = false;
+    try { copied = document.execCommand('copy'); } catch (e2) { /* reported below */ }
+    if (copied) $('#json-copy').textContent = tr('Copied', 'Скопировано');
+    else $('#json-msg').textContent = tr('Copy failed. The text is selected so you can copy it manually.', 'Не получилось скопировать. Текст выделен: скопируйте его вручную.');
+  }
   setTimeout(() => { $('#json-copy').textContent = tr('Copy', 'Скопировать'); }, 1600);
 });
 $('#json-load').addEventListener('click', () => {
@@ -419,15 +425,16 @@ $('#json-rejected').addEventListener('click', showRejected);
 async function copyCommand(btn) {
   const text = btn.dataset.copyCmd;
   if (!text) return;
+  let copied = true;
   try {
     await navigator.clipboard.writeText(text);
   } catch {
     const ta = document.createElement('textarea');
     ta.value = text; ta.style.cssText = 'position:fixed;opacity:0';
     document.body.append(ta); ta.select();
-    try { document.execCommand('copy'); } finally { ta.remove(); }
+    try { copied = document.execCommand('copy'); } catch { copied = false; } finally { ta.remove(); }
   }
-  btn.textContent = tr('Copied', 'Скопировано');
+  btn.textContent = copied ? tr('Copied', 'Скопировано') : tr('Copy failed', 'Не удалось скопировать');
   clearTimeout(btn._copyT);
   btn._copyT = setTimeout(() => { btn.textContent = tr('Copy', 'Скопировать'); }, 1600);
 }

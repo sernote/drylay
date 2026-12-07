@@ -18,10 +18,15 @@ function createCaseCatalog(records) {
     // [{slug, title, question}] in directory order.
     list: () => records.map((r) => ({ slug: r.slug, title: copyOf(r).title, question: copyOf(r).question })),
     has: (slug) => !!find(slug),
-    // {title, question, answer, variants: {a: label, b?: label}, run: {duration, warmup, seeds}} or null.
+    // {title, question, answer, variants: {a: label, b?: label}, basisNote?, run: {duration, warmup, seeds}} or null.
     copy(slug) {
       const r = find(slug);
       return r && { ...copyOf(r), run: { ...r.run } };
+    },
+    // A diagram's evidence note in the language of the page when it is the case scenario's own note, else note as is.
+    basisNote(slug, note) {
+      const r = find(slug);
+      return r && note && r.copy.en.basisNote === note ? copyOf(r).basisNote || note : note;
     },
     // The scenario document of a variant, a new object at every call; null for an unknown case or variant.
     document(slug, variant = 'a') {

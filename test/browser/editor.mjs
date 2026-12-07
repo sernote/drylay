@@ -887,4 +887,38 @@ export const checks = [
       assert.doesNotMatch(note, /Annual savings/, note);
     },
   },
+
+  {
+    name: 'changing the target utilization keeps a saved baseline comparable',
+    async run({ open }) {
+      const { page } = await open();
+      await importJSON(page, { ...REPLAY, events: [] });
+      await stand(page);
+      await page.locator(TEN_MINUTES).click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      await page.locator('#insp [data-ab="save"]').click();
+      await page.locator('#cfg-thr').fill('60');
+      assert.doesNotMatch(await page.locator('#st-ab').textContent(), /The diagram changed/);
+      assert.equal(await page.locator('#st-ab tbody tr').nth(0).locator('td').nth(1).textContent().then((t) => t !== '—'), true, 'Current keeps its numbers');
+    },
+  },
+  {
+    name: 'a copy that the browser refuses says so instead of “Copied”',
+    async run({ open }) {
+      const init = () => {
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('denied')) } });
+        document.execCommand = () => false;
+      };
+      const { page } = await open({ init });
+      await page.locator('#menu summary').click();
+      await page.locator('[data-dlg="json"]').click();
+      await page.locator('#json-copy').click();
+      await page.waitForFunction(() => document.querySelector('#json-msg').textContent !== '');
+      assert.match(await page.locator('#json-msg').textContent(), /^Copy failed\./);
+      assert.notEqual(await page.locator('#json-copy').textContent(), 'Copied');
+      await page.locator('#json-cli-copy').click();
+      await page.waitForFunction(() => document.querySelector('#json-cli-copy').textContent !== 'Copy');
+      assert.equal(await page.locator('#json-cli-copy').textContent(), 'Copy failed');
+    },
+  },
 ];

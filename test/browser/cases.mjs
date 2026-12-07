@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 
 const require = createRequire(import.meta.url);
 const repo = path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..');
@@ -447,6 +448,22 @@ export const checks = [
       assert.equal(await page.evaluate(() => document.querySelector('#cases-menu').open), false, 'Escape closes Cases menu');
       await page.locator('#language').click();
       assert.equal(await page.locator('#cases-menu summary').textContent(), 'Кейсы');
+    },
+  },
+
+  {
+    name: 'a validated case shows what its measurements cover in the language of the page',
+    async run({ open }) {
+      const slug = 'inferencex-glm5-decode', dir = new URL(`../../cases/${slug}/`, import.meta.url);
+      const note = JSON.parse(readFileSync(new URL('scenario.json', dir), 'utf8')).basisNote;
+      const ru = JSON.parse(readFileSync(new URL('case.json', dir), 'utf8')).translations.ru[note];
+      const { page } = await open({ hash: `?case=${slug}&lang=ru` });
+      await page.evaluate(() => window.__drylay.select({ kind: 'stand' }));
+      assert.equal(await page.locator('#insp .basis-scope').textContent(), ru);
+      assert.match(await page.locator('#k-basis').evaluate((b) => b.parentNode.title), new RegExp(ru.slice(0, 40).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      await page.locator('#language').click();
+      await page.evaluate(() => window.__drylay.select({ kind: 'stand' }));
+      assert.equal(await page.locator('#insp .basis-scope').textContent(), note);
     },
   },
 ];

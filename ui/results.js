@@ -22,14 +22,15 @@ function errorLabel(k) {
 }
 
 // ctx: session; setRunning(value); blocked(): a start is refused and the user told why; renderLive(force);
-// renderChaos(); save(); caseCard(): the HTML of the open bundled case, or ''. The page passes the session's fast-forward reports to replayChanged(kind).
+// renderChaos(); save(); caseCard(): the HTML of the open bundled case, or ''; basisNote(): the open diagram's evidence
+// note in the language of the page. The page passes the session's fast-forward reports to replayChanged(kind).
 function createResults(ctx) {
   const { session } = ctx;
   const $ = (s) => document.querySelector(s);
 
   function renderStand() {
     const G = session.graph;
-    const scope = G.basis === 'validated' && G.basisNote ? `<p class="note basis-scope">${esc(G.basisNote)}</p>` : '';
+    const scope = G.basis === 'validated' && G.basisNote ? `<p class="note basis-scope">${esc(ctx.basisNote())}</p>` : '';
     $('#insp').innerHTML = `<h2>${tr('Run summary', 'Стенд')}<button class="x" data-act="close" aria-label="${tr('Close', 'Закрыть')}">×</button></h2>${ctx.caseCard()}${scope}
     <h3>${tr('Run cost', 'Деньги за прогон')}</h3><dl class="kv" id="st-money"></dl><p class="note" id="st-perreq"></p><p class="note" id="st-even"></p>
     <h3>${tr('LLM capacity', 'Мощность LLM')}</h3><dl class="kv" id="st-cap"></dl><dl class="kv" id="st-tpot"></dl><p class="note" id="st-need"></p>
@@ -59,7 +60,7 @@ function createResults(ctx) {
       [tr('Per successful request', 'За успешный запрос'), warming ? '—' : usd(s.perReq)], [tr('Per million output tokens', 'За млн токенов ответа'), warming ? '—' : usd(s.perMTok)],
       ...(s.nOwn ? [[tr('Idle time on owned GPUs', 'Своё железо простаивает'), num(s.ownIdleDay) + tr(' GPU-hours/day', ' GPU-ч в сутки')]] : [])]));
     setHTML($('#st-perreq'), !started ? '' : warming
-      ? tr('Warming up… Unit costs appear once enough requests finish or 25 s elapse.', 'Прогрев… Устойчивая цена появится после первых завершений или 25 с прогона.')
+      ? tr('Warming up… Unit costs appear once enough requests finish or 25 s elapse.', 'Мало данных: цена запроса появится после 20 завершений или 25 с.')
       : s.perReq == null ? '' : tr(
         'Cost per successful request divides total spend by successful completions during the run. Failed and unfinished requests also incur costs, which can skew the result early in a run or when requests take a long time.',
         '«За успешный запрос» — все расходы за прогон, делённые на успешные завершения за то же время. Неуспешные запросы и те, что ещё в работе, тоже стоят денег: в начале прогона и на длинных запросах число смещено.'
@@ -182,7 +183,7 @@ function createResults(ctx) {
             const delta = (prShift > 0 ? '+' : '−') + percent(Math.abs(prShift) * 100);
             const okShifted = B.okShare != null && s.okShare != null && Math.abs(s.okShare - B.okShare) >= 0.005;
             verdict = okShifted
-              ? message('Hourly spend stayed the same, but cost per successful request changed by {0} because success rate shifted.', 'Почасовой расход не изменился, но цена успешного запроса изменилась на {0} из-за доли успешных.', delta)
+              ? message('Hourly spend stayed the same, but cost per successful request changed by {0} because success rate shifted.', 'Почасовой расход тот же, но цена успешного запроса сдвинулась на {0}, потому что изменилась доля успешных.', delta)
               : message('Hourly spend stayed the same, while cost per successful request changed by {0}.', 'Почасовой расход не изменился, но цена успешного запроса изменилась на {0}.', delta);
           } else {
             verdict = tr('Spending stayed the same.', 'Расход не изменился.');
@@ -191,7 +192,7 @@ function createResults(ctx) {
           if (degraded) {
             verdict = message('Hourly spend is {0}/year lower, but the pool is overloaded or dropping requests (not a valid saving).', 'Почасовой расход ниже на {0} в год, но пул перегружен или теряет запросы — это не экономия.', usd(eff));
           } else if (assumed) {
-            verdict = message('Illustrative difference on assumed prices: {0}/year (compare variants, not a budget forecast).', 'Условная разница при текущих ценах: {0} в год (сравнение вариантов, не прогноз бюджета).', usd(eff));
+            verdict = message('Illustrative difference on assumed prices: {0}/year (compare variants, not a budget forecast).', 'Условная разница при условных ценах: {0} в год (сравнение вариантов, не прогноз бюджета).', usd(eff));
           } else {
             verdict = dot(message('Annual savings at this load: {0}', 'Экономия за год при такой нагрузке: {0}', usd(eff)));
           }
@@ -243,7 +244,8 @@ function createResults(ctx) {
   insp.addEventListener('input', (ev) => {
     if (ev.target.id !== 'cfg-thr') return;
     const v = parseFloat(ev.target.value); if (!isFinite(v)) return;
-    session.editInputs((G) => { G.cfg.thr = Math.min(100, Math.max(10, v)); }, { key: 'cfg:thr' });
+    // The target only sizes the pool: the run and the baseline's traffic stay comparable.
+    session.editInputs((G) => { G.cfg.thr = Math.min(100, Math.max(10, v)); }, { key: 'cfg:thr', layoutOnly: true });
     renderStandLive(true); ctx.save();
   });
   insp.addEventListener('click', (ev) => {
@@ -287,7 +289,7 @@ function createResults(ctx) {
     const day = sim.dayMode(), hod = sim.hourOfDay();
     setText($('#clock'), day ? message('day {0}, {1}:{2}', 'сутки {0}, {1}:{2}', Math.floor(sim.t / DAY) + 1, String(Math.floor(hod)).padStart(2, '0'), String(Math.floor(hod % 1 * 60)).padStart(2, '0')) : clock(sim.t));
     const bs = G.basis && BASIS[G.basis] ? G.basis : 'assumed', bk = $('#k-basis');
-    setText(bk, BASIS[bs]); bk.parentNode.className = 'kpi basis b-' + bs; bk.parentNode.title = BASIS_HINT[bs] + (G.basisNote ? '. ' + G.basisNote : '');
+    setText(bk, BASIS[bs]); bk.parentNode.className = 'kpi basis b-' + bs; bk.parentNode.title = BASIS_HINT[bs] + (G.basisNote ? '. ' + ctx.basisNote() : '');
     const s = sim.snapshot();
     setText($('#k-rps'), started ? rate(s.rps) : '—');
     setText($('#k-ok'), started ? metricPct('okShare', s.okShare) : '—'); $('#k-ok').parentNode.classList.toggle('bad', s.okShare != null && s.okShare < 0.99);
