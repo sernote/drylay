@@ -18,9 +18,9 @@ function template(name, dir) {
   };
   const link = (a, b) => E.push({ id: 'e' + (E.length + 1), from: a, to: b });
   if (name === 'platform') {
-    // Two nodes at about 70 % peak with a slower external API for overflow: taking a node down sends traffic to the
-    // API and makes both latency and spending worse, the first thing a new visitor tries.
-    const n1 = add('source', typeText('Product apps', 'Продуктовые сервисы'), 0, 0.4, { rps: 5, prompt: 3000, sharedPct: 65, prefixes: 5, out: 250 });
+    // Two nodes at about 65 % peak, under the 75 % target, with a slower external API for overflow: taking a node down
+    // sends traffic to the API and makes both latency and spending worse, the first thing a new visitor tries.
+    const n1 = add('source', typeText('Product apps', 'Продуктовые сервисы'), 0, 0.4, { rps: 4, prompt: 3000, sharedPct: 65, prefixes: 5, out: 250 });
     const n2 = add('source', typeText('Assistant', 'Ассистент'), 0, 1.9, { rps: 0.2, prompt: 2500, sharedPct: 70, prefixes: 4, out: 300, timeout: 120 });
     const n3 = add('gateway', typeText('LLM gateway', 'LLM-шлюз'), 2, 0.8, { limit: 25 });
     const n4 = add('agent', typeText('Agent', 'Агент'), 1, 1.9, { steps: 3 });

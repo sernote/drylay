@@ -854,4 +854,37 @@ export const checks = [
       assert.match(note, /increase cacheK or shorten prompts/, note);
     },
   },
+
+  {
+    name: 'a price edit at full success is an illustrative difference even when the target asks for more nodes, and stays one when either side is assumed',
+    async run({ open }) {
+      const { page } = await open();
+      // At 5 requests a second the starter peaks near 80 %: the 75 % target asks for a third node, but nothing is lost.
+      const g = T.template('platform', 'h');
+      g.nodes[0].p.rps = 5;
+      await importJSON(page, g);
+      await stand(page);
+      await page.locator(TEN_MINUTES).click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      await page.locator('#insp [data-ab="save"]').click();
+      await node(page, 'n8').click();
+      await page.locator('#insp [data-k="costHour"]').fill('4');
+      await stand(page);
+      const verdict = async () => {
+        await page.locator('#insp [data-ab="rerun"]').click();
+        await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+        return page.locator('#st-ab .note').textContent();
+      };
+      let note = await verdict();
+      const s = await page.evaluate(() => { const s = window.__drylay.sim.summary(75, true); return { need: s.need, nLlm: s.nLlm, ok: s.okShare, atLeast: s.needAtLeast }; });
+      assert.ok(s.need > s.nLlm && s.ok >= 0.99 && !s.atLeast, JSON.stringify(s));
+      assert.match(note, /Illustrative difference on assumed prices/, note);
+      assert.doesNotMatch(note, /overloaded|not a valid saving/, note);
+      // The current diagram claims validated evidence, the baseline was assumed: the money is still illustrative.
+      await page.evaluate(() => { window.__drylay.G.basis = 'validated'; });
+      note = await verdict();
+      assert.match(note, /Illustrative difference on assumed prices/, note);
+      assert.doesNotMatch(note, /Annual savings/, note);
+    },
+  },
 ];

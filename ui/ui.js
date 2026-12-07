@@ -179,7 +179,7 @@ function saveCaseBase() {
     if (openCase && session.baseline) {
       sessionStorage.setItem(CASE_BASE_KEY, JSON.stringify({
         slug: openCase.slug, variant: openCase.variant,
-        s: session.baseline.s, script: session.baseline.script,
+        s: session.baseline.s, script: session.baseline.script, basis: session.baseline.basis,
       }));
     } else {
       sessionStorage.removeItem(CASE_BASE_KEY);

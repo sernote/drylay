@@ -158,7 +158,10 @@ ok('init platform создаёт 9-узловую стартовую схему 
   assert(main(['check', f]).includes('Замечаний нет'), 'check platform');
   const r = J('run', f, '--seeds', '1', '--duration', '120', '--warmup', '0');
   assert.strictEqual(r.nodes.length, 9);
-  for (const node of r.nodes) assert(node.rps > 0, `node ${node.name} must carry traffic, got ${node.rps}`);
+  // The external API is the overflow path: the pool has headroom at the start, so the API carries traffic once LLM-1 is down.
+  const api = 'Внешний API', down = J('run', f, '--seeds', '1', '--duration', '120', '--warmup', '0', '--event', '0:kill:LLM-1');
+  for (const node of r.nodes) if (node.name !== api) assert(node.rps > 0, `node ${node.name} must carry traffic, got ${node.rps}`);
+  assert(down.nodes.find((x) => x.name === api).rps > 0, 'the external API takes the failover');
   // template('gateway') stays 6 nodes unchanged
   const gw = JSON.parse(main(['init', 'gateway']));
   assert.strictEqual(gw.nodes.length, 6);

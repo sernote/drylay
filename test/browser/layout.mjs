@@ -270,11 +270,15 @@ export const checks = [
       // Opened in the language, and switched to it from the other one after the run.
       for (const start of [language, language === 'en' ? 'ru' : 'en']) {
         const { page } = await open({ viewport: { width: 1440, height: 900 }, hash: `?lang=${start}` });
+        // The starter opens with headroom; 6 requests a second from its product apps keep an LLM card bound.
+        await page.evaluate(() => window.__drylay.select({ kind: 'node', id: window.__drylay.G.nodes.find((n) => n.type === 'source').id }));
+        await page.locator('#insp [data-k="rps"]').fill('6');
+        await page.evaluate(() => window.__drylay.select({ kind: 'stand' }));
         await fastForward(page);
         await setLanguage(page, language);
         await frame(page);
         const cards = await bounds(page), marked = cards.filter((c) => c.mark);
-        assert.ok(marked.length > 0, `after ten minutes the draft has a bound LLM card: ${JSON.stringify(cards)}`);
+        assert.ok(marked.length > 0, `after ten minutes the busier draft has a bound LLM card: ${JSON.stringify(cards)}`);
         const ax = await axCards(page);
         for (const c of cards) {
           const kind = Object.keys(BOUND[language]).find((k) => BOUND[language][k][0] === c.mark);

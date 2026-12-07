@@ -362,4 +362,18 @@ ok('a drag is a layout change unless it reorders the calls of a node the dragged
   assert.equal(g.nodes[2].y, 200, 'one undo step');
 });
 
+ok('the baseline keeps the evidence level it was saved on', () => {
+  const g = flow(); g.basis = 'validated';
+  const session = createEditorSession(g, makeSim);
+  stepUntil(session, () => session.sim.t > 1);
+  session.saveBaseline();
+  assert.equal(session.baseline.basis, 'validated');
+  g.basis = 'assumed';
+  assert.equal(session.baseline.basis, 'validated', 'a later change of the diagram does not reach the baseline');
+  session.restoreBaseline({ s: session.baseline.s, script: [], basis: 'calibrated' }, false);
+  assert.equal(session.baseline.basis, 'calibrated');
+  session.restoreBaseline({ s: session.baseline.s, script: [] }, false);
+  assert.equal(session.baseline.basis, 'assumed', 'a baseline stored without its evidence counts as assumed');
+});
+
 console.log(`\n${n} editor session checks passed`);

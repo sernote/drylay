@@ -176,16 +176,20 @@ function createEditorSession(graph, makeSim, options = {}) {
       return { ...shared(r), ...family(r, n) };
     },
     edgeReading(id) { const e = shown().E(id); return { rate: e.rate, errRate: e.errRate }; },
-    // The observed run and its events become the baseline. A busy job is partial: it is refused.
+    // The observed run, its events and the evidence level of the diagram become the baseline. A busy job is partial:
+    // it is refused.
     saveBaseline() {
       if (job) return false;
-      baseline = { s: sim.summary(graph.cfg.thr, true), script: sim.script.map((a) => ({ ...a })) };
+      baseline = { s: sim.summary(graph.cfg.thr, true), script: sim.script.map((a) => ({ ...a })), basis: graph.basis || 'assumed' };
       stale = null; faults = [];
       return true;
     },
     restoreBaseline(saved, isStale = true) {
       if (!saved || !saved.s) return false;
-      baseline = { s: { ...saved.s }, script: Array.isArray(saved.script) ? saved.script.map((a) => ({ ...a })) : [], useGraphPlan: !!isStale };
+      baseline = {
+        s: { ...saved.s }, script: Array.isArray(saved.script) ? saved.script.map((a) => ({ ...a })) : [],
+        basis: typeof saved.basis === 'string' ? saved.basis : 'assumed', useGraphPlan: !!isStale,
+      };
       stale = isStale ? 'edit' : null;
       return true;
     },

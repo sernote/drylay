@@ -371,6 +371,9 @@ function cmdRun(pos, opt, agent) {
   ].join('\n');
 }
 
+// B completes under 99 % of its requests and fewer than A: lower spend then comes from lost work, not a saving, as the
+// board says too.
+const lostRequests = (a, b) => b.mean.okShare != null && b.mean.okShare < 0.99 && (a.mean.okShare == null || b.mean.okShare < a.mean.okShare - 0.005);
 const num = (x) => x != null && isFinite(x);
 // A против B по одной метрике: числа считает experiments/compare.js, вердикт и направление словами — здесь
 function wordComparison(m) {
@@ -414,7 +417,9 @@ function cmdCompare(pos, opt, agent) {
   const lines = [msg("# Before and after"), '', msg("A (baseline): {0}", pos[0]) + (opt.set ? ' + ' + opt.set.join('; ') : ''), `B: ${pos[1] || pos[0]}` + (opt['set-b'] ? ' + ' + opt['set-b'].join('; ') : ''), basisLine(basis === basisOf(gA) ? gA : { ...gB, basis: 'assumed', lowered: true, basisNote: undefined }), head(pos[0], a, o),
     ...(ownWindows ? [msg("Each variant ran in its own window: A {0} s after {1} s of warmup, B {2} s after {3} s of warmup.", a.duration, a.warmup, b.duration, b.warmup)] : []), ...quoted(evWarn), '',
     table([msg("Metric"), 'A', 'B', 'Δ', msg("Direction"), msg("Consistency")], rows), '', changeNote('Δ'), '',
-    Math.abs(effMean) < 1 ? msg("Spending stayed the same.") : msg("Annual effect at this load: {0} of ${1} (across seeds, {2} to {3}, positive means savings).", effMean > 0 ? msg("savings") : msg("a cost increase"), Math.abs(effMean).toFixed(0), effMin.toFixed(0), effMax.toFixed(0))];
+    Math.abs(effMean) < 1 ? msg("Spending stayed the same.")
+      : effMean > 0 && lostRequests(a, b) ? msg("Hourly spend is ${0}/year lower at this load, but the success rate dropped from {1} % to {2} % (not a valid saving).", effMean.toFixed(0), fmt('okShare', a.mean.okShare), fmt('okShare', b.mean.okShare))
+        : msg("Annual effect at this load: {0} of ${1} (across seeds, {2} to {3}, positive means savings).", effMean > 0 ? msg("savings") : msg("a cost increase"), Math.abs(effMean).toFixed(0), effMin.toFixed(0), effMax.toFixed(0))];
   if (volume) lines.push(msg("Arrival counts differ. Traffic volume explains part of the cost difference."));
   if (slo.length) lines.push('', msg("SLO conditions compare the seed means."), msg("SLO for A: {0}.", sloA.length ? msg("failed — ") + sloA.join('; ') : msg("met")), msg("SLO for B: {0}.", sloB.length ? msg("failed — ") + sloB.join('; ') : msg("met")));
   for (const [x, nm] of [[a, 'A'], [b, 'B']]) if (x.needAtLeast || x.kvUnfit) lines.push('', nm + ': ' + sizeNote(x, pos[0], nm === 'A' ? opt.set : (opt.set || []).concat(opt['set-b'] || [])));

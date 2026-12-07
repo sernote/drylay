@@ -168,9 +168,13 @@ function createResults(ctx) {
       } else if (!same) {
         h += `<p class="note">${message('The baseline ran for {0} and this run lasted {1}. Click “Run for the same duration” to compare equal intervals.', 'База шла {0}, текущий прогон {1}. Чтобы сравнение было честным, нажмите «Прогнать столько же».', clock(B.T), clock(s.T))}</p>`;
       } else {
-        const G = session.graph, basis = G.basis && BASIS[G.basis] ? G.basis : 'assumed';
+        // Money is a forecast only when both sides stand on measured evidence; either side assumed makes it illustrative.
+        const known = (b) => (b && BASIS[b] ? b : 'assumed');
+        const assumed = known(session.graph.basis) === 'assumed' || known(base.basis) === 'assumed';
         const eff = (B.perHour - s.perHour) * 8760;
-        const degraded = !!(s.kvUnfit || s.needAtLeast || (s.need != null && s.need > s.nLlm) || (s.okShare != null && s.okShare < 0.99));
+        // Saturation or lost requests only: a target that asks for more nodes is not an overloaded pool. Without kvUnfit,
+        // needAtLeast is a saturated pool.
+        const degraded = !!(s.kvUnfit || s.needAtLeast || (s.okShare != null && s.okShare < 0.99));
         let verdict;
         if (Math.abs(eff) < 1) {
           const prShift = B.perReq != null && s.perReq != null && B.perReq > 0 ? (s.perReq - B.perReq) / B.perReq : 0;
@@ -186,7 +190,7 @@ function createResults(ctx) {
         } else if (eff > 0) {
           if (degraded) {
             verdict = message('Hourly spend is {0}/year lower, but the pool is overloaded or dropping requests (not a valid saving).', 'Почасовой расход ниже на {0} в год, но пул перегружен или теряет запросы — это не экономия.', usd(eff));
-          } else if (basis === 'assumed') {
+          } else if (assumed) {
             verdict = message('Illustrative difference on assumed prices: {0}/year (compare variants, not a budget forecast).', 'Условная разница при текущих ценах: {0} в год (сравнение вариантов, не прогноз бюджета).', usd(eff));
           } else {
             verdict = dot(message('Annual savings at this load: {0}', 'Экономия за год при такой нагрузке: {0}', usd(eff)));

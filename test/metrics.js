@@ -195,3 +195,32 @@ test('run prints the lower-bound node note and the KV note when queue_full and k
   assert.match(out, /Nodes needed is a lower bound\./, out);
   assert.match(out, /increase cacheK or shorten prompts\./, out);
 });
+
+/* ---------- lower spend that drops requests is not a saving ---------- */
+test('compare does not call lower spend a saving when B loses requests', () => {
+  const args = ['compare', 'scenarios/gateway.json', '--set-b', '@llm.costHour=3', '--set-b', '@llm.maxSeqs=4', '--duration', '120', '--seeds', '1'];
+  const en = cli('en', ...args);
+  assert.doesNotMatch(en, /savings of/, en);
+  assert.match(en, /^Hourly spend is \$\d+\/year lower at this load, but the success rate dropped from \d+\.\d+ % to \d+\.\d+ % \(not a valid saving\)\.$/m, en);
+  const ru = cli('ru', ...args);
+  assert.match(ru, /^Почасовой расход ниже на \$\d+ в год при такой нагрузке, но доля успешных упала с \d+[.,]\d+ % до \d+[.,]\d+ %: это не экономия\.$/m, ru);
+  // The same lower spend without lost requests stays a saving.
+  assert.match(cli('en', 'compare', 'scenarios/gateway.json', '--set-b', '@llm.costHour=3', '--duration', '120', '--seeds', '1'), /savings of \$/);
+});
+
+/* ---------- the platform starter opens with headroom ---------- */
+test('the platform starter peaks under the 75 % target and needs the two nodes it has; losing LLM-1 hurts latency and spend', () => {
+  const T = require('../types.js');
+  const fs = require('node:fs'), os = require('node:os');
+  const file = path.join(os.tmpdir(), `drylay-platform-${process.pid}.json`);
+  fs.writeFileSync(file, JSON.stringify(T.template('platform', 'h')));
+  try {
+    assert.equal(T.template('platform', 'h').nodes[0].p.rps, 4);
+    const base = JSON.parse(cli('en', 'run', file, '--json')), kill = JSON.parse(cli('en', 'run', file, '--event', '0:kill:LLM-1', '--json'));
+    assert.ok(base.mean.peak <= 0.75, `peak ${base.mean.peak}`);
+    assert.equal(base.mean.need, 2);
+    assert.equal(base.needAtLeast, false);
+    assert.ok(kill.mean.ttft95 > base.mean.ttft95 * 1.5, `TTFT p95 ${base.mean.ttft95} → ${kill.mean.ttft95}`);
+    assert.ok(kill.mean.perHour > base.mean.perHour * 1.2, `spend ${base.mean.perHour} → ${kill.mean.perHour}`);
+  } finally { fs.rmSync(file, { force: true }); }
+});
