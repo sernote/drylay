@@ -747,4 +747,35 @@ export const checks = [
       assert.doesNotMatch(assumedNote, /Annual savings/);
     },
   },
+  {
+    name: 'Escape closes an open Scenario menu before deselecting, and duplicating a node avoids overlapping existing nodes',
+    async run({ open }) {
+      const { page } = await open();
+      const llms = await page.evaluate(() => window.__drylay.G.nodes.filter((n) => n.type === 'llm').map((n) => n.id));
+      const lastLlm = llms.at(-1);
+      await node(page, lastLlm).click();
+      await page.locator('#menu summary').click();
+      assert.equal(await page.evaluate(() => document.querySelector('#menu').open), true);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.evaluate(() => document.querySelector('#menu').open), false, 'Escape closes Scenario menu');
+      assert.equal(await page.evaluate(() => document.body.classList.contains('has-sel')), true, 'first Escape keeps selection');
+      // Duplicate the bottom LLM node (above External API): the copy must not overlap any existing node.
+      await page.locator('#insp [data-act="dup"]').click();
+      const overlap = await page.evaluate(() => {
+        const nodes = window.__drylay.G.nodes, copy = nodes.at(-1);
+        const hOf = (n) => (n.type === 'llm' ? 104 : ['api', 'service', 'guardrails', 'classifier', 'cache', 'rag', 'tools', 'reranker'].includes(n.type) ? 62 : 54);
+        const h = hOf(copy);
+        return nodes.slice(0, -1).some((m) => Math.abs(m.x - copy.x) < 180 && copy.y < m.y + hOf(m) && m.y < copy.y + h);
+      });
+      assert.equal(overlap, false, 'duplicated node does not overlap existing nodes');
+      // Russian pluralization for agent steps.
+      await page.locator('#pal [data-type="agent"]').click();
+      const agentId = await page.evaluate(() => window.__drylay.G.nodes.at(-1).id);
+      await page.locator('#language').click();
+      for (const [steps, want] of [['1', '1 шаг на запрос'], ['3', '3 шага на запрос'], ['5', '5 шагов на запрос']]) {
+        await page.locator('#insp [data-k="steps"]').fill(steps);
+        assert.equal(await node(page, agentId).locator('.stx').textContent(), want);
+      }
+    },
+  },
 ];
