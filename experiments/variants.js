@@ -15,28 +15,65 @@ const nodeNames = (g) => g.nodes.map((n) => n.name);
 
 const cloneGraph = (g) => ({ dir: g.dir, basis: g.basis, basisNote: g.basisNote, lowered: g.lowered, cfg: { ...g.cfg }, events: (g.events || []).map((e) => ({ ...e })), nodes: g.nodes.map((n) => ({ ...n, p: { ...n.p } })), edges: g.edges.map((e) => ({ ...e })) });
 
+const MAX_GRAPH_NODES = 1024;
+const MAX_GRAPH_EDGES = 4096;
+const parsePoolSize = (raw) => (/^\d+$/.test(raw) ? Number(raw) : NaN);
+
+// Wildcard matcher where * matches any sequence of non-newline characters (matching legacy RegExp .* without /s),
+// in bounded worst-case time without regex backtracking.
+function matchWildcard(pattern, text) {
+  let pi = 0, ti = 0, star = -1, match = 0;
+  while (ti < text.length) {
+    if (pi < pattern.length && pattern[pi] === '*') { star = pi++; match = ti; }
+    else if (pi < pattern.length && pattern[pi] === text[ti]) { pi++; ti++; }
+    else if (star !== -1 && text[match] !== '\n' && text[match] !== '\r') { pi = star + 1; ti = ++match; }
+    else return false;
+  }
+  while (pi < pattern.length && pattern[pi] === '*') pi++;
+  return pi === pattern.length;
+}
+
+// Largest size of pool sel that stays within MAX_GRAPH_NODES and MAX_GRAPH_EDGES (at least the current pool size).
+function maxPoolSize(g, sel) {
+  const pool = selectNodes(g, sel);
+  if (!pool.length) return 0;
+  const proto = pool[0];
+  const deg = g.edges.filter((e) => e.from === proto.id || e.to === proto.id).length;
+  const byNodes = pool.length + Math.max(0, MAX_GRAPH_NODES - g.nodes.length);
+  const byEdges = deg > 0 ? pool.length + Math.max(0, Math.floor((MAX_GRAPH_EDGES - g.edges.length) / deg)) : MAX_GRAPH_NODES;
+  return Math.max(pool.length, Math.min(byNodes, byEdges));
+}
+
 // "@type" selects by type or kind, a pattern with * by name, anything else by name or ID.
 function selectNodes(g, sel) {
   if (sel.startsWith('@')) { const t = sel.slice(1); return g.nodes.filter((n) => n.type === t || kindOf(n.type) === t); }
-  if (sel.includes('*')) { const re = new RegExp('^' + sel.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$'); return g.nodes.filter((n) => re.test(n.name)); }
+  if (sel.includes('*')) { const pat = sel.replace(/\*+/g, '*'); return g.nodes.filter((n) => matchWildcard(pat, String(n.name || ''))); }
   return g.nodes.filter((n) => n.name === sel || n.id === sel);
 }
 
 // Resize the selected pool: drop the extra nodes or clone the first one next to the last.
 function setPool(g, sel, N) {
   const pool = selectNodes(g, sel); if (!pool.length) fail('pool_not_found', { selector: sel, available: nodeNames(g) });
-  if (!(N >= 1)) fail('pool_size', { size: N });
+  if (!Number.isSafeInteger(N) || N < 1) fail('pool_size', { size: N });
   if (N < pool.length) {
     const drop = new Set(pool.slice(N).map((n) => n.id));
     g.nodes = g.nodes.filter((n) => !drop.has(n.id)); g.edges = g.edges.filter((e) => !drop.has(e.from) && !drop.has(e.to));
     return;
   }
+  const add = N - pool.length;
+  if (!add) return;
   const proto = pool[0], last = pool[pool.length - 1];
+  const incident = g.edges.filter((e) => e.from === proto.id || e.to === proto.id);
+  const projectedNodes = g.nodes.length + add;
+  const projectedEdges = g.edges.length + add * incident.length;
+  if (projectedNodes > MAX_GRAPH_NODES || projectedEdges > MAX_GRAPH_EDGES) {
+    fail('pool_too_large', { selector: sel, size: N, nodes: projectedNodes, edges: projectedEdges, maxNodes: MAX_GRAPH_NODES, maxEdges: MAX_GRAPH_EDGES });
+  }
   for (let k = pool.length + 1; k <= N; k++) {
     const c = { ...proto, id: proto.id + '~' + k, name: proto.name.replace(/[-#]?\d+$/, '') + '#' + k, p: { ...proto.p },
       x: g.dir === 'v' ? last.x + 200 * (k - pool.length) : last.x, y: g.dir === 'v' ? last.y : last.y + 140 * (k - pool.length) };
     g.nodes.push(c);
-    for (const e of g.edges.filter((e) => e.from === proto.id || e.to === proto.id)) g.edges.push({ id: e.id + '~' + k, from: e.from === proto.id ? c.id : e.from, to: e.to === proto.id ? c.id : e.to });
+    for (const e of incident) g.edges.push({ id: e.id + '~' + k, from: e.from === proto.id ? c.id : e.from, to: e.to === proto.id ? c.id : e.to });
   }
 }
 
@@ -63,7 +100,7 @@ function applySet(g, spec) {
     return;
   }
   if (lhs.startsWith('pool:')) {
-    const sel = lhs.slice(5), N = parseInt(raw, 10), before = selectNodes(g, sel).length;
+    const sel = lhs.slice(5), N = parsePoolSize(raw), before = selectNodes(g, sel).length;
     setPool(g, sel, N); if (measured && N !== before) g.lowered = true;
     return;
   }
@@ -102,9 +139,9 @@ function projectPools(g, sets, sized) {
     if (eq < 1 || !lhs.startsWith('pool:')) continue;
     const sel = lhs.slice(5), n = selectNodes(p, sel).length;
     if (n) sized(sel, n);
-    try { setPool(p, sel, parseInt(spec.slice(eq + 1).trim(), 10)); } catch (e) { if (e instanceof InputError) break; throw e; }
+    try { setPool(p, sel, parsePoolSize(spec.slice(eq + 1).trim())); } catch (e) { if (e instanceof InputError) break; throw e; }
   }
   return p;
 }
 
-module.exports = { InputError, cloneGraph, selectNodes, setPool, applySet, withSets, projectPools };
+module.exports = { InputError, MAX_GRAPH_NODES, MAX_GRAPH_EDGES, maxPoolSize, cloneGraph, selectNodes, setPool, applySet, withSets, projectPools };

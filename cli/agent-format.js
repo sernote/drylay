@@ -32,7 +32,7 @@ const HINT = {
   node_not_found: OVERRIDE, ambiguous_node: OVERRIDE, pool_not_found: OVERRIDE, override_syntax: OVERRIDE, override_target: OVERRIDE,
   unknown_parameter: msg("Ask node cli.js schema --json --topic node.<type> for the parameters of the node type."),
   expected_number: OVERRIDE, expected_boolean: OVERRIDE, allowed_values: msg("Ask node cli.js schema --json --topic node.<type> for the allowed values."),
-  traffic_factor: OVERRIDE, pool_size: OVERRIDE,
+  traffic_factor: OVERRIDE, pool_size: OVERRIDE, pool_too_large: OVERRIDE,
   invalid_duration: msg("Give seconds, or a number with m, h or d, e.g. 600, 10m, 1h."),
   invalid_number: msg("Give a nonnegative whole number."),
   invalid_event: msg("Use \"second:action:node[:seconds]\", e.g. \"120:kill:LLM-2\"."),

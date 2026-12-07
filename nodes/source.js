@@ -9,6 +9,7 @@ const { lognormal, poisson } = require('../core/random.js');
 const { hourOfDay } = require('../core/clock.js');
 
 const BLOAT = 20000;                      // the "every scenario in the prompt" antipattern, tokens
+const MAX_PREFIXES = 10000;
 
 // The share of the peak rate now: three times during a spike, and on the daily profile a bell around 14:00 above the
 // night share.
@@ -25,9 +26,14 @@ function rate(ctx, node, state) {
 
 // A prefix in 0..K-1 by Zipf's law, one number of rnd. The cumulative weights of the last K are kept on the source.
 function zipf(state, K, rnd) {
-  K = Math.max(1, Math.round(K));
+  K = Math.min(MAX_PREFIXES, Math.max(1, Math.round(K) || 1));
   let c = state.prefixWeights;
-  if (!c || c.length !== K) { c = []; let s = 0; for (let i = 1; i <= K; i++) { s += 1 / i; c.push(s); } state.prefixWeights = c; }
+  if (!c || c.length !== K) {
+    c = new Float64Array(K);
+    let s = 0;
+    for (let i = 1; i <= K; i++) { s += 1 / i; c[i - 1] = s; }
+    state.prefixWeights = c;
+  }
   const x = rnd() * c[K - 1];
   let lo = 0, hi = K - 1;
   while (lo < hi) { const m = (lo + hi) >> 1; if (c[m] < x) lo = m + 1; else hi = m; }
@@ -86,7 +92,7 @@ module.exports = {
     field('rps', ['Requests per second', 'Запросов в секунду'], 8, { min: 0, max: 2000 }),
     field('prompt', ['Prompt length, tokens', 'Промпт, токенов'], 3000, { min: 1 }),
     field('sharedPct', ['Shared prefix, % of prompt', 'Общий префикс, % промпта'], 70, { min: 0, max: 100 }),
-    field('prefixes', ['Distinct prefixes', 'Разных префиксов'], 20, { min: 1 }),
+    field('prefixes', ['Distinct prefixes', 'Разных префиксов'], 20, { min: 1, max: MAX_PREFIXES }),
     field('out', ['Response length, tokens', 'Ответ, токенов'], 300, { min: 1 }),
     field('profile', ['Traffic profile', 'Профиль нагрузки'], 'flat', { g: ['Traffic profile and priority', 'Профиль и срочность'], options: [['flat', ['Steady', 'Ровный']], ['day', ['Daily, daytime peak', 'Суточный, пик днём']]] }),
     field('nightPct', ['Night traffic, % of peak', 'Ночью, % от пика'], 15, { min: 0, max: 100, showIf: (p) => p.profile === 'day' }),

@@ -121,9 +121,30 @@ function eventIssueOf(actionsOf, g, e) {
 }
 const eventProblemOf = (actionsOf, g, e) => { const x = eventIssueOf(actionsOf, g, e); return x ? x.message : null; };
 
+const MAX_DOCUMENT_NODES = 1024;
+const MAX_DOCUMENT_EDGES = 4096;
+const MAX_DOCUMENT_EVENTS = 16384;
+const MAX_DOCUMENT_TRACE_ROWS = 200000;
+const limitError = (en, ru) => Object.assign(new Error(typeText(en, ru)), { code: 'document_limit' });
+
 function reaches(g, from, to) {
+  if (from === to) return true;
+  const adj = new Map();
+  for (const e of g.edges) {
+    let next = adj.get(e.from);
+    if (!next) { next = []; adj.set(e.from, next); }
+    next.push(e.to);
+  }
   const seen = new Set([from]), st = [from];
-  while (st.length) { const c = st.pop(); if (c === to) return true; for (const e of g.edges) if (e.from === c && !seen.has(e.to)) { seen.add(e.to); st.push(e.to); } }
+  while (st.length) {
+    const c = st.pop(), next = adj.get(c);
+    if (!next) continue;
+    for (let i = 0; i < next.length; i++) {
+      const nb = next[i];
+      if (nb === to) return true;
+      if (!seen.has(nb)) { seen.add(nb); st.push(nb); }
+    }
+  }
   return false;
 }
 function edgeProblemOf(TERMINAL, SOURCE, g, from, to) {
@@ -222,7 +243,11 @@ function createScenarioTools(registry) {
   // One walk in source order. An invalid embedded trace still throws, as does a document without a nodes array.
   function inspect(raw) {
     if (!raw || !Array.isArray(raw.nodes)) throw new Error(typeText('The JSON must contain a nodes array', 'В JSON нет списка nodes'));
+    if (raw.nodes.length > MAX_DOCUMENT_NODES) throw limitError(`The JSON has ${raw.nodes.length} nodes (limit: ${MAX_DOCUMENT_NODES})`, `В JSON слишком много узлов: ${raw.nodes.length} (лимит: ${MAX_DOCUMENT_NODES})`);
+    if (Array.isArray(raw.edges) && raw.edges.length > MAX_DOCUMENT_EDGES) throw limitError(`The JSON has ${raw.edges.length} edges (limit: ${MAX_DOCUMENT_EDGES})`, `В JSON слишком много вызовов: ${raw.edges.length} (лимит: ${MAX_DOCUMENT_EDGES})`);
+    if (Array.isArray(raw.events) && raw.events.length > MAX_DOCUMENT_EVENTS) throw limitError(`The JSON has ${raw.events.length} events (limit: ${MAX_DOCUMENT_EVENTS})`, `В JSON слишком много событий: ${raw.events.length} (лимит: ${MAX_DOCUMENT_EVENTS})`);
     const diagnostics = [], nodes = [], ids = new Set();
+    let embeddedTraceRows = 0;
     noteClock(raw, diagnostics);
     for (const [i, n] of raw.nodes.entries()) {
       if (!n || typeof n.type !== 'string') { diagnostics.push(note('invalid-node', `/nodes/${i}`, n && n.id != null ? { nodeId: n.id } : {})); continue; }
@@ -239,16 +264,49 @@ function createScenarioTools(registry) {
       }
       ids.add(String(n.id));
       const node = { id: String(n.id), type: n.type, name: String(n.name || TYPES[n.type].label).slice(0, 40), x: Number.isFinite(+n.x) ? +n.x : 0, y: Number.isFinite(+n.y) ? +n.y : 0, p };
-      if (SOURCE(n.type) && n.trace !== undefined) node.trace = sourceTrace(n.trace, node.name);
+      if (SOURCE(n.type) && n.trace !== undefined) {
+        if (Array.isArray(n.trace)) {
+          embeddedTraceRows += n.trace.length;
+          if (embeddedTraceRows > MAX_DOCUMENT_TRACE_ROWS) throw limitError(`Embedded traffic traces have more than ${MAX_DOCUMENT_TRACE_ROWS} rows`, `Во встроенных записях трафика больше ${MAX_DOCUMENT_TRACE_ROWS} строк`);
+        }
+        node.trace = sourceTrace(n.trace, node.name);
+      }
       nodes.push(node);
     }
     const thr = raw.cfg && typeof raw.cfg.thr === 'number' && isFinite(raw.cfg.thr) ? Math.min(100, Math.max(10, raw.cfg.thr)) : 75;
     const g = { dir: raw.dir === 'v' ? 'v' : 'h', basis: typeof raw.basis === 'string' && BASIS[raw.basis] ? raw.basis : 'assumed', cfg: { thr }, nodes, edges: [] };
     if (raw.cfg && TRACE_CLOCK.includes(raw.cfg.traceClock)) g.cfg.traceClock = raw.cfg.traceClock;   // только явно выбранный режим
     if (raw.basisNote && g.basis !== 'assumed') g.basisNote = String(raw.basisNote).slice(0, 200);
+    const nodeIndex = new Map();
+    for (let i = 0; i < nodes.length; i++) nodeIndex.set(nodes[i].id, i);
+    const adj = Array.from({ length: nodes.length }, () => []);
+    const edgeSets = Array.from({ length: nodes.length }, () => new Set());
+    const seen = new Int32Array(nodes.length), stack = new Int32Array(nodes.length);
+    let gen = 0;
+    const hasPath = (start, target) => {
+      if (start === target) return true;
+      gen++;
+      seen[start] = gen;
+      let sp = 0;
+      stack[sp++] = start;
+      while (sp > 0) {
+        const c = stack[--sp], next = adj[c];
+        for (let j = 0; j < next.length; j++) {
+          const nb = next[j];
+          if (nb === target) return true;
+          if (seen[nb] !== gen) { seen[nb] = gen; stack[sp++] = nb; }
+        }
+      }
+      return false;
+    };
     for (const [i, e] of (Array.isArray(raw.edges) ? raw.edges : []).entries()) {
-      if (e && ids.has(String(e.from)) && ids.has(String(e.to)) && !edgeProblem(g, String(e.from), String(e.to))) g.edges.push({ id: newId('e'), from: String(e.from), to: String(e.to) });
-      else diagnostics.push(note('dropped-edge', `/edges/${i}`));
+      const from = e && String(e.from), to = e && String(e.to);
+      const fi = e ? nodeIndex.get(from) : undefined, ti = e ? nodeIndex.get(to) : undefined;
+      if (fi !== undefined && ti !== undefined && fi !== ti && !SOURCE(nodes[ti].type) && !TERMINAL(nodes[fi].type) && !edgeSets[fi].has(ti) && !hasPath(ti, fi)) {
+        edgeSets[fi].add(ti);
+        adj[fi].push(ti);
+        g.edges.push({ id: newId('e'), from, to });
+      } else diagnostics.push(note('dropped-edge', `/edges/${i}`));
     }
     if (Array.isArray(raw.events)) {
       g.events = [];
@@ -283,4 +341,4 @@ const inspectDocument = (raw, registry) => createScenarioTools(registry).inspect
 const USER_ERRORS = new Set(['unknown-type']);
 const userInputErrors = (diagnostics) => diagnostics.filter((d) => USER_ERRORS.has(d.code)).map((d) => ({ ...d, severity: 'error' }));
 
-module.exports = { createScenarioTools, inspectDocument, userInputErrors, normalizeTraceRow, TRACE_CLOCK, exportScenario, EVENTS, EVENT_ACTION, BASIS, BASIS_HINT, clamp, reaches, planOf, newId };
+module.exports = { createScenarioTools, inspectDocument, userInputErrors, normalizeTraceRow, TRACE_CLOCK, exportScenario, EVENTS, EVENT_ACTION, BASIS, BASIS_HINT, clamp, reaches, planOf, newId, MAX_DOCUMENT_NODES, MAX_DOCUMENT_EDGES, MAX_DOCUMENT_EVENTS, MAX_DOCUMENT_TRACE_ROWS };

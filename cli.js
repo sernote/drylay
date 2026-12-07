@@ -104,7 +104,8 @@ const names = (g) => g.nodes.map((n) => quote(n.name)).join(', ');
 const nameList = (list) => list.map(quote).join(', ');
 const INPUT = {
   pool_not_found: (d) => msg("pool: node \"{0}\" was not found. Available: {1}", d.selector, nameList(d.available)),
-  pool_size: () => msg("Pool size must be at least 1"),
+  pool_size: () => msg("Pool size must be a whole number of at least 1"),
+  pool_too_large: (d) => msg("pool: resizing \"{0}\" to {1} would create {2} nodes and {3} edges (limit: {4} nodes, {5} edges)", d.selector, d.size, d.nodes, d.edges, d.maxNodes, d.maxEdges),
   override_syntax: (d) => msg("Invalid override \"{0}\". Use \"node.parameter=value\"", d.spec),
   traffic_factor: () => msg("traffic must be a multiplier greater than zero"),
   expected_number: (d) => msg("{0}: expected a number", d.target),
@@ -188,15 +189,16 @@ function inspectEvents(graphs, events, options) {
   const check = eventCheck(events, options); for (const g of graphs) check.add(g);
   return check.warnings();
 }
-const sized = (base, sel, n) => { const g = V.cloneGraph(base); V.setPool(g, sel, n); return g; };
+const sized = (base, sel, n) => local(() => { const g = V.cloneGraph(base); V.setPool(g, sel, n); return g; });
 // capacity: a pool search builds sizes of the pool sel. A node that exists at one size exists at every larger one, so
-// before the search the smallest and the largest size of its range show whether a target is missing from all of them,
-// and whether an event changes nothing; the error lists the nodes of the pool at its current size within the range.
+// before the search the smallest and the largest feasible size of its range show whether a target is missing from all
+// of them, and whether an event changes nothing; the error lists the nodes of the pool at its current size within the range.
 function capacityEvents(base, events, pool) {
   if (!events || !events.length) return [];
   if (!pool) return inspectEvents([base], events);
-  const at = Math.min(pool.hi, Math.max(pool.lo, find(base, pool.sel).length));
-  return inspectEvents([sized(base, pool.sel, pool.lo), sized(base, pool.sel, pool.hi)], events, { available: sized(base, pool.sel, at) });
+  const hi = Math.min(pool.hi, Math.max(pool.lo, V.maxPoolSize(base, pool.sel)));
+  const at = Math.min(hi, Math.max(pool.lo, find(base, pool.sel).length));
+  return inspectEvents([sized(base, pool.sel, pool.lo), sized(base, pool.sel, hi)], events, { available: sized(base, pool.sel, at) });
 }
 const sizeSpans = (sizes) => sizes.reduce((out, n) => { const last = out[out.length - 1]; if (last && last[1] === n - 1) last[1] = n; else out.push([n, n]); return out; }, [])
   .map(([a, b]) => (a === b ? String(a) : `${a}–${b}`)).join(', ');
