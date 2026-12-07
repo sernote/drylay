@@ -23,7 +23,7 @@ const catalog = createCaseCatalog(records);
 const caseFile = (slug) => JSON.parse(fs.readFileSync(path.join(root, 'cases', slug, 'case.json'), 'utf8'));
 
 ok('every bundled case directory is in the catalog, in directory order', () => {
-  assert.equal(slugs.length, 8);
+  assert.equal(slugs.length, 9);
   assert.deepEqual(records.map((r) => r.slug), slugs);
   assert.deepEqual(catalog.list().map((c) => c.slug), slugs);
 });

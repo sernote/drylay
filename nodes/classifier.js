@@ -9,6 +9,7 @@ function onRequest(ctx, node, state, req, finish) {
   const p = node.p; state.cLook++;
   state.cost += p.tokens * p.price / 1e6;
   ctx.after(p.ms / 1000 * ctx.slowFactor(state), () => {
+    if (req.dead) return finish(false, 'timeout');
     if (ctx.random() < p.resolvePct / 100) { state.cHit++; req.tft = ctx.now(); req.tpot = null; return finish(true); }
     if (p.trimPct < 100 && !req.trimmed) {
       const keep = Math.round(req.shared * Math.max(0, p.trimPct) / 100);

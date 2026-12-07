@@ -36,6 +36,24 @@ function flush(ctx, node, state) {
   }
 }
 
+function reapRunning(ctx, node, state) {
+  const run = state.svcRun;
+  if (!run || !run.length) return;
+  let freed = false;
+  for (let i = run.length - 1; i >= 0; i--) {
+    const j = run[i];
+    if (!j.done && j.epoch === state.epoch && j.req.dead) {
+      run.splice(i, 1);
+      j.done = true;
+      flush(ctx, node, state);
+      state.busy--;
+      j.fin(false, 'timeout');
+      freed = true;
+    }
+  }
+  if (freed) pump(node, state);
+}
+
 function behavior(definition) {
   const afterService = definition.afterService;
   if (afterService !== undefined && typeof afterService !== 'function') throw new Error('afterService must be a function');
@@ -44,10 +62,18 @@ function behavior(definition) {
     const start = () => {
       flush(ctx, node, state);
       state.busy++;
+      const job = { req, fin: finish, epoch, done: false };
+      if (!state.svcRun) state.svcRun = [];
+      state.svcRun.push(job);
       ctx.after(p.ms / 1000 * ctx.lognormal(0.4) * ctx.slowFactor(state), () => {
+        if (job.done) return;
+        job.done = true;
+        const run = state.svcRun;
+        if (run) { const idx = run.indexOf(job); if (idx >= 0) run.splice(idx, 1); }
         if (state.epoch !== epoch) return finish(false, 'down');
         flush(ctx, node, state);
         state.busy--; pump(node, state);
+        if (req.dead) return finish(false, 'timeout');
         if (afterService) {
           const error = afterService(ctx, node, state, req);
           if (error !== undefined) return finish(false, error);
@@ -55,6 +81,7 @@ function behavior(definition) {
         ctx.callChildren(node, req, finish);
       });
     };
+    if (state.busy >= p.conc) reapRunning(ctx, node, state);
     if (state.busy < p.conc) start();
     else if (state.queue.length < p.queueMax || purge(state, 'queue') < p.queueMax) state.queue.push({ req, start, fin: finish });
     else finish(false, 'queue_full');
@@ -63,8 +90,8 @@ function behavior(definition) {
 }
 
 // Advances paidT and slotT to the step end, and records occupancy up to the kill moment before core zeroes state.busy.
-function onStep(ctx, node, state) { flush(ctx, node, state); }
-function onKill(ctx, node, state) { flush(ctx, node, state); }
+function onStep(ctx, node, state) { reapRunning(ctx, node, state); flush(ctx, node, state); }
+function onKill(ctx, node, state) { flush(ctx, node, state); if (state.svcRun) state.svcRun.length = 0; }
 
 // What a router weighs: conc slots, saturated once the busy slots and the requests in transit fill them. A service
 // keeps its running work in state.busy, so the demand of the autoscaler counts the busy slots, the queue and the

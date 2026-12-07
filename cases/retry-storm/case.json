@@ -1,0 +1,101 @@
+{
+ "title": "A retry budget stops a gateway retry storm",
+ "question": "A gateway retries up to three times with a 3.2 s attempt timeout, and traffic spikes threefold for 20 seconds. What changes when retries are capped at 20% of incoming requests?",
+ "answer": "Uncapped retries trap the two-node pool in a metastable storm even after the spike ends. Across the full 240 s run, utilization stays near 94%, TTFT p95 climbs above 6 s, and nearly two-thirds of requests fail. Capping retries at 20% sheds the burst cleanly so the pool recovers once traffic returns to normal: over the 240 s run, success climbs from 35.6% to 83.2% and TTFT p95 falls by 73%.",
+ "scenario": "scenario.json",
+ "run": {
+  "duration": "240",
+  "warmup": "0",
+  "seeds": 5
+ },
+ "variants": {
+  "a": {
+   "label": "retries: 3, budget = 0",
+   "set": [
+    "@gateway.retries=3",
+    "@gateway.retryBudget=0"
+   ]
+  },
+  "b": {
+   "label": "retries: 3, budget = 20%",
+   "set": [
+    "@gateway.retries=3",
+    "@gateway.retryBudget=20"
+   ]
+  }
+ },
+ "claims": [
+  {
+   "metric": "okShare",
+   "on": "a",
+   "max": 0.45,
+   "text": "Fewer than 45% of requests succeed with unlimited retries"
+  },
+  {
+   "metric": "okShare",
+   "on": "diff",
+   "min": 0.35,
+   "text": "A 20% retry budget lifts the success share by at least 35 percentage points"
+  },
+  {
+   "metric": "ttft95",
+   "on": "ratio",
+   "max": 0.4,
+   "text": "TTFT p95 falls by at least 60% with the retry budget"
+  },
+  {
+   "metric": "util",
+   "on": "ratio",
+   "max": 0.7,
+   "text": "Pool utilization drops by at least 30%"
+  },
+  {
+   "metric": "perReq",
+   "on": "ratio",
+   "max": 0.5,
+   "text": "Cost per successful request falls by at least half"
+  }
+ ],
+ "translations": {
+  "ru": {
+   "A retry budget stops a gateway retry storm": "Бюджет повторов гасит шторм ретраев",
+   "A gateway retries up to three times with a 3.2 s attempt timeout, and traffic spikes threefold for 20 seconds. What changes when retries are capped at 20% of incoming requests?": "Шлюз повторяет попытку до трёх раз с таймаутом 3,2 с, а на 30-й секунде трафик подскакивает втрое на 20 секунд. Что изменится, если ограничить повторы бюджетом 20 % от входящих запросов?",
+   "Uncapped retries trap the two-node pool in a metastable storm even after the spike ends. Across the full 240 s run, utilization stays near 94%, TTFT p95 climbs above 6 s, and nearly two-thirds of requests fail. Capping retries at 20% sheds the burst cleanly so the pool recovers once traffic returns to normal: over the 240 s run, success climbs from 35.6% to 83.2% and TTFT p95 falls by 73%.": "Без бюджета повторы загоняют пул из двух нод в самоподдерживающийся шторм даже после окончания всплеска: за весь прогон загрузка держится около 94 %, TTFT p95 уходит за 6 с, и почти две трети запросов срываются. С бюджетом 20 % лишняя нагрузка отбрасывается сразу, и пул разгребает очередь после спада трафика: за весь прогон доля успешных запросов растёт с 35,6 до 83,2 %, а TTFT p95 падает на 73 %.",
+   "retries: 3, budget = 0": "3 повтора без бюджета",
+   "retries: 3, budget = 20%": "3 повтора, бюджет 20 %",
+   "Fewer than 45% of requests succeed with unlimited retries": "Без бюджета успешно завершается меньше 45 % запросов",
+   "A 20% retry budget lifts the success share by at least 35 percentage points": "Бюджет повторов 20 % поднимает долю успешных минимум на 35 п. п.",
+   "TTFT p95 falls by at least 60% with the retry budget": "TTFT p95 с бюджетом снижается минимум на 60 %",
+   "Pool utilization drops by at least 30%": "Загрузка пула падает минимум на 30 %",
+   "Cost per successful request falls by at least half": "Стоимость успешного запроса падает минимум вдвое"
+  }
+ },
+ "golden": {
+  "tolerance": 0.1,
+  "recorded": "2026-12-07",
+  "a": {
+   "okShare": 0.356424,
+   "ttft50": 2.1101,
+   "ttft95": 6.29534,
+   "e2e95": 7.24,
+   "perHour": 10,
+   "perReq": 0.000490483,
+   "util": 0.941773,
+   "peak": 1,
+   "hit": 0.597308,
+   "tokPerSec": 770.309
+  },
+  "b": {
+   "okShare": 0.831505,
+   "ttft50": 0.0780505,
+   "ttft95": 1.69864,
+   "e2e95": 2.792,
+   "perHour": 10,
+   "perReq": 0.000205443,
+   "util": 0.576179,
+   "peak": 0.777725,
+   "hit": 0.59625,
+   "tokPerSec": 786.093
+  }
+ }
+}

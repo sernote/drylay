@@ -962,4 +962,26 @@ export const checks = [
       assert.deepEqual([p.prefillTps, p.itpm, p.otpm, p.priceCacheWrite], [2000, 60000, 15000, 0.75]);
     },
   },
+  {
+    name: 'gateway advanced retry fields render in EN and RU inside Advanced settings and round-trip via JSON export',
+    async run({ open }) {
+      const { page } = await open();
+      const gw = await page.evaluate(() => window.__drylay.G.nodes.find((n) => n.type === 'gateway').id);
+      await node(page, gw).click();
+      assert.equal(await page.locator('#insp details.adv').getAttribute('open'), null, 'advanced section collapsed by default');
+      const advKeys = await page.evaluate(() => [...document.querySelectorAll('#insp details.adv [data-k]')].map((el) => el.dataset.k));
+      assert.deepEqual(advKeys, ['attemptTimeout', 'retryBudget', 'retryBackoffMs']);
+      await page.locator('#insp details.adv summary').click();
+      assert.match(await page.locator('#insp details.adv').textContent(), /Attempt timeout.*Retry budget.*Retry backoff/s);
+      await page.locator('#insp [data-k="attemptTimeout"]').fill('2.5');
+      await page.locator('#insp [data-k="retryBudget"]').fill('20');
+      await page.locator('#insp [data-k="retryBackoffMs"]').fill('100');
+      await page.locator('#language').click();
+      await page.locator('#insp details.adv summary').click();
+      assert.match(await page.locator('#insp details.adv').textContent(), /Таймаут попытки.*Бюджет повторов.*Задержка повтора/s);
+      const back = await exported(page);
+      const p = back.nodes.find((n) => n.id === gw).p;
+      assert.deepEqual([p.attemptTimeout, p.retryBudget, p.retryBackoffMs], [2.5, 20, 100]);
+    },
+  },
 ];

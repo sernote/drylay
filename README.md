@@ -70,7 +70,7 @@ npx @ser_no/drylay capacity gateway.json --find nodes --pool "@llm" --traffic 2 
 
 ## Cases
 
-Six cases ask platform questions. Four compare variants A and B on the same requests. [Stream speed](cases/stream-speed-limit) compares two traffic levels instead: half of current traffic in A, current traffic in B. The GLM-5 case runs a single variant fitted to measurements and checks it against a held-out benchmark. CI checks the claims of every case.
+Seven cases ask platform questions. Five compare variants A and B on the same requests. [Stream speed](cases/stream-speed-limit) compares two traffic levels instead: half of current traffic in A, current traffic in B. The GLM-5 case runs a single variant fitted to measurements and checks it against a held-out benchmark. CI checks the claims of every case.
 
 | Case | Result | Demo |
 | --- | --- | --- |
@@ -78,6 +78,7 @@ Six cases ask platform questions. Four compare variants A and B on the same requ
 | [Session affinity for an agent](cases/agent-session-affinity) | Peak pool load falls from 100.0% to 68.9% and TTFT p95 drops 79.7% while success climbs to 100% | [Open](https://drylay.tech/?case=agent-session-affinity) |
 | [An agent with too little prefix cache](cases/agent-tight-cache) | A 20,000-token KV pool cuts the cached prompt from 86.4% to 31.1%, and only 1.20% of requests succeed | [Open](https://drylay.tech/?case=agent-tight-cache) |
 | [A classifier handles 30% of requests](cases/classifier-frees-capacity) | The bill rises 9.6%; peak pool load falls from 95.7% to 56.6%, freeing headroom without adding a fourth node | [Open](https://drylay.tech/?case=classifier-frees-capacity) |
+| [A retry budget stops a gateway retry storm](cases/retry-storm) | Across a 240 s run with a 20 s burst, success jumps from 35.6% to 83.2% and TTFT p95 drops 73.0% as pool load falls from 94.2% to 57.6% | [Open](https://drylay.tech/?case=retry-storm) |
 | [Stream speed hits its limit before TTFT](cases/stream-speed-limit) | TPOT p95 crosses 32 ms while TTFT p95 stays under 1.5 s (1.01 s) and 99.96% succeed | [Open](https://drylay.tech/?case=stream-speed-limit) |
 | [GLM-5 decode time at 16 concurrent requests](cases/inferencex-glm5-decode) | Measured: 30.67 ms/token predicted against 33.61 in a held-out vLLM benchmark | [Open](https://drylay.tech/?case=inferencex-glm5-decode) |
 

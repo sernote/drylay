@@ -78,7 +78,7 @@ export const checks = [
         if (lang === 'ru') await page.locator('#language').click();
         await page.locator('#menu summary').click();
         const want = inLang(lang, () => catalog.list());
-        assert.equal(want.length, 8);
+        assert.equal(want.length, 9);
         assert.deepEqual(await menuCases(page), want.map((c) => ({ slug: c.slug, text: c.title, href: `?case=${c.slug}` })));
         assert.equal(await page.locator('#case-menu a').first().isVisible(), true);
         await page.locator('#menu summary').click();
@@ -438,7 +438,7 @@ export const checks = [
       assert.equal(await page.locator('#cases-menu summary').isVisible(), true);
       assert.equal(await page.locator('#cases-menu summary').textContent(), 'Cases');
       await page.locator('#cases-menu summary').click();
-      assert.equal(await page.locator('#cases-pop a').count(), 8);
+      assert.equal(await page.locator('#cases-pop a').count(), 9);
       assert.equal(await page.locator('#cases-pop a').first().isVisible(), true);
       await page.locator('#menu summary').click();
       assert.deepEqual(await page.evaluate(() => [document.querySelector('#cases-menu').open, document.querySelector('#menu').open]), [false, true], 'opening Scenario closes Cases');

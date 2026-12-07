@@ -667,7 +667,7 @@ test('the gateway, the classifier and the four service variants are each defined
     assert.deepEqual(stock.definitions.filter((d) => d.id === id), [def], `${id} has one definition, its module`);
   }
   assert.deepEqual(Object.fromEntries(OWN_MODULES.map((id) => [id, T.defaults(id)])), {
-    gateway: { ms: 5, limit: 0, retries: 1 },
+    gateway: { ms: 5, limit: 0, retries: 1, attemptTimeout: 0, retryBudget: 0, retryBackoffMs: 50 },
     classifier: { ms: 100, tokens: 1000, price: 0.05, resolvePct: 0, trimPct: 100 },
     embedder: { conc: 32, ms: 15, queueMax: 500, costHour: 0 },
     reranker: { conc: 16, ms: 40, queueMax: 500, costHour: 0 },

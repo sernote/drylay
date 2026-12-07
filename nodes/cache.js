@@ -9,6 +9,7 @@ const field = require('./field.js');
 function onRequest(ctx, node, state, req, finish) {
   state.cLook++;
   ctx.after(node.p.ms / 1000 * ctx.slowFactor(state), () => {
+    if (req.dead) return finish(false, 'timeout');
     if (ctx.random() < node.p.hitPct / 100) { state.cHit++; req.tft = ctx.now(); req.tpot = null; return finish(true); }
     if (!ctx.children(node.id).length) return finish(false, 'no_upstream');
     ctx.callChildren(node, req, finish);
