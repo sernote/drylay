@@ -123,7 +123,7 @@ function createGraphView(ctx) {
   const { session } = ctx;
   const $ = (s) => document.querySelector(s);
   const svg = $('#cv'), world = $('#world'), gNodes = $('#nodes'), gEdges = $('#edges'), draft = $('#draft');
-  let view = { x: 0, y: 0, k: 1 }, linkFrom = null;
+  let view = { x: 0, y: 0, k: 1 }, linkFrom = null, userMoved = false;
   // The view from before the node drawer moved the diagram on a small screen; null once the user pans or zooms.
   let savedView = null;
   const graph = () => session.graph;
@@ -297,7 +297,8 @@ function createGraphView(ctx) {
   }
   function fit() {
     savedView = null;
-    const G = graph(), r = svg.getBoundingClientRect(); if (!G.nodes.length || !r.width) { view = { x: 40, y: 40, k: 1 }; return applyView(); }
+    userMoved = false;
+    const G = graph(), r = svg.getBoundingClientRect(); if (!G.nodes.length || !r.width || !r.height) { view = { x: 40, y: 40, k: 1 }; return applyView(); }
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const n of G.nodes) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x + W); y1 = Math.max(y1, n.y + nodeH(n)); }
     const pad = r.width < 600 ? 14 : 44;
@@ -307,6 +308,7 @@ function createGraphView(ctx) {
   }
   function zoomAt(cx, cy, f) {
     savedView = null;
+    userMoved = true;
     const k = Math.min(2.2, Math.max(0.25, view.k * f)), r = svg.getBoundingClientRect();
     const px = cx - r.left, py = cy - r.top;
     view.x = px - (px - view.x) * (k / view.k); view.y = py - (py - view.y) * (k / view.k); view.k = k; applyView();
@@ -431,7 +433,7 @@ function createGraphView(ctx) {
       zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, d / mode.d); mode.d = d; return;
     }
     if (mode.type === 'pan') {
-      if (Math.abs(ev.clientX - mode.sx) + Math.abs(ev.clientY - mode.sy) > 4) { mode.moved = true; savedView = null; }
+      if (Math.abs(ev.clientX - mode.sx) + Math.abs(ev.clientY - mode.sy) > 4) { mode.moved = true; savedView = null; userMoved = true; }
       view.x = mode.vx + ev.clientX - mode.sx; view.y = mode.vy + ev.clientY - mode.sy; applyView();
     } else if (mode.type === 'drag') {
       if (!mode.moved && Math.abs(ev.clientX - mode.sx) + Math.abs(ev.clientY - mode.sy) < 5) return;
@@ -524,7 +526,8 @@ function createGraphView(ctx) {
     renderNodes, renderEdges, rebuildNode, fitName, markSel, fit, fitAboveDrawer, reveal, restoreView, renderLive, displayName,
     addNode, addEdge, removeSel, duplicate, setLink, forgetLink, editModel, applyFault,
     get linking() { return linkFrom; },
-    get measured() { return svg.getBoundingClientRect().width > 0; },
+    get measured() { const r = svg.getBoundingClientRect(); return r.width > 0 && r.height > 0; },
+    get userMoved() { return userMoved; },
   };
 }
 

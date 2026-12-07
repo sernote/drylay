@@ -238,4 +238,19 @@ ok('baselineStale tracks diagram or fault changes after saving a baseline and cl
   assert.equal(session.baselineStale, false, 'dropBaseline clears baselineStale');
 });
 
+ok('restoreBaseline restores summary, script copy and stale flag', () => {
+  const session = createEditorSession(queue(), makeSim);
+  stepUntil(session, () => session.sim.t > 2);
+  const s = session.sim.summary(75, true);
+  const script = [{ t: 1, m: 'kill', id: 'b' }];
+  assert.equal(session.restoreBaseline({ s, script }), true);
+  assert.deepEqual(session.baseline.s, s);
+  assert.deepEqual(session.baseline.script, script);
+  assert.notEqual(session.baseline.script, script);
+  assert.equal(session.baselineStale, true, 'defaults to stale=true');
+  assert.equal(session.restoreBaseline({ s }, false), true);
+  assert.deepEqual(session.baseline.script, []);
+  assert.equal(session.baselineStale, false, 'honors stale=false');
+});
+
 console.log(`\n${n} editor session checks passed`);

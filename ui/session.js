@@ -160,6 +160,12 @@ function createEditorSession(graph, makeSim, options = {}) {
       baselineStale = false;
       return true;
     },
+    restoreBaseline(saved, stale = true) {
+      if (!saved || !saved.s) return false;
+      baseline = { s: { ...saved.s }, script: Array.isArray(saved.script) ? saved.script.map((a) => ({ ...a })) : [], useGraphPlan: !!stale };
+      baselineStale = !!stale;
+      return true;
+    },
     dropBaseline() { baseline = null; baselineStale = false; },
     // A new run of the diagram for T seconds with its own copy of the events to replay, when given. The live run
     // pauses; a job started earlier stops. The first chunk runs now, each next one when schedule calls it; only the

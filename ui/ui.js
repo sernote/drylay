@@ -173,7 +173,37 @@ function showRejected() {
 }
 
 /* ---------- composition ---------- */
+const CASE_BASE_KEY = 'drylay.caseBase';
+function saveCaseBase() {
+  try {
+    if (openCase && session.baseline) {
+      sessionStorage.setItem(CASE_BASE_KEY, JSON.stringify({
+        slug: openCase.slug, variant: openCase.variant,
+        s: session.baseline.s, script: session.baseline.script,
+      }));
+    } else {
+      sessionStorage.removeItem(CASE_BASE_KEY);
+    }
+  } catch { /* Storage is optional. */ }
+}
+function clearCaseBase() {
+  try { sessionStorage.removeItem(CASE_BASE_KEY); } catch { /* Storage is optional. */ }
+}
+function loadCaseBase(slug) {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(CASE_BASE_KEY) || 'null');
+    if (raw && raw.slug === slug && raw.s) return raw;
+    if (raw) sessionStorage.removeItem(CASE_BASE_KEY);
+  } catch { /* Storage is optional. */ }
+  return null;
+}
 session = createEditorSession(initial, makeSim, { notify: (kind) => results.replayChanged(kind) });
+if (openCase) {
+  const savedBase = loadCaseBase(openCase.slug);
+  if (savedBase) session.restoreBaseline(savedBase, savedBase.variant !== openCase.variant);
+} else {
+  clearCaseBase();
+}
 let sel = null;                 // {kind:'node'|'edge', id} или {kind:'stand'}
 let speed = 1;
 const selected = () => sel;
@@ -186,7 +216,7 @@ const diagram = createGraphView({
 });
 const results = createResults({
   session, setRunning, blocked: traceFilesBlock, renderLive, save, caseCard,
-  renderChaos: () => inspector.renderChaos(),
+  renderChaos: () => inspector.renderChaos(), onBaselineChange: saveCaseBase,
 });
 const inspector = createInspector({
   session, diagram, selected, select, forget, save, toast, narrow, renderLive,
@@ -206,6 +236,7 @@ function setGraph(g, keepSel) {
   if (!g.cfg) g.cfg = { thr: 75 };
   const left = openCase && { slug: openCase.slug, variant: openCase.variant };
   openCase = null;
+  clearCaseBase();
   const step = session.replaceGraph(g, { before: left, after: null });
   if (!keepSel) sel = null;
   diagram.forgetLink();
@@ -221,6 +252,7 @@ function showHistory(result, held = false) {
   if (result.replaced) {
     openCase = result.origin ? { ...result.origin, edited: false } : null;
     if (openCase) openCase.edited = !isOriginalCase(exportScenario(session.graph));
+    clearCaseBase();
     renderCaseMenu();
   }
   diagram.setLink(null); diagram.forgetLink();
@@ -526,13 +558,26 @@ if (rejected) toast(() => (startMessage ? startMessage + ' ' : '') + rejectedTex
 else if (startMessage) toast(startMessage);
 else noticeTraceFiles();
 new ResizeObserver(() => results.drawChart()).observe($('#chart'));
+let lastCvW = 0, lastCvH = 0;
+let lastTs = 0, lastLive = 0, fitted = diagram.measured;
+new ResizeObserver(() => {
+  const r = $('#cv').getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const first = !fitted;
+  if (first) fitted = true;
+  if (diagram.userMoved) return;
+  if (!first && narrow() && sel && sel.kind === 'node') return;
+  if (!first && Math.abs(r.width - lastCvW) < 1 && Math.abs(r.height - lastCvH) < 1) return;
+  lastCvW = r.width; lastCvH = r.height;
+  diagram.fit();
+  if (sel && sel.kind === 'stand' && narrow()) diagram.fitAboveDrawer();
+}).observe($('#cv'));
 if (document.fonts) {
   const refit = () => session.graph.nodes.forEach(diagram.fitName);
   document.fonts.ready.then(refit);
   document.fonts.addEventListener('loadingdone', refit);
 }
 // Frame timing and the step limit of the live run belong to the page.
-let lastTs = 0, lastLive = 0, fitted = diagram.measured;
 function frame(ts) {
   const dt = Math.min(0.1, (ts - lastTs) / 1000 || 0); lastTs = ts;
   if (!fitted && diagram.measured) { fitted = true; diagram.fit(); if (sel && sel.kind === 'stand' && narrow()) diagram.fitAboveDrawer(); }

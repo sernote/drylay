@@ -237,9 +237,9 @@ function createResults(ctx) {
   insp.addEventListener('click', (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
     if (b.dataset.fast) return fastRun(+b.dataset.fast);
-    if (b.dataset.ab === 'save') { session.saveBaseline(); return renderStandLive(true); }
-    if (b.dataset.ab === 'drop') { session.dropBaseline(); return renderStandLive(true); }
-    if (b.dataset.ab === 'rerun') return fastRun(session.baseline.s.T, session.baseline.script);
+    if (b.dataset.ab === 'save') { if (session.saveBaseline()) ctx.onBaselineChange?.(); return renderStandLive(true); }
+    if (b.dataset.ab === 'drop') { session.dropBaseline(); ctx.onBaselineChange?.(); return renderStandLive(true); }
+    if (b.dataset.ab === 'rerun') return fastRun(session.baseline.s.T, session.baseline.useGraphPlan ? null : session.baseline.script);
   });
 
   function drawChart() {
