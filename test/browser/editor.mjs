@@ -921,4 +921,45 @@ export const checks = [
       assert.equal(await page.locator('#json-cli-copy').textContent(), 'Copy failed');
     },
   },
+  {
+    name: 'external API exposes prefillTps, itpm, otpm and priceCacheWrite under collapsed Advanced settings in EN and RU',
+    async run({ open }) {
+      const apiGraph = {
+        dir: 'h', cfg: { thr: 75 },
+        nodes: [{ id: 'a', type: 'api', name: 'API', x: 100, y: 100 }],
+        edges: [],
+      };
+      for (const [lang, summary, labels] of [
+        ['en', 'Advanced settings', ['Prefill throughput, tokens/s (0 to disable)', 'Input token limit, tokens/min (0 for unlimited)', 'Output token limit, tokens/min (0 for unlimited)', 'Cache write, $ per 1M tokens (0 to use input price)']],
+        ['ru', 'Расширенные настройки', ['Скорость prefill, ток/с (0 — выкл.)', 'Лимит входных токенов, ток/мин (0 — без лимита)', 'Лимит выходных токенов, ток/мин (0 — без лимита)', 'Запись в кэш, $ за млн токенов (0 — по цене входа)']],
+      ]) {
+        const { page } = await open({ hash: `?lang=${lang}` });
+        await importJSON(page, apiGraph);
+        await node(page, 'a').click();
+        const adv = page.locator('#insp details.adv');
+        assert.equal(await adv.getAttribute('open'), null, `${lang}: adv collapsed by default`);
+        assert.equal(await adv.locator('summary').textContent(), summary, `${lang}: adv summary`);
+        assert.equal(await page.locator('#insp [data-k="ttftMs"]').isVisible(), true, `${lang}: primary field visible`);
+        await adv.locator('summary').click();
+        for (const k of ['prefillTps', 'itpm', 'otpm', 'priceCacheWrite']) {
+          const inp = adv.locator(`[data-k="${k}"]`);
+          assert.equal(await inp.isVisible(), true, `${lang}: ${k} visible`);
+          assert.equal(await inp.inputValue(), '0', `${lang}: ${k} defaults to 0`);
+        }
+        const texts = await adv.locator('label').allTextContents();
+        for (const lbl of labels) assert.ok(texts.some((t) => t.includes(lbl)), `${lang}: missing label "${lbl}" in ${JSON.stringify(texts)}`);
+      }
+      const { page } = await open({ hash: '?lang=en' });
+      await importJSON(page, apiGraph);
+      await node(page, 'a').click();
+      await page.locator('#insp details.adv summary').click();
+      await page.locator('#insp [data-k="prefillTps"]').fill('2000');
+      await page.locator('#insp [data-k="itpm"]').fill('60000');
+      await page.locator('#insp [data-k="otpm"]').fill('15000');
+      await page.locator('#insp [data-k="priceCacheWrite"]').fill('0.75');
+      const exp = await exported(page);
+      const p = exp.nodes.find((n) => n.id === 'a').p;
+      assert.deepEqual([p.prefillTps, p.itpm, p.otpm, p.priceCacheWrite], [2000, 60000, 15000, 0.75]);
+    },
+  },
 ];

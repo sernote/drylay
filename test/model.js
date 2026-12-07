@@ -1107,6 +1107,229 @@ ok('vLLM chunked prefill: TTFT фиксируется по фактическо�
   assert(Math.abs(shortDone.e2e - shortDone.ttft) <= 0.015, `для out=1 TTFT и E2E совпадают с точностью до шага: ttft=${shortDone.ttft}, e2e=${shortDone.e2e}`);
 });
 
+/* ---------- внешний API: prefillTps, itpm/otpm, priceCacheWrite ---------- */
+ok('API prefillTps: TTFT зависит от fresh-токенов и кэша, замедляется slow и совпадает с базой при 0', () => {
+  const runOne = (apiP, prompt, plan) => {
+    y = 0;
+    const g = G([N('s', 'source', { timeout: 60 }, { trace: [{ t: 0, prompt, out: 1, shared: 0, prefix: 'p' }] }), N('a', 'api', { ttftMs: 200, tps: 1000, ...apiP })], [['s', 'a']]);
+    const s = steps(sim(g, { seed: 7, plan }), 15);
+    assert.strictEqual(s.summary(75, true).ok, 1);
+    assert.strictEqual(s.resT.a.length, 1);
+    return s.resT.a[0];
+  };
+  // При prefillTps = 0 длина промпта не меняет TTFT.
+  const base2k = runOne({ prefillTps: 0 }, 2000);
+  const base6k = runOne({ prefillTps: 0 }, 6000);
+  near(base2k, base6k, 1e-12, 'prefillTps=0 не зависит от длины промпта');
+
+  // При prefillTps = 1000 и одинаковом seed: mean(2k) = 2.2 с, mean(4k) = 4.2 с.
+  const t2k = runOne({ prefillTps: 1000 }, 2000);
+  const t4k = runOne({ prefillTps: 1000 }, 4000);
+  near(t4k / t2k, 4.2 / 2.2, 0.02, 'TTFT масштабируется с fresh / prefillTps');
+
+  // Событие slow замедляет оба слагаемых TTFT в 3 раза.
+  const tSlow = runOne({ prefillTps: 1000 }, 2000, [{ t: 0, id: 'a', m: 'setSlow', a: true }]);
+  near(tSlow / t2k, 3, 0.02, 'slow замедляет и базовый TTFT, и prefill в 3 раза');
+
+  // Попадание в кэш уменьшает fresh и ускоряет TTFT; bust убирает кэш и возвращает полный prefill.
+  y = 0;
+  const rows = [
+    { t: 0, prompt: 4000, out: 1, shared: 3000, prefix: 'p' },
+    { t: 15, prompt: 4000, out: 1, shared: 3000, prefix: 'p' },
+    { t: 25, prompt: 4000, out: 1, shared: 3000, prefix: 'p' },
+  ];
+  const gCache = G([N('s', 'source', { timeout: 60 }, { trace: rows }), N('a', 'api', { ttftMs: 200, tps: 1000, prefillTps: 1000, cacheTtl: 300 })], [['s', 'a']]);
+  const sCache = steps(sim(gCache, { seed: 7, plan: [{ t: 24, id: 's', m: 'flag', a: ['bust', true] }] }), 35);
+  assert.strictEqual(sCache.resT.a.length, 3);
+  assert.strictEqual(sCache.R('a').tCached, 3000);
+  const [tMiss, tHit, tBust] = sCache.resT.a;
+  assert(tHit < tMiss * 0.5, `кэш-попадание ускорило TTFT: miss=${tMiss}, hit=${tHit}`);
+  assert(tBust > tHit * 2, `bust вернул полный prefill: hit=${tHit}, bust=${tBust}`);
+});
+
+ok('API itpm и otpm: ограничение, пополнение, возврат при таймауте и сброс при kill', () => {
+  // 1) itpm: 60 000 ток/мин (1000 ток/с), два запроса по 25k проходят, 3-й падает с api_429; через 5 с (+5k -> 15k) падает, через 16 с (+16k -> 26k) проходит.
+  y = 0;
+  const iRows = [
+    { t: 0, prompt: 25000, out: 1, shared: 0, prefix: 'a' },
+    { t: 0, prompt: 25000, out: 1, shared: 0, prefix: 'b' },
+    { t: 0, prompt: 25000, out: 1, shared: 0, prefix: 'c' },
+    { t: 5, prompt: 25000, out: 1, shared: 0, prefix: 'd' },
+    { t: 16, prompt: 25000, out: 1, shared: 0, prefix: 'e' },
+  ];
+  const sI = steps(sim(G([N('s', 'source', { timeout: 60 }, { trace: iRows }), N('a', 'api', { ttftMs: 50, tps: 1000, itpm: 60000 })], [['s', 'a']])), 20);
+  const smI = sI.summary(75, true);
+  assert.strictEqual(smI.ok, 3, 'два на старте + один после пополнения itpm');
+  assert.strictEqual(smI.errs.api_429, 2, 'два лишних запроса отклонены по itpm');
+
+  // 2) otpm: резерв при приёме и возврат невыданных токенов при таймауте (до TTFT и во время декода).
+  y = 0;
+  const oPreRows = [
+    { t: 0, prompt: 100, out: 500, shared: 0, prefix: 'a' },   // таймаут на 0.5 с до TTFT (1.0 с): g = 0, возврат 500
+    { t: 0.6, prompt: 100, out: 500, shared: 0, prefix: 'b' }, // без возврата осталось бы ~106, а с возвратом проходит 500
+  ];
+  const sPre = steps(sim(G([N('s', 'source', { timeout: 0.5 }, { trace: oPreRows }), N('a', 'api', { ttftMs: 1000, tps: 100, otpm: 600 })], [['s', 'a']])), 10);
+  // Второй запрос тоже не укладывается в 0.5 с до TTFT=1 с, поэтому смотрим именно, что он не получил api_429, а был принят API (nCalls === 2).
+  assert.strictEqual(sPre.R('a').nCalls, 2, 'оба запроса приняты: таймаут первого до TTFT вернул весь резерв otpm');
+  assert.strictEqual(sPre.summary(75, true).errs.api_429 || 0, 0);
+
+  // Частичный декод при таймауте возвращает невыданные токены в otpm.
+  y = 0;
+  const gDirect = G([N('a', 'api', { ttftMs: 10, tps: 100, otpm: 600 })], []);
+  const sDir = sim(gDirect);
+  const api = sDir.registry.get('api');
+  const req1 = { id: 1, src: 'c', prefix: 0, session: null, prompt: 100, shared: 0, out: 500, tpot: null, dead: false, deadAt: 0 };
+  const log = [];
+  api.onRequest(sDir.ctx, sDir.node('a'), sDir.R('a'), req1, (ok, err) => log.push([1, ok, err ?? null]));
+  steps(sDir, 0.2); // выдано ~19 токенов (< 500), остаток otpm пока ~102
+  req1.dead = true; req1.deadAt = sDir.t;
+  steps(sDir, 0.02); // срабатывает отмена / возврат невыданных ~481 токена
+  // Верхняя граница возврата: сгенерированные (~19) токены НЕ вернулись, поэтому out=595 должен получить api_429.
+  const overLog = [];
+  api.onRequest(sDir.ctx, sDir.node('a'), sDir.R('a'), { id: 99, src: 'c', prefix: 0, session: null, prompt: 100, shared: 0, out: 595, tpot: null, dead: false, deadAt: 0 }, (ok, err) => overLog.push([ok, err ?? null]));
+  assert.deepStrictEqual(overLog, [[false, 'api_429']], 'сгенерированные до таймаута токены не возвращаются в otpm');
+  const req2 = { id: 2, src: 'c', prefix: 0, session: null, prompt: 100, shared: 0, out: 550, tpot: null, dead: false, deadAt: 0 };
+  api.onRequest(sDir.ctx, sDir.node('a'), sDir.R('a'), req2, (ok, err) => log.push([2, ok, err ?? null]));
+  steps(sDir, 6);
+  assert.deepStrictEqual(log, [[1, false, 'timeout'], [2, true, null]], 'частичный декод при таймауте вернул невыданные токены в otpm');
+
+  // Субшаговый приход нового запроса сразу после таймаута (до следующего тика onStep) видит освобождённый otpm.
+  y = 0;
+  const subG = G([
+    N('s', 'source', { timeout: 1.015 }, { trace: [{ t: 0, prompt: 100, out: 100 }, { t: 1.02, prompt: 100, out: 100 }] }),
+    N('g', 'gateway', { ms: 5, retries: 0 }),
+    N('a', 'api', { ttftMs: 2000, tps: 100, otpm: 100 }),
+  ], [['s', 'g'], ['g', 'a']]);
+  const sSub = steps(sim(subG), 3);
+  assert.strictEqual(sSub.R('a').nCalls, 2, 'второй запрос после таймаута до тика onStep принят без ложного api_429');
+  assert.strictEqual(sSub.summary(75, true).errs.api_429 || 0, 0);
+
+  // Субшаговый routeInfo после таймаута также видит освобождённый otpm (роутер не переливает на перегруженного соседа).
+  y = 0;
+  const rSub = sim(G([N('a', 'api', { ttftMs: 2000, tps: 100, otpm: 100 })], []));
+  const rSubApi = rSub.registry.get('api');
+  const sr1 = { id: 1, src: 'c', prefix: 0, session: null, prompt: 100, shared: 0, out: 100, tpot: null, dead: false, deadAt: 0 };
+  rSubApi.onRequest(rSub.ctx, rSub.node('a'), rSub.R('a'), sr1, () => {});
+  assert.strictEqual(rSub.ctx.routeInfo('a').saturated, true);
+  sr1.dead = true; sr1.deadAt = rSub.t; // таймаут до следующего тика onStep
+  assert.strictEqual(rSub.ctx.routeInfo('a').saturated, false, 'routeInfo видит освобождённый otpm до тика onStep');
+
+  // 3) kill сбрасывает ведра itpm и otpm.
+  y = 0;
+  const gKill = G([
+    N('s', 'source', { timeout: 60 }, { trace: [{ t: 0, prompt: 6000, out: 100 }, { t: 0.21, prompt: 6000, out: 100 }] }),
+    N('a', 'api', { ttftMs: 10, tps: 1000, itpm: 6000, otpm: 100 }),
+  ], [['s', 'a']]);
+  const sKill = steps(sim(gKill, { plan: [{ t: 0.1, id: 'a', m: 'kill' }, { t: 0.2, id: 'a', m: 'restore' }] }), 2);
+  assert.strictEqual(sKill.R('a').nCalls, 2, 'после kill+restore ведра itpm/otpm сбросились до полной ёмкости');
+  assert.strictEqual(sKill.summary(75, true).errs.api_429 || 0, 0);
+});
+
+ok('API priceCacheWrite: оплата записи в кэш при cacheTtl > 0 и откат на priceIn при cacheTtl = 0 / noCache / 0', () => {
+  // 1) Общий префикс: запись дельты, попадание, рост префикса, учёт priceOut.
+  y = 0;
+  const pRows = [
+    { t: 0, prompt: 1000, out: 100, shared: 800, prefix: 'p' },  // miss: 200*3 + 800*3.75 + 100*10 = 4600 / 1e6 = 0.0046
+    { t: 1, prompt: 1000, out: 100, shared: 800, prefix: 'p' },  // hit:  200*3 + 800*0.3  + 100*10 = 1840 / 1e6 = 0.00184
+    { t: 2, prompt: 1200, out: 100, shared: 1000, prefix: 'p' }, // growth (+200 write): 200*3 + 200*3.75 + 800*0.3 + 100*10 = 2590 / 1e6 = 0.00259
+  ];
+  const sP = steps(sim(G([N('s', 'source', { timeout: 60 }, { trace: pRows }), N('a', 'api', { ttftMs: 50, tps: 1000, priceIn: 3, priceCacheWrite: 3.75, priceCached: 0.3, priceOut: 10, cacheTtl: 300 })], [['s', 'a']])), 5);
+  near(sP.R('a').cost, (4600 + 1840 + 2590) / 1e6, 1e-12, 'стоимость записи/чтения общего префикса и выхода');
+
+  // 2) Сессия: весь свежий промпт пишется в кэш провайдера по priceCacheWrite, затем прирастает только дельта.
+  y = 0;
+  const sRows = [
+    { t: 0, prompt: 500, out: 100, shared: 0, prefix: 'x', session: 'u1' }, // miss: 500*3.75 + 100*10 = 2875 / 1e6
+    { t: 2, prompt: 800, out: 1, shared: 0, prefix: 'x', session: 'u1' },   // hit(600): 200*3.75 + 600*0.3 + 1*10 = 940 / 1e6
+  ];
+  const sSess = steps(sim(G([N('s', 'source', { timeout: 60 }, { trace: sRows }), N('a', 'api', { ttftMs: 50, tps: 1000, priceIn: 3, priceCacheWrite: 3.75, priceCached: 0.3, priceOut: 10, cacheTtl: 300 })], [['s', 'a']])), 5);
+  near(sSess.R('a').cost, (2875 + 940) / 1e6, 1e-12, 'сессия оплачивает свежие токены по priceCacheWrite и кэш по priceCached');
+
+  // 3) Откат на priceIn: при cacheTtl=0, при bust (noCache) и при priceCacheWrite=0.
+  const runCost = (apiP, plan) => {
+    y = 0;
+    const g = G([N('s', 'source', { timeout: 60 }, { trace: [{ t: 1, prompt: 1000, out: 1, shared: 800, prefix: 'p' }] }), N('a', 'api', { ttftMs: 50, tps: 1000, priceIn: 3, priceCached: 0.3, priceOut: 0, ...apiP })], [['s', 'a']]);
+    return steps(sim(g, { plan }), 3).R('a').cost;
+  };
+  near(runCost({ cacheTtl: 0, priceCacheWrite: 3.75 }), 3000 / 1e6, 1e-12, 'cacheTtl=0 отключает priceCacheWrite');
+  near(runCost({ cacheTtl: 300, priceCacheWrite: 3.75 }, [{ t: 0, id: 's', m: 'flag', a: ['bust', true] }]), 3000 / 1e6, 1e-12, 'noCache/bust отключает priceCacheWrite');
+  near(runCost({ cacheTtl: 300, priceCacheWrite: 0 }), 3000 / 1e6, 1e-12, 'priceCacheWrite=0 тарифицирует свежие по priceIn');
+
+  // 4) Отменённые запросы не платят priceCacheWrite за незаписанный кэш (префикс до TTFT, сессия во время декода).
+  y = 0;
+  const sCanPre = steps(sim(G([
+    N('s', 'source', { timeout: 0.2 }, { trace: [{ t: 0, prompt: 1000, out: 10, shared: 1000, prefix: 'p' }] }),
+    N('a', 'api', { ttftMs: 1000, tps: 100, priceIn: 1, priceCacheWrite: 4, priceCached: 0.1, priceOut: 0, cacheTtl: 300 }),
+  ], [['s', 'a']])), 2);
+  assert.strictEqual(sCanPre.R('a').cache.size, 0, 'отмена до TTFT не записала префикс в кэш');
+  near(sCanPre.R('a').cost, 1000 / 1e6, 1e-12, 'отмена до TTFT оплачивается по priceIn, а не priceCacheWrite');
+
+  y = 0;
+  const sCanSess = steps(sim(G([
+    N('s', 'source', { timeout: 0.3 }, { trace: [{ t: 0, prompt: 1000, out: 500, shared: 0, prefix: 'x', session: 'u1' }] }),
+    N('a', 'api', { ttftMs: 10, tps: 100, priceIn: 1, priceCacheWrite: 4, priceCached: 0.1, priceOut: 0, cacheTtl: 300 }),
+  ], [['s', 'a']])), 2);
+  assert.strictEqual(sCanSess.R('a').cache.size, 0, 'отмена в декоде не записала сессию в кэш');
+  near(sCanSess.R('a').cost, 1000 / 1e6, 1e-12, 'отмена сессии в декоде оплачивается по priceIn');
+
+  // Комбинированный shared + session: при успехе без двойной тарификации; при отмене в декоде — priceCacheWrite только за записанный shared.
+  y = 0;
+  const sCombOk = steps(sim(G([
+    N('s', 'source', { timeout: 60 }, { trace: [{ t: 0, prompt: 1000, out: 10, shared: 600, prefix: 'p', session: 'u2' }] }),
+    N('a', 'api', { ttftMs: 10, tps: 1000, priceIn: 1, priceCacheWrite: 4, priceCached: 0.1, priceOut: 0, cacheTtl: 300 }),
+  ], [['s', 'a']])), 2);
+  near(sCombOk.R('a').cost, 4000 / 1e6, 1e-12, 'shared + session при успехе без двойной оплаты');
+
+  // Правка priceIn во время полёта запроса не даёт отрицательную стоимость при фиксации cacheWrite.
+  y = 0;
+  const sLiveEdit = sim(G([N('a', 'api', { ttftMs: 500, tps: 1000, priceIn: 1, priceCacheWrite: 4, priceCached: 0.1, priceOut: 0, cacheTtl: 300 })], []));
+  sLiveEdit.registry.get('api').onRequest(sLiveEdit.ctx, sLiveEdit.node('a'), sLiveEdit.R('a'), { id: 1, src: 'c', prefix: 'p', session: 'u1', prompt: 1000, shared: 600, out: 10, tpot: null, dead: false, deadAt: 0 }, () => {});
+  sLiveEdit.node('a').p.priceIn = 10;
+  steps(sLiveEdit, 3);
+  near(sLiveEdit.R('a').cost, 4000 / 1e6, 1e-12, 'правка priceIn в полёте не искажает итоговую цену записи в кэш');
+
+  y = 0;
+  const sCombCan = steps(sim(G([
+    N('s', 'source', { timeout: 0.3 }, { trace: [{ t: 0, prompt: 1000, out: 500, shared: 600, prefix: 'p', session: 'u2' }] }),
+    N('a', 'api', { ttftMs: 10, tps: 100, priceIn: 1, priceCacheWrite: 4, priceCached: 0.1, priceOut: 0, cacheTtl: 300 }),
+  ], [['s', 'a']])), 2);
+  near(sCombCan.R('a').cost, (600 * 4 + 400 * 1) / 1e6, 1e-12, 'shared + session при отмене в декоде: write только за префикс');
+
+  // 5) Точка безубыточности (even) недоступна при активном priceCacheWrite > 0 и cacheTtl > 0.
+  const runEven = (apiP) => {
+    y = 0;
+    const g = G([
+      N('s', 'source', { rps: 2, prompt: 1000, out: 100 }),
+      N('l', 'llm', { costHour: 5 }),
+      N('a', 'api', { priceIn: 3, priceCached: 0.3, priceOut: 15, ...apiP }),
+    ], [['s', 'l']]);
+    return steps(sim(g), 10).summary(75, true).even;
+  };
+  assert.strictEqual(runEven({ cacheTtl: 300, priceCacheWrite: 3.75 }), null, 'even = null при активном priceCacheWrite');
+  assert.notStrictEqual(runEven({ cacheTtl: 300, priceCacheWrite: 0 }), null, 'even считается при priceCacheWrite = 0');
+  assert.notStrictEqual(runEven({ cacheTtl: 0, priceCacheWrite: 3.75 }), null, 'even считается при cacheTtl = 0');
+});
+
+ok('API cache expiry: истёкший во время TTFT префикс не восстанавливает старую длину', () => {
+  y = 0;
+  const s = sim(G([N('a', 'api', { ttftMs: 500, tps: 1000, cacheTtl: 1 })], []));
+  const api = s.registry.get('api');
+  const mk = (id, shared) => ({ id, src: 'c', prefix: 'p', session: null, prompt: 1000, shared, out: 1, tpot: null, dead: false, deadAt: 0 });
+  // 1) Прогреваем префикс длиной 1000; TTFT завершится на t1 ~ 0.5..1 с, exp = t1 + 1.
+  api.onRequest(s.ctx, s.node('a'), s.R('a'), mk(1, 1000), () => {});
+  steps(s, 2);
+  const entry = s.R('a').cache.get('Pc:p');
+  assert(entry && entry.len === 1000, 'префикс 1000 записан в кэш');
+  // 2) До истечения exp принимаем запрос с shared=10; его TTFT закончится ПОСЛЕ exp.
+  while (s.t < entry.exp - 0.05) s.step(STEP);
+  api.onRequest(s.ctx, s.node('a'), s.R('a'), mk(2, 10), () => {});
+  while (s.R('a').busy > 0) s.step(STEP);
+  // 3) Третий запрос с shared=1000 должен получить только 10 токенов из кэша, а не 1000.
+  const beforeCached = s.R('a').tCached;
+  api.onRequest(s.ctx, s.node('a'), s.R('a'), mk(3, 1000), () => {});
+  assert.strictEqual(s.R('a').tCached - beforeCached, 10, 'истёкший за время TTFT префикс не сохранил длину 1000');
+});
+
 /* ---------- check: замечания к некорректному сценарию ---------- */
 ok('check: числа строкой, неизвестные ключи, диапазон, неприменимые события, кэш без вызовов', () => {
   const fs = require('fs'), os = require('os'), f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'drylay-')), 'bad.json');

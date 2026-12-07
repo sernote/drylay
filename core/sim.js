@@ -490,7 +490,7 @@ class Simulator {
     // с какой загрузки свой пул дешевле API: оценка по пулу в среднем, не по отдельной ноде.
     // Вызов через API — те же токены, что прошли через свои ноды, с той же долей из кэша по ценам первого API на схеме
     let even = null;
-    if (api && calls > 0 && util > 0 && paid > 0) {
+    if (api && !(api.priceCacheWrite > 0 && api.cacheTtl > 0) && calls > 0 && util > 0 && paid > 0) {
       const apiCall = (tIn * api.priceIn + tCached * api.priceCached + tOut * api.priceOut) / 1e6 / calls;
       const fullPerHour = calls / (paid / 3600) / util, nodeHour = llmCost / (paid / 3600);
       if (apiCall > 0 && fullPerHour > 0) even = { u: nodeHour / (fullPerHour * apiCall), apiCall, ownCall: llmCost / calls, apiName, nApi };
