@@ -36,6 +36,7 @@
   "Dropped {0} edges due to missing nodes, cycles or disallowed connections": "Отброшено вызовов: {0} (нет узла, цикл или запрещённая связь)",
   "pool: node \"{0}\" was not found. Available: {1}": "pool: узел «{0}» не найден. Есть: {1}",
   "Pool size must be at least 1": "Размер пула должен быть не меньше 1",
+  "pool: resizing \"{0}\" to {1} would create {2} nodes and {3} edges (limit: {4} nodes, {5} edges)": "pool: изменение «{0}» до {1} создаст узлов: {2} и вызовов: {3} (лимит: {4} узлов, {5} вызовов)",
   "Invalid override \"{0}\". Use \"node.parameter=value\"": "Не понял правку «{0}». Формат: \"узел.параметр=значение\"",
   "traffic must be a multiplier greater than zero": "traffic — множитель трафика, число больше нуля",
   "{0}: expected a number": "{0}: нужно число",

@@ -105,6 +105,7 @@ const nameList = (list) => list.map(quote).join(', ');
 const INPUT = {
   pool_not_found: (d) => msg("pool: node \"{0}\" was not found. Available: {1}", d.selector, nameList(d.available)),
   pool_size: () => msg("Pool size must be at least 1"),
+  pool_too_large: (d) => msg("pool: resizing \"{0}\" to {1} would create {2} nodes and {3} edges (limit: {4} nodes, {5} edges)", d.selector, d.size, d.nodes, d.edges, d.maxNodes, d.maxEdges),
   override_syntax: (d) => msg("Invalid override \"{0}\". Use \"node.parameter=value\"", d.spec),
   traffic_factor: () => msg("traffic must be a multiplier greater than zero"),
   expected_number: (d) => msg("{0}: expected a number", d.target),

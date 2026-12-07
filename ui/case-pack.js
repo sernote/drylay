@@ -13,6 +13,24 @@ const { parseDuration, plan } = require('../experiments/run.js');
 const { withSets } = require('../experiments/variants.js');
 
 const fail = (file, text) => { throw new Error(`${file}: ${text}`); };
+const inside = (root, file) => {
+  const rel = path.relative(root, file);
+  return rel !== '' && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+};
+
+// Resolve a case input strictly inside its canonical caseRoot: rejects absolute paths, '..' escapes, escaping symlinks
+// and non-regular files.
+function caseInput(caseRoot, baseDir, ref, from) {
+  if (typeof ref !== 'string' || !ref.trim()) fail(from, 'invalid file path.');
+  if (path.isAbsolute(ref)) fail(from, `'${ref}' is outside the case directory.`);
+  const candidate = path.resolve(baseDir, ref);
+  if (!inside(caseRoot, candidate)) fail(from, `'${ref}' is outside the case directory.`);
+  let real;
+  try { real = fs.realpathSync.native(candidate); } catch { fail(from, `cannot read '${ref}'.`); }
+  if (!inside(caseRoot, real)) fail(from, `'${ref}' is outside the case directory.`);
+  if (!fs.statSync(real).isFile()) fail(from, `'${ref}' is not a regular file.`);
+  return real;
+}
 
 // "second:action:node[:seconds]", as case.json and --event write an event.
 function caseEvent(file, text) {
@@ -23,15 +41,16 @@ function caseEvent(file, text) {
 
 // The scenario document of a case with its trace files read: a node keeps its rows on the time origin the CLI gives
 // them, so the page replays what case run measures.
-function scenarioDocument(dir, name) {
-  const file = path.join(dir, name), raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+function scenarioDocument(caseRoot, name, from) {
+  const file = caseInput(caseRoot, caseRoot, name, from), raw = JSON.parse(fs.readFileSync(file, 'utf8'));
   const { graph, diagnostics } = inspectDocument(raw, registry);
   if (userInputErrors(diagnostics).length) fail(file, 'has node types this build does not include.');
   const rows = new Map();
   for (const n of graph.nodes) {
     if (typeof n.trace !== 'string') continue;
     n.traceFile = n.trace;
-    n.trace = parseTrace(fs.readFileSync(path.resolve(dir, n.traceFile), 'utf8'), n.traceFile).rows;
+    const tracePath = caseInput(caseRoot, path.dirname(file), n.traceFile, file);
+    n.trace = parseTrace(fs.readFileSync(tracePath, 'utf8'), n.traceFile).rows;
   }
   alignTraceClock(graph);
   for (const n of graph.nodes) if (n.traceFile) rows.set(n.id, n.trace);
@@ -44,9 +63,11 @@ function scenarioDocument(dir, name) {
 // Defaults as cli/case-files.js reads a case: variant A always exists, without overrides when case.json has none; B
 // only when it is written; a variant without a label is A or B; only an authored label is translated.
 function readCase(dir, slug) {
-  const file = path.join(dir, 'case.json'), c = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const caseRoot = fs.realpathSync.native(dir);
+  const file = caseInput(caseRoot, caseRoot, 'case.json', path.join(dir, 'case.json'));
+  const c = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (!c.title || !c.question) fail(file, 'title and question are required.');
-  const { doc, graph } = scenarioDocument(dir, c.scenario || 'scenario.json');
+  const { doc, graph } = scenarioDocument(caseRoot, c.scenario || 'scenario.json', file);
   const authored = c.variants || {}, variants = {}, labels = {};
   for (const id of ['a', 'b']) {
     const v = authored[id];
@@ -75,8 +96,21 @@ function readCase(dir, slug) {
 
 // Every case directory under root/cases, in directory order.
 function readCases(root) {
-  const base = path.join(root, 'cases');
-  return fs.readdirSync(base).sort().filter((d) => fs.existsSync(path.join(base, d, 'case.json'))).map((d) => readCase(path.join(base, d), d));
+  const casesRoot = fs.realpathSync.native(path.join(root, 'cases'));
+  const out = [];
+  for (const d of fs.readdirSync(casesRoot).sort()) {
+    const entry = path.join(casesRoot, d), lstat = fs.lstatSync(entry);
+    if (lstat.isSymbolicLink()) {
+      const target = fs.realpathSync.native(entry);
+      if (!inside(casesRoot, target)) fail(entry, 'is outside the cases directory.');
+      if (!fs.statSync(target).isDirectory()) continue;
+      if (fs.existsSync(path.join(target, 'case.json'))) out.push(readCase(target, d));
+      continue;
+    }
+    if (!lstat.isDirectory()) continue;
+    if (fs.existsSync(path.join(entry, 'case.json'))) out.push(readCase(entry, d));
+  }
+  return out;
 }
 
 // The text of the page's JSON data block. < and / are escaped, so no text of a case can end the block or match a

@@ -15,28 +15,52 @@ const nodeNames = (g) => g.nodes.map((n) => n.name);
 
 const cloneGraph = (g) => ({ dir: g.dir, basis: g.basis, basisNote: g.basisNote, lowered: g.lowered, cfg: { ...g.cfg }, events: (g.events || []).map((e) => ({ ...e })), nodes: g.nodes.map((n) => ({ ...n, p: { ...n.p } })), edges: g.edges.map((e) => ({ ...e })) });
 
+const MAX_GRAPH_NODES = 1024;
+const MAX_GRAPH_EDGES = 4096;
+
+// Wildcard matcher where * matches any sequence of characters, in bounded worst-case time without regex backtracking.
+function matchWildcard(pattern, text) {
+  let pi = 0, ti = 0, star = -1, match = 0;
+  while (ti < text.length) {
+    if (pi < pattern.length && pattern[pi] === '*') { star = pi++; match = ti; }
+    else if (pi < pattern.length && pattern[pi] === text[ti]) { pi++; ti++; }
+    else if (star !== -1) { pi = star + 1; ti = ++match; }
+    else return false;
+  }
+  while (pi < pattern.length && pattern[pi] === '*') pi++;
+  return pi === pattern.length;
+}
+
 // "@type" selects by type or kind, a pattern with * by name, anything else by name or ID.
 function selectNodes(g, sel) {
   if (sel.startsWith('@')) { const t = sel.slice(1); return g.nodes.filter((n) => n.type === t || kindOf(n.type) === t); }
-  if (sel.includes('*')) { const re = new RegExp('^' + sel.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$'); return g.nodes.filter((n) => re.test(n.name)); }
+  if (sel.includes('*')) { const pat = sel.replace(/\*+/g, '*'); return g.nodes.filter((n) => matchWildcard(pat, String(n.name || ''))); }
   return g.nodes.filter((n) => n.name === sel || n.id === sel);
 }
 
 // Resize the selected pool: drop the extra nodes or clone the first one next to the last.
 function setPool(g, sel, N) {
   const pool = selectNodes(g, sel); if (!pool.length) fail('pool_not_found', { selector: sel, available: nodeNames(g) });
-  if (!(N >= 1)) fail('pool_size', { size: N });
+  if (!Number.isSafeInteger(N) || N < 1) fail('pool_size', { size: N });
   if (N < pool.length) {
     const drop = new Set(pool.slice(N).map((n) => n.id));
     g.nodes = g.nodes.filter((n) => !drop.has(n.id)); g.edges = g.edges.filter((e) => !drop.has(e.from) && !drop.has(e.to));
     return;
   }
+  const add = N - pool.length;
+  if (!add) return;
   const proto = pool[0], last = pool[pool.length - 1];
+  const incident = g.edges.filter((e) => e.from === proto.id || e.to === proto.id);
+  const projectedNodes = g.nodes.length + add;
+  const projectedEdges = g.edges.length + add * incident.length;
+  if (projectedNodes > MAX_GRAPH_NODES || projectedEdges > MAX_GRAPH_EDGES) {
+    fail('pool_too_large', { selector: sel, size: N, nodes: projectedNodes, edges: projectedEdges, maxNodes: MAX_GRAPH_NODES, maxEdges: MAX_GRAPH_EDGES });
+  }
   for (let k = pool.length + 1; k <= N; k++) {
     const c = { ...proto, id: proto.id + '~' + k, name: proto.name.replace(/[-#]?\d+$/, '') + '#' + k, p: { ...proto.p },
       x: g.dir === 'v' ? last.x + 200 * (k - pool.length) : last.x, y: g.dir === 'v' ? last.y : last.y + 140 * (k - pool.length) };
     g.nodes.push(c);
-    for (const e of g.edges.filter((e) => e.from === proto.id || e.to === proto.id)) g.edges.push({ id: e.id + '~' + k, from: e.from === proto.id ? c.id : e.from, to: e.to === proto.id ? c.id : e.to });
+    for (const e of incident) g.edges.push({ id: e.id + '~' + k, from: e.from === proto.id ? c.id : e.from, to: e.to === proto.id ? c.id : e.to });
   }
 }
 
@@ -63,7 +87,9 @@ function applySet(g, spec) {
     return;
   }
   if (lhs.startsWith('pool:')) {
-    const sel = lhs.slice(5), N = parseInt(raw, 10), before = selectNodes(g, sel).length;
+    const sel = lhs.slice(5);
+    if (!/^\d+$/.test(raw)) fail('pool_size', { size: raw });
+    const N = Number(raw), before = selectNodes(g, sel).length;
     setPool(g, sel, N); if (measured && N !== before) g.lowered = true;
     return;
   }
@@ -107,4 +133,4 @@ function projectPools(g, sets, sized) {
   return p;
 }
 
-module.exports = { InputError, cloneGraph, selectNodes, setPool, applySet, withSets, projectPools };
+module.exports = { InputError, MAX_GRAPH_NODES, MAX_GRAPH_EDGES, cloneGraph, selectNodes, setPool, applySet, withSets, projectPools };

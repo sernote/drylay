@@ -37,7 +37,7 @@ Optional: `prefix` (system prompt ID), `shared` (number of leading prompt tokens
 | `rps` | Requests per second | 8 | min 0 max 2000 |
 | `prompt` | Prompt length, tokens | 3000 | min 1 |
 | `sharedPct` | Shared prefix, % of prompt | 70 | min 0 max 100 |
-| `prefixes` | Distinct prefixes | 20 | min 1 |
+| `prefixes` | Distinct prefixes | 20 | min 1 max 10000 |
 | `out` | Response length, tokens | 300 | min 1 |
 | `profile` | Traffic profile | flat | `flat` — Steady; `day` — Daily, daytime peak |
 | `nightPct` | Night traffic, % of peak | 15 | min 0 max 100 |
