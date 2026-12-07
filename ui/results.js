@@ -36,6 +36,7 @@ function createResults(ctx) {
     <h3>${tr('LLM capacity', 'Мощность LLM')}</h3><dl class="kv" id="st-cap"></dl><dl class="kv" id="st-tpot"></dl><p class="note" id="st-need"></p>
     <div class="fields"><label class="fld numf"><span>${tr('Target peak utilization, %', 'Порог закупки, % загрузки в пике')}</span><input type="number" inputmode="decimal" id="cfg-thr" min="10" max="100" value="${session.graph.cfg.thr}"></label></div>
     <div id="st-batch"></div>
+    <div id="st-clients"></div>
     <h3>${tr('Before and after', 'До и после')}</h3><div id="st-ab"></div><div class="row" id="st-ab-btn"></div>
     <h3>${tr('Fast-forward', 'Быстрый прогон')}</h3><div class="row"><button class="btn" data-fast="600">${tr('10 minutes', '10 минут')}</button><button class="btn" data-fast="${DAY}">${tr('One day in 48 simulated minutes', 'Сутки, сжатые в 48 минут')}</button></div>
     <p class="note" id="st-prog"></p>
@@ -138,6 +139,14 @@ function createResults(ctx) {
     }
     setHTML($('#st-need'), need);
     setHTML($('#st-batch'), !s.bArr ? '' : `<h3>${tr('Batch requests', 'Пакетные запросы')}</h3><dl class="kv">` + kv([[tr('Completed', 'Выполнено'), message('{0} of {1}', '{0} из {1}', num(s.bOk), num(s.bArr))], [tr('Missed deadline', 'Не успели к сроку'), num(s.bFail)], [tr('Average wait', 'Среднее ожидание'), secs(s.bWait) + tr(' s', ' с')]]) + '</dl>');
+    const sources = G.nodes.filter((n) => sim.kind(n.type) === 'source');
+    setHTML($('#st-clients'), !started || sources.length < 2 || !s.bySource ? ''
+      : `<h3>${tr('By client', 'По клиентам')}</h3><table class="ab clients"><thead><tr><th>${tr('Client', 'Клиент')}</th><th>${tr('OK', 'Усп.')}</th><th>TTFT</th><th>E2E</th><th>${tr('$/task', '$/зад.')}</th></tr></thead><tbody>`
+        + sources.map((n) => {
+          const c = s.bySource[n.id] || {};
+          return `<tr><th title="${esc(n.name)}">${esc(n.name)}</th><td>${metricPct('okShare', c.okShare)}</td><td>${secs(c.ttft95)}</td><td>${secs(c.e2e95)}</td><td>${warming ? '—' : usd(c.perReq)}</td></tr>`;
+        }).join('')
+        + `</tbody></table><p class="note">${tr('p95 latencies in seconds; batch clients show —.', 'Задержки p95 в секундах; у пакетных клиентов — прочерк.')}</p>`);
     renderAB(s);
   }
   function renderAB(s) {

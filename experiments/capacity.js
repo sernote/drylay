@@ -2,7 +2,7 @@
 // The traffic limit or the minimum pool that meets the conditions on every seed. Each candidate gets its own window
 // after its change, and a candidate fails at its first violating seed without running the rest.
 const { STEP, kindOf } = require('../sim.js');
-const { plan, runOnce, aggregate, violations } = require('./run.js');
+const { plan, runOnce, aggregate, resolveSlo, violations } = require('./run.js');
 const { cloneGraph, selectNodes, setPool, applySet } = require('./variants.js');
 
 // The bounds of a bounded search, for --format agent-v1: pool sizes it may build, and per request the size/seed pairs it
@@ -29,6 +29,7 @@ function passes(g, o, conditions) {
 // query: { find: 'traffic' } or { find: 'nodes', pool, traffic }. The search order, its bounds and the early stop are
 // those of the CLI: probes lists every tried multiplier or pool size with its outcome, in order.
 function capacity(base, query, o, conditions) {
+  conditions = resolveSlo(conditions, base);
   const probes = [], probe = (value, g) => { const r = passes(g, o, conditions); probes.push({ value, ok: r.ok }); return r; };
   if (query.find === 'traffic') {
     const at = (f) => { const g = cloneGraph(base); applySet(g, 'traffic=' + f); return probe(f, g); };
@@ -103,6 +104,7 @@ const report = (m, budget) => ({ observations: m.observations, stopped: m.stoppe
 // capped at LIMITS.maxNodes, shows what it can of 1..maxNodes. → classifyNodeSearch over that range, with the method,
 // every observation, the stop and the budget used.
 function searchNodes(base, query, o, conditions, budget = LIMITS) {
+  conditions = resolveSlo(conditions, base);
   const sel = query.pool, f = query.traffic, m = meter(budget, conditions, o), seen = new Map();
   const at = (n) => {
     if (!seen.has(n)) { const g = cloneGraph(base); applySet(g, 'traffic=' + f); setPool(g, sel, n); seen.set(n, m.check({ nodes: n }, g)); }
@@ -126,6 +128,7 @@ function searchNodes(base, query, o, conditions, budget = LIMITS) {
 // multiplier passed), no_pass_observed (every tested multiplier failed) or incomplete (the budget stopped the search).
 // The bounds are tested points: between and beyond them nothing was measured.
 function searchTraffic(base, o, conditions, budget = LIMITS) {
+  conditions = resolveSlo(conditions, base);
   const m = meter(budget, conditions, o), seen = new Map();
   const at = (f) => { if (!seen.has(f)) { const g = cloneGraph(base); applySet(g, 'traffic=' + f); seen.set(f, m.check({ factor: f }, g)); } return seen.get(f); };
   let lo = null, hi = null, r = at(1), f;

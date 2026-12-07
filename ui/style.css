@@ -262,6 +262,11 @@ table.ab th, table.ab td { padding: 3px 0 3px 5px; text-align: right; white-spac
 table.ab thead th { font: 400 12px var(--sans); color: var(--ink-2); }
 table.ab tbody th { text-align: left; padding-left: 0; font: 400 12.5px var(--sans); color: var(--ink-2); }
 table.ab td.good { color: var(--ok); } table.ab td.bad { color: var(--bad); }
+table.ab.clients { font-size: 12px; }
+table.ab.clients th, table.ab.clients td { padding: 3px 0 3px 4px; }
+table.ab.clients thead th { font-size: 11.5px; }
+table.ab.clients thead th:first-child { text-align: left; padding-left: 0; }
+table.ab.clients tbody th { padding-left: 0; max-width: 82px; overflow: hidden; text-overflow: ellipsis; }
 .btn:disabled { opacity: .5; cursor: default; }
 details.how { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
 details.how summary { cursor: pointer; font-size: 13px; color: var(--ink-2); }

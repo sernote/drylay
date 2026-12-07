@@ -403,7 +403,7 @@
   "Number of independent runs, seeds seed…seed+seeds−1": "Число независимых прогонов, seed от seed до seed+seeds−1",
   "Scenario override: \"node.parameter=value\", \"traffic=1.5\", \"pool:@llm=6\" or \"cfg.thr=80\"": "Правка сценария: «узел.параметр=значение», «traffic=1.5», «pool:@llm=6» или «cfg.thr=80»",
   "Failure or load event after the given second of measurement": "Поломка или всплеск нагрузки на заданной секунде замера",
-  "Conditions on metrics, comma-separated": "Условия на метрики через запятую",
+  "Conditions on metrics, comma-separated. Scope to one client with source:<name>.<metric>": "Условия на метрики через запятую. Для конкретного клиента используйте source:<имя>.<метрика>",
   "the file named after -o, instead of standard output": "файл, указанный после -o, вместо стандартного вывода",
   "Report cost, latency, load and per-node metrics": "прогон: деньги, задержки, загрузка, узлы",
   "Compare variants A and B on the same traffic and seeds": "Сравнить варианты A и B на одном трафике и seed",
@@ -609,5 +609,17 @@
   "removes the tokens that bloat added": "убирает токены, которые добавил bloat",
   "any node": "любой узел",
   "Requests whose prompt and answer exceed one node's KV cache (cacheK) fail with kv_oom. Adding or removing nodes will not make them fit: increase cacheK or shorten prompts.": "Запросы, у которых промпт и ответ вместе больше KV-памяти одной ноды (cacheK), завершаются ошибкой kv_oom. Число нод тут не поможет: увеличьте cacheK или сократите промпты.",
-  "Warning: this variant completes only {0} % of requests. Add --slo \"okShare>=99\" to exclude overloaded variants.": "Внимание: этот вариант успешно завершает только {0} % запросов. Чтобы отсеять перегруженные варианты, добавьте --slo \"okShare>=99\"."
+  "Warning: this variant completes only {0} % of requests. Add --slo \"okShare>=99\" to exclude overloaded variants.": "Внимание: этот вариант успешно завершает только {0} % запросов. Чтобы отсеять перегруженные варианты, добавьте --slo \"okShare>=99\".",
+  "Unknown source \"{0}\" in --slo. Available sources: {1}": "Неизвестный клиент «{0}» в --slo. Доступные клиенты: {1}",
+  "Unknown source \"{0}\" in --slo: the scenario has no sources.": "Неизвестный клиент «{0}» в --slo: в сценарии нет клиентов.",
+  "More than one source is named \"{0}\"; use its node ID in --slo instead ({1}).": "Клиентов с именем «{0}» несколько; укажите в --slo ID узла ({1}).",
+  "Check the client name or node ID on the scenario, e.g. \"source:Client.ttft95<=1.5\".": "Проверьте имя клиента или ID узла в сценарии, например «source:Client.ttft95<=1.5».",
+  "Use the source node ID after source: when multiple sources share a name.": "Если несколько клиентов называются одинаково, укажите ID узла после source:.",
+  "Invalid condition \"{0}\". Source conditions support: {1}.": "Неверное условие «{0}». Для клиента доступны метрики: {1}.",
+  "{0} ({1}): {2} (requires {3} {4})": "{0} ({1}): {2} (нужно {3} {4})",
+  "## By client": "## По клиентам",
+  "Client": "Клиент",
+  "E2E p95, s": "E2E p95, с",
+  "Spend, $": "Расход, $",
+  "$/task": "$/задача"
 }

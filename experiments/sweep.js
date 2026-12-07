@@ -2,7 +2,7 @@
 // Every combination of the varied values. Each candidate gets its own window after its change, and conditions are
 // judged on each of its seeds.
 const { getMetric } = require('../metrics/catalog.js');
-const { runSeeds, violations } = require('./run.js');
+const { runSeeds, resolveSlo, violations } = require('./run.js');
 const { InputError, cloneGraph, applySet } = require('./variants.js');
 
 const MAX_RUNS = 3000;
@@ -23,6 +23,7 @@ function checkSweepSize(variations, seeds) {
 // catalog direction, low when it has none), among rows that meet the conditions and have that metric; the first one
 // wins a tie. lowered says that an override of the row dropped the calibration of the base graph.
 function sweep(base, variations, o, conditions, bestKey, better = getMetric(bestKey).better) {
+  conditions = resolveSlo(conditions, base);
   checkSweepSize(variations, o.seeds);
   const rows = combinations(variations).map((c) => {
     const g = cloneGraph(base); c.forEach((v, i) => applySet(g, variations[i].lhs + '=' + v));

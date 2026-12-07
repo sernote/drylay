@@ -158,4 +158,42 @@ export const checks = [
       }
     },
   },
+  {
+    name: 'per-client table appears in Run summary only when two or more sources exist, in English and Russian',
+    async run({ open, repo }) {
+      const { page } = await open();
+      // Single-source: no per-client table even after fast-forward
+      await load(page, gateway(repo, false));
+      await fastForward(page);
+      assert.equal(await page.locator('#st-clients').innerHTML(), '');
+
+      // Multi-source: scenarios/day.json has Chat (interactive) + Batch labeling (batch)
+      const day = readFileSync(path.join(repo, 'scenarios/day.json'), 'utf8');
+      await load(page, day);
+      assert.equal(await page.locator('#st-clients').innerHTML(), '');
+      await fastForward(page);
+
+      for (const [l, heading, names] of [
+        ['en', 'By client', ['Chat (daytime peak)', 'Batch labeling']],
+        ['ru', 'По клиентам', ['Чат, пик днём', 'Разметка, пакетная']],
+      ]) {
+        await setLanguage(page, l);
+        assert.equal(await page.locator('#st-clients h3').textContent(), heading);
+        const rows = await page.locator('#st-clients table tbody tr').evaluateAll((trs) => trs.map((tr) => ({
+          name: tr.querySelector('th').textContent,
+          cells: [...tr.querySelectorAll('td')].map((td) => td.textContent),
+        })));
+        assert.deepEqual(rows.map((r) => r.name), names);
+        // Chat (interactive) has non-dash TTFT, E2E, and $/task; Batch has dashes for TTFT & E2E and non-dash $/task
+        assert.notEqual(rows[0].cells[1], '—');
+        assert.notEqual(rows[0].cells[2], '—');
+        assert.match(rows[0].cells[3], /^\$/);
+        assert.equal(rows[1].cells[1], '—');
+        assert.equal(rows[1].cells[2], '—');
+        assert.match(rows[1].cells[3], /^\$/);
+        const fit = await page.locator('#insp').evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+        assert.ok(fit, `per-client table fits inside inspector panel (${l})`);
+      }
+    },
+  },
 ];

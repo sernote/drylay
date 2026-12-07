@@ -2,7 +2,7 @@
 // A against B on the same traffic. Each side runs in the window planned for it unless a duration is given, so a faster
 // replay of a trace is not padded with idle time; the sides pair up seed by seed.
 const { getMetric } = require('../metrics/catalog.js');
-const { KEYS, runSeeds, violations } = require('./run.js');
+const { KEYS, runSeeds, resolveSlo, violations } = require('./run.js');
 
 const num = (x) => x != null && isFinite(x);
 // Two-sided 95 % Student t for 1…10 degrees of freedom; beyond that 2.2 is close enough for a noise guard.
@@ -41,6 +41,7 @@ function compareMetric(k, a, b, seeds) {
 // Conditions are judged on the means of each side. duration and warmup are those of A; b.duration and b.warmup differ
 // when B planned on its own needs another window.
 function compare(gA, gB, o, conditions) {
+  const cA = resolveSlo(conditions, gA), cB = resolveSlo(conditions, gB);
   const a = runSeeds(gA, o), b = runSeeds(gB, o), metrics = {};
   for (const k of KEYS) {
     if (a.mean[k] == null && b.mean[k] == null) continue;
@@ -49,11 +50,12 @@ function compare(gA, gB, o, conditions) {
   }
   // Yearly spending of A minus B at this load, per seed: positive means B saves.
   const eff = a.runs.map((r, i) => (r.s.perHour - b.runs[i].s.perHour) * 8760);
+  const evalSide = (c, r) => violations(c, { ...r.mean, ...(r.bySource ? { bySource: r.bySource } : {}) });
   return {
     duration: a.duration, warmup: a.warmup, seeds: o.seeds, a, b, metrics,
     annualEffect: { mean: eff.reduce((x, y) => x + y, 0) / eff.length, min: Math.min(...eff), max: Math.max(...eff) },
     volumeDiffers: Math.abs(a.mean.arr - b.mean.arr) > a.mean.arr * 0.02,
-    slo: conditions.length ? { a: violations(conditions, a.mean), b: violations(conditions, b.mean) } : null,
+    slo: conditions.length ? { a: evalSide(cA, a), b: evalSide(cB, b) } : null,
   };
 }
 

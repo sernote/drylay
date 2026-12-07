@@ -1030,6 +1030,11 @@ const LLM_POOL = {
     util: 0.737201365187766, bind: 'slot', peak: 0.8538317700817188, peakBy: 'slot', nLlm: 2, need: 3, needAtLeast: false, shed: 0, hit: 0.559917333837589, tokOut: 27469.94345741064,
     nOwn: 1, ownIdleDay: 6.533454545453275, even: { u: 4.657235593953514, apiCall: 0.00009730151069584428, ownCall: 0.0006146978021977959, apiName: 'x', nApi: 2 },
     bArr: 105, bOk: 102, bFail: 0, bWait: 1.2471678838960947,
+    bySource: {
+      s: { arr: 353, ok: 356, fail: 1, okShare: 0.9971988795518207, ttft50: 0.25317800667554025, ttft95: 0.48200025298282156, e2e50: 1.3759679392099002, e2e95: 3.568264883678882, tpot50: 20, tpot95: 33.036489151873766, errs: { timeout: 1 }, cost: 0.4723168562216805, perReq: 0.0013267327421957317 },
+      t: { arr: 36, ok: 37, fail: 0, okShare: 1, ttft50: 0.2225363133040581, ttft95: 0.6346354423430682, e2e50: 1.190000000000186, e2e95: 1.9200000000003001, tpot50: 22.131723315444244, tpot95: 28.330994152046777, errs: {}, cost: 0.030218659579291474, perReq: 0.0008167205291700399 },
+      b: { arr: 105, ok: 102, fail: 0, okShare: 1, ttft50: null, ttft95: null, e2e50: null, e2e95: null, tpot50: null, tpot95: null, errs: {}, cost: 0.08632564601024148, perReq: 0.0008463298628455047 },
+    },
   },
   report: [
     ['x', 0, 0, 0, null, null, null, null, null, null], ['s', 6.4181818181822035, 0.0028328611898017, 0, null, null, null, null, null, null], ['t', 0.6545454545454938, 0, 0, null, null, null, null, null, null],
