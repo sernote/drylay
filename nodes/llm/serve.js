@@ -93,6 +93,13 @@ function drop(state, i) {
   return j;
 }
 
+function reapActive(state) {
+  const a = state.active;
+  for (let i = a.length - 1; i >= 0; i--) {
+    if (a[i].req.dead) { const j = drop(state, i); j.fin(false, 'timeout'); }   // a timeout during generation is not a lack of slots
+  }
+}
+
 // A request arrives: if it cannot fit even in an empty KV pool, reject with kv_oom without counting it as shed load;
 // nKvOom counts these rejections for the node's report.
 // Otherwise take a slot + KV reservation or wait in queue. Nothing is admitted while the model loads.
@@ -101,13 +108,19 @@ function enqueue(ctx, node, state, req, fin) {
   if (kvCap > 0 && req.prompt + req.out > kvCap) { state.nKvOom = (state.nKvOom || 0) + 1; fin(false, 'kv_oom'); return; }
   const job = { req, fin, pre: 0, dec: 0, n: 0, pk: null, plen: 0, kvOwn: 0, msPerTokenBase: null, msPerTokenOffset: 0, paused0: null, b: !!req.batch };
   if (job.b) {
-    if (state.loadingUntil <= ctx.now() && !state.bq.length && canBatch(node, state) && canFitKv(state, req, kvCap)) admit(state, job, kvCap);
-    else if (state.bq.length < 5000 || purge(state, 'bq') < 5000) state.bq.push(job);
+    if (state.loadingUntil <= ctx.now() && !state.bq.length) {
+      if (!canBatch(node, state) || !canFitKv(state, req, kvCap)) reapActive(state);
+      if (canBatch(node, state) && canFitKv(state, req, kvCap)) { admit(state, job, kvCap); return; }
+    }
+    if (state.bq.length < 5000 || purge(state, 'bq') < 5000) state.bq.push(job);
     else { state.nShed++; fin(false, 'queue_full'); }
     return;
   }
-  if (state.loadingUntil <= ctx.now() && !state.queue.length && state.active.length < p.maxSeqs && canFitKv(state, req, kvCap)) admit(state, job, kvCap);
-  else if (state.queue.length < p.queueMax || purge(state, 'queue') < p.queueMax) state.queue.push(job);
+  if (state.loadingUntil <= ctx.now() && !state.queue.length) {
+    if (state.active.length >= p.maxSeqs || !canFitKv(state, req, kvCap)) reapActive(state);
+    if (state.active.length < p.maxSeqs && canFitKv(state, req, kvCap)) { admit(state, job, kvCap); return; }
+  }
+  if (state.queue.length < p.queueMax || purge(state, 'queue') < p.queueMax) state.queue.push(job);
   else { state.nShed++; fin(false, 'queue_full'); }
 }
 
@@ -121,9 +134,7 @@ function step(ctx, node, state, dt) {
   // The share of the KV pool reserved by the active requests. Only pinned reservations count: an inactive prefix
   // cache filling the rest of the pool is reuse, not pressure, and it gives way to the next admission.
   const kvShare = cap > 0 ? Math.min(1, (state.kvPinned || 0) / cap) * dt : 0; state.kvT += kvShare; state.dKv += kvShare;
-  for (let i = a.length - 1; i >= 0; i--) {
-    if (a[i].req.dead) { const j = drop(state, i); j.fin(false, 'timeout'); }   // a timeout during generation is not a lack of slots
-  }
+  reapActive(state);
   let nPre = 0; for (const j of a) if (j.pre > 0) nPre++;
   const nDec = a.length - nPre, budget = p.maxBatchedTokens || 0;
   let preShareCap = 1;

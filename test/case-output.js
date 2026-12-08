@@ -82,7 +82,7 @@ const caseRun = (slug, lang = 'en') => {
 };
 
 test('every bundled case prints changes that agree with its printed values', () => {
-  assert.equal(cases.length, 8);
+  assert.equal(cases.length, 9);
   for (const slug of cases) {
     const text = caseRun(slug);
     assert.doesNotMatch(text, /-0\.0 %|<0\.1 %/, slug);

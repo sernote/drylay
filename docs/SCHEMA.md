@@ -52,6 +52,9 @@ Optional: `prefix` (system prompt ID), `shared` (number of leading prompt tokens
 | `ms` | Processing latency, ms | 5 | min 0 |
 | `limit` | Rate limit, rps (0 for unlimited) | 0 | min 0 |
 | `retries` | Retries on failure | 1 | min 0 max 5 |
+| `attemptTimeout` | Attempt timeout, s (0 for none) | 0 | min 0 |
+| `retryBudget` | Retry budget, % of requests (0 for unlimited) | 0 | min 0 max 100 |
+| `retryBackoffMs` | Retry backoff, ms | 50 | min 0 |
 
 ### router — Router
 
