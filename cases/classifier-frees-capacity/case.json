@@ -51,28 +51,37 @@
  ],
  "golden": {
   "tolerance": 0.1,
-  "recorded": "2026-12-05",
+  "recorded": "2026-12-09",
   "a": {
+   "arr": 4797.4,
    "okShare": 0.999583,
    "ttft50": 0.142531,
    "ttft95": 0.983537,
    "e2e95": 21.688,
+   "tpot50": 32.2254,
+   "tpot95": 36.4905,
    "perHour": 15,
    "perReq": 0.000521264,
    "util": 0.803763,
    "peak": 0.956916,
+   "need": 4,
    "hit": 0.690888,
-   "tokPerSec": 2404.82
+   "tokPerSec": 2404.82,
+   "needAtLeast": true
   },
   "b": {
+   "arr": 4797.4,
    "okShare": 0.999876,
    "ttft50": 0.198124,
    "ttft95": 0.350876,
    "e2e95": 16.63,
+   "tpot50": 25.705,
+   "tpot95": 33.6652,
    "perHour": 16.4393,
    "perReq": 0.000571914,
    "util": 0.47231,
    "peak": 0.566045,
+   "need": 3,
    "hit": 0.698438,
    "tokPerSec": 1678.35
   }

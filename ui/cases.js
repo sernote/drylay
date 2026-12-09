@@ -18,10 +18,11 @@ function createCaseCatalog(records) {
     // [{slug, title, question}] in directory order.
     list: () => records.map((r) => ({ slug: r.slug, title: copyOf(r).title, question: copyOf(r).question })),
     has: (slug) => !!find(slug),
-    // {title, question, answer, variants: {a: label, b?: label}, basisNote?, run: {duration, warmup, seeds}} or null.
+    // {title, question, answer, variants: {a: label, b?: label}, claims?, golden?, basisNote?, run: {duration, warmup, seeds}} or null.
     copy(slug) {
       const r = find(slug);
-      return r && { ...copyOf(r), run: { ...r.run } };
+      const golden = r && r.golden ? { a: { ...r.golden.a }, ...(r.golden.b ? { b: { ...r.golden.b } } : {}) } : null;
+      return r && { ...copyOf(r), ...(golden ? { golden } : {}), run: { ...r.run } };
     },
     // A diagram's evidence note in the language of the page when it is the case scenario's own note, else note as is.
     basisNote(slug, note) {

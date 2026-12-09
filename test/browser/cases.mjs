@@ -78,7 +78,7 @@ export const checks = [
         if (lang === 'ru') await page.locator('#language').click();
         await page.locator('#menu summary').click();
         const want = inLang(lang, () => catalog.list());
-        assert.equal(want.length, 9);
+        assert.equal(want.length, 11);
         assert.deepEqual(await menuCases(page), want.map((c) => ({ slug: c.slug, text: c.title, href: `?case=${c.slug}` })));
         assert.equal(await page.locator('#case-menu a').first().isVisible(), true);
         await page.locator('#menu summary').click();
@@ -438,7 +438,7 @@ export const checks = [
       assert.equal(await page.locator('#cases-menu summary').isVisible(), true);
       assert.equal(await page.locator('#cases-menu summary').textContent(), 'Cases');
       await page.locator('#cases-menu summary').click();
-      assert.equal(await page.locator('#cases-pop a').count(), 9);
+      assert.equal(await page.locator('#cases-pop a').count(), 11);
       assert.equal(await page.locator('#cases-pop a').first().isVisible(), true);
       await page.locator('#menu summary').click();
       assert.deepEqual(await page.evaluate(() => [document.querySelector('#cases-menu').open, document.querySelector('#menu').open]), [false, true], 'opening Scenario closes Cases');
@@ -464,6 +464,126 @@ export const checks = [
       await page.locator('#language').click();
       await page.evaluate(() => window.__drylay.select({ kind: 'stand' }));
       assert.equal(await page.locator('#insp .basis-scope').textContent(), note);
+    },
+  },
+  {
+    name: 'a case link shows the precomputed 5-seed A/B table immediately at t=0:00 in EN and RU',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=timestamp-in-prompt' });
+      const table = page.locator('#insp .case-card table.case-ab');
+      assert.equal(await table.isVisible(), true, '5-seed A/B table is visible at t=0:00');
+      assert.ok((await table.locator('tbody tr').count()) >= 4);
+      assert.equal(await page.locator('#clock').textContent(), '0:00');
+      assert.equal(await page.locator('#insp .case-card .case-ans').isVisible(), true);
+      await page.locator('#language').click();
+      assert.equal(await page.locator('#insp .case-card table.case-ab').isVisible(), true);
+      assert.match(await page.locator('#insp .case-card table.case-ab').textContent(), /кэша|TTFT/);
+    },
+  },
+  {
+    name: 'a #s= share link with ab shows the instant A/B table and switches the diagram between A and B',
+    async run({ open }) {
+      const { execFileSync } = await import('node:child_process');
+      const url = execFileSync(process.execPath, [new URL('../../cli.js', import.meta.url).pathname, 'share', new URL('../../scenarios/gateway.json', import.meta.url).pathname, '--set-b', '@router.strategy=rr'], { encoding: 'utf8' }).trim();
+      const hash = new URL(url).hash;
+      const { page } = await open({ hash });
+      assert.equal(await page.locator('#insp .case-card table.case-ab').isVisible(), true, 'shared A/B table renders at t=0:00');
+      assert.equal(await page.evaluate(() => window.__drylay.sim.g.nodes.find((n) => n.type === 'router').p.strategy), 'affinity');
+      await page.locator('#insp .case-card [data-shared-ab="b"]').click();
+      assert.equal(await page.evaluate(() => window.__drylay.sim.g.nodes.find((n) => n.type === 'router').p.strategy), 'rr');
+      await page.locator('#insp .case-card [data-shared-ab="a"]').click();
+      assert.equal(await page.evaluate(() => window.__drylay.sim.g.nodes.find((n) => n.type === 'router').p.strategy), 'affinity');
+    },
+  },
+  {
+    name: 'a #s= link with invalid setA resets sharedAB without leaving a card, and ab.baseDoc from a link is ignored',
+    async run({ open }) {
+      const { encode } = (await import('../../ui/share.js')).default;
+      const gw = JSON.parse(readFileSync(new URL('../../scenarios/gateway.json', import.meta.url), 'utf8'));
+      // 1. Broken setA + valid setB: must fall back to draft with no stale .case-card.
+      const brokenHash = await encode({ ...gw, ab: { setA: ['@llm.nope=1'], setB: ['@router.strategy=rr'] } });
+      const { page } = await open({ hash: brokenHash });
+      assert.equal(await page.locator('#insp .case-card').count(), 0, 'failed #s= link leaves no stale sharedAB card');
+      // 2. Malicious ab.baseDoc in link must be ignored; switching B uses the validated graph, not ab.baseDoc.
+      const spoofed = JSON.parse(JSON.stringify(gw));
+      spoofed.nodes[0].name = 'SPOOFED-NODE';
+      const spoofHash = await encode({ ...gw, ab: { baseDoc: spoofed, setB: ['@router.strategy=rr'] } });
+      const { page: p2 } = await open({ hash: spoofHash });
+      await p2.locator('#insp .case-card [data-shared-ab="b"]').click();
+      assert.notEqual(await p2.evaluate(() => window.__drylay.sim.g.nodes[0].name), 'SPOOFED-NODE', 'ab.baseDoc from link is ignored');
+    },
+  },
+  {
+    name: 'leaving a static /cases/<slug>/ page via My diagram routes back to the root editor and opens the saved draft',
+    targets: ['http'],
+    async run({ open }) {
+      const { createServer } = await import('node:http');
+      const { mkdtempSync, rmSync } = await import('node:fs');
+      const os = await import('node:os');
+      const { stageSite } = require('../../scripts/stage-site.js');
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'drylay-staged-cases-'));
+      let srv;
+      try {
+        stageSite(repo, dir);
+        const indexHtml = readFileSync(path.join(dir, 'index.html'));
+        const caseHtml = readFileSync(path.join(dir, 'cases', 'timestamp-in-prompt', 'index.html'));
+        srv = createServer((req, res) => {
+          const { pathname } = new URL(req.url, 'http://x');
+          if (pathname === '/' || pathname === '/index.html') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(indexHtml);
+          if (pathname === '/cases/timestamp-in-prompt/' || pathname === '/cases/timestamp-in-prompt/index.html') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(caseHtml);
+          res.writeHead(404).end('not found');
+        });
+        await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+        const base = `http://127.0.0.1:${srv.address().port}/`;
+        const { page } = await open({ href: base });
+        await rename(page, 'Mine Ω');
+        await page.waitForFunction(() => /Mine Ω/.test(localStorage.getItem('drylay.v1') || ''));
+        await navigate(page, () => page.goto(`${base}cases/timestamp-in-prompt/?lang=ru`));
+        assert.equal(await page.locator('#insp .case-card').isVisible(), true);
+        assert.equal(await page.evaluate(() => document.documentElement.lang), 'ru');
+        await page.locator('#menu summary').click();
+        await navigate(page, () => page.locator('#my-diagram').click());
+        const after = new URL(page.url());
+        assert.equal(after.pathname, '/', 'routed back to root editor');
+        assert.equal(after.search, '?lang=ru', 'kept language query');
+        assert.equal((await exported(page)).nodes[0].name, 'Mine Ω', 'saved workspace draft opened');
+        assert.equal(await page.locator('#insp .case-card').count(), 0, 'case card cleared');
+      } finally {
+        if (srv) srv.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: 'reloading a shared embedded-trace link preserves traceRate for A-only and A/B variants',
+    async run({ open }) {
+      const { encode } = (await import('../../ui/share.js')).default;
+      const doc = opened(catalog.document('replica-prefix-cache'));
+      // 1. A-only link (--set traffic=2): edit clears #s= and saves drylaySharedDraft; reload must keep traceRate=2.
+      const aOnlyHash = await encode({ ...doc, ab: { setA: ['traffic=2'] } });
+      const { page } = await open({ hash: aOnlyHash });
+      assert.equal(await page.evaluate(() => window.__drylay.G.nodes[0].traceRate), 2);
+      await page.locator('#pal [data-type="service"]').click();
+      await page.waitForFunction(() => !location.hash && history.state?.drylayTraceRates);
+      await navigate(page, () => page.reload());
+      assert.equal(await page.evaluate(() => window.__drylay.G.nodes[0].traceRate), 2, 'A-only traceRate survives reload');
+      assert.equal(await page.evaluate(() => window.__drylay.G.nodes.length), doc.nodes.length + 1);
+      // 2. A/B link (--set-b traffic=3): switch to B, reload keeps traceRate=3 + summary; switch back to A clears it.
+      const abHash = await encode({
+        ...doc,
+        ab: { setB: ['traffic=3'], summary: { a: { ttft95: 0.5 }, b: { ttft95: 1.5 }, duration: 60, warmup: 0, seeds: 1 } },
+      });
+      const { page: p2 } = await open({ hash: abHash });
+      assert.equal(await p2.evaluate(() => window.__drylay.G.nodes[0].traceRate ?? null), null);
+      await p2.locator('#insp .case-card [data-shared-ab="b"]').click();
+      assert.equal(await p2.evaluate(() => window.__drylay.G.nodes[0].traceRate), 3);
+      await navigate(p2, () => p2.reload());
+      assert.equal(await p2.evaluate(() => window.__drylay.G.nodes[0].traceRate), 3, 'B variant traceRate survives reload');
+      assert.equal(await p2.locator('#insp .case-card table.case-ab').isVisible(), true);
+      await p2.locator('#insp .case-card [data-shared-ab="a"]').click();
+      assert.equal(await p2.evaluate(() => window.__drylay.G.nodes[0].traceRate ?? null), null);
+      await navigate(p2, () => p2.reload());
+      assert.equal(await p2.evaluate(() => window.__drylay.G.nodes[0].traceRate ?? null), null, 'switching back to A clears traceRate');
     },
   },
 ];

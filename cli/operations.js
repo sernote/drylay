@@ -103,8 +103,10 @@ const OPERATIONS = freeze([
     { usage: msg("{name} <scenario> {--obs} <file>"), text: msg("Compare simulation with observations"),
       options: msg("{--obs} <file>, {--mark}. Observations accept metrics and/or replica windows. See node cli.js schema") }),
   op('share', msg("Print a link that opens the scenario in the browser editor of this edition. Trace files stay local: the link names their paths"), scenario,
-    [value('base', 'https://tools.example/drylay/', msg("Address of the editor page the link opens, instead of the address of this edition"))], [{ id: 'text', default: true }], [],
-    { usage: msg("{name} <scenario>"), text: msg("Print a browser link that opens the scenario"), options: msg("{--base} <address of an editor page>") }),
+    [value('base', 'https://tools.example/drylay/', msg("Address of the editor page the link opens, instead of the address of this edition")),
+      multi('set', 'node.key=value', msg("Override for the shared scenario (or variant A with --set-b)")),
+      multi('set-b', 'node.key=value', msg("Override for variant B: embeds an A/B comparison in the link"))], [{ id: 'text', default: true }], [],
+    { usage: msg("{name} <scenario>"), text: msg("Print a browser link that opens the scenario"), options: msg("{--base} <address of an editor page>, {--set} \"override\", {--set-b} \"override\"") }),
   // The machine catalog is for agents: the human help names the command, not these flags.
   op('schema', msg("Describe the scenario format; with --json, the operations and one topic at a time"), [],
     [{ ...json, help: false }, value('topic', 'command.capacity', msg("One topic: command.<id>, node.<type> or metric.<key>"), { help: false })], [markdown, asJson], [],
@@ -129,6 +131,10 @@ const OPERATIONS = freeze([
     [value('from', 'scenario.json', msg("Scenario to copy into the case, the bundled gateway by default"))], [{ id: 'text', default: true }],
     [{ always: true, target: msg("a new directory with scenario.json, case.json and README.md") }],
     { text: msg("Record a baseline, check cases, or create a case"), options: msg("{--from} <scenario>") }),
+  op('skill install', msg("Install the bundled agent skill into .claude/skills and .agents/skills in the current directory"), [],
+    [bool('force', msg("Overwrite existing skill files that differ from this package"))], [{ id: 'text', default: true }],
+    [{ always: true, target: msg("SKILL.md under .claude/skills/ and .agents/skills/ in the current directory") }],
+    { order: 0, text: msg("Install the agent skill for Claude Code, Codex and Cursor") }),
 ]);
 
 module.exports = { OPERATIONS, GLOBAL, AGENT_FLAGS };

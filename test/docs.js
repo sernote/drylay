@@ -46,7 +46,7 @@ for (const file of ['README.md', 'README.ru.md']) {
 for (const [file, query] of [['README.md', ''], ['README.ru.md', 'lang=ru&'], ['cases/README.md', ''], ['cases/README.ru.md', 'lang=ru&']]) {
   test(`${file} links every bundled case and its simulator demo`, () => {
     const text = read(file), prefix = file.startsWith('cases/') ? '' : 'cases/';
-    assert.equal(cases.length, 9);
+    assert.equal(cases.length, 11);
     for (const slug of cases) {
       assert.ok(text.includes(`](${prefix}${slug})`), `${slug}: case directory`);
       assert.ok(text.includes(`](${SITE}?${query}case=${slug})`), `${slug}: simulator link`);
@@ -62,7 +62,7 @@ const trafficCases = cases.filter((c) => { const v = JSON.parse(read(`cases/${c}
 for (const file of ['README.md', 'README.ru.md', 'cases/README.md', 'cases/README.ru.md']) {
   test(`${file} names the comparisons that change the traffic`, () => {
     assert.deepEqual(trafficCases, ['stream-speed-limit']);
-    const prefix = file.startsWith('cases/') ? '' : 'cases/', intro = read(file).split('\n\n').find((p) => /(?:Eight|Seven) cases|(?:Восемь|Семь) кейсов/.test(p));
+    const prefix = file.startsWith('cases/') ? '' : 'cases/', intro = read(file).split('\n\n').find((p) => /(?:Ten|Nine|Eight|Seven) cases|(?:Десять|Девять|Восемь|Семь) кейсов/.test(p));
     assert.ok(intro, 'the paragraph that counts the comparisons');
     for (const c of trafficCases) assert.ok(intro.includes(`](${prefix}${c})`), `${c} is named where the comparisons are counted`);
   });

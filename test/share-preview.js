@@ -105,7 +105,10 @@ test('the published site serves the preview image at /og.png beside the page', (
   const ci = fs.readFileSync(path.join(repo, '.github/workflows/ci.yml'), 'utf8');
   const step = /- name: Stage Pages\n(?: {8}.*\n)+/.exec(ci);
   assert.ok(step, 'the workflow has a Stage Pages step');
-  assert.match(step[0], /cp drylay\.html site\/index\.html/);
-  assert.match(step[0], new RegExp(`cp ${PREVIEW.replace('.', '\\.')} site/og\\.png`));
+  assert.match(step[0], /node scripts\/stage-site\.js site/);
+  const stage = fs.readFileSync(path.join(repo, 'scripts/stage-site.js'), 'utf8');
+  assert.match(stage, /'index\.html'/);
+  assert.match(stage, /'social-preview\.png'/);
+  assert.match(stage, /'og\.png'/);
   assert.equal(new URL(meta(official, 'og:image')).pathname, '/og.png');
 });

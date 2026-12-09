@@ -1,0 +1,107 @@
+{
+ "dir": "h",
+ "basis": "assumed",
+ "cfg": {
+  "thr": 75
+ },
+ "nodes": [
+  {
+   "id": "n1",
+   "type": "source",
+   "name": "Assistant chat",
+   "x": 40,
+   "y": 160,
+   "p": {
+    "rps": 2,
+    "prompt": 4000,
+    "sharedPct": 70,
+    "prefixes": 5,
+    "out": 300,
+    "profile": "flat",
+    "nightPct": 15,
+    "klass": "interactive",
+    "timeout": 120,
+    "deadline": 1800
+   }
+  },
+  {
+   "id": "n2",
+   "type": "gateway",
+   "name": "LLM gateway",
+   "x": 280,
+   "y": 160,
+   "p": {
+    "ms": 5,
+    "limit": 0,
+    "retries": 1,
+    "attemptTimeout": 0,
+    "retryBudget": 0,
+    "retryBackoffMs": 50
+   }
+  },
+  {
+   "id": "n3",
+   "type": "agent",
+   "name": "Agent",
+   "x": 520,
+   "y": 160,
+   "p": {
+    "steps": 6,
+    "stepOut": 80,
+    "toolTokens": 600,
+    "ms": 20
+   }
+  },
+  {
+   "id": "n4",
+   "type": "api",
+   "name": "External API",
+   "x": 760,
+   "y": 80,
+   "p": {
+    "ttftMs": 400,
+    "prefillTps": 15000,
+    "tps": 80,
+    "limit": 0,
+    "itpm": 0,
+    "otpm": 0,
+    "priceIn": 3,
+    "priceCached": 0.3,
+    "priceCacheWrite": 3.75,
+    "priceOut": 15,
+    "cacheTtl": 300
+   }
+  },
+  {
+   "id": "n5",
+   "type": "tools",
+   "name": "Tools",
+   "x": 760,
+   "y": 240,
+   "p": {
+    "conc": 100,
+    "ms": 400,
+    "queueMax": 500,
+    "costHour": 0
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "n1",
+   "to": "n2"
+  },
+  {
+   "from": "n2",
+   "to": "n3"
+  },
+  {
+   "from": "n3",
+   "to": "n4"
+  },
+  {
+   "from": "n3",
+   "to": "n5"
+  }
+ ]
+}

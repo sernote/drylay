@@ -19,8 +19,9 @@ function fileTraceRow(row) {
   const entry = {
     t, prompt: row.prompt ?? row.prompt_tokens ?? row.input_tokens,
     out: row.out ?? row.completion_tokens ?? row.output_tokens,
-    prefix: row.prefix ?? row.prefix_id ?? row.system_hash ?? 0,
   };
+  const prefix = row.prefix ?? row.prefix_id ?? row.system_hash;
+  if (prefix != null) entry.prefix = prefix;
   const session = row.session ?? row.session_id ?? row.conversation_id, shared = row.shared ?? row.shared_tokens;
   if (session != null) entry.session = session;
   if (shared != null) entry.shared = shared;

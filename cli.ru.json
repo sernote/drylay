@@ -583,7 +583,6 @@
   "Print a link that opens the scenario in the browser editor of this edition. Trace files stay local: the link names their paths": "Напечатать ссылку, которая открывает сценарий в браузерном редакторе этой редакции. Файлы трафика остаются у вас: в ссылке только их пути",
   "Address of the editor page the link opens, instead of the address of this edition": "Адрес страницы редактора, которую откроет ссылка, вместо адреса этой редакции",
   "Print a browser link that opens the scenario": "ссылка, которая открывает сценарий в браузере",
-  "{--base} <address of an editor page>": "{--base} <адрес страницы редактора>",
   "Event at {0} s: node \"{1}\" was not found. Available: {2}": "Событие на {0} с: узел «{1}» не найден. Есть: {2}",
   "Event at {0} s: node \"{1}\" is missing from the checked pool sizes {2}. They ran without this event.": "Событие на {0} с: узла «{1}» нет в проверенных размерах пула {2}. Они посчитаны без этого события.",
   "Event at {0} s: node \"{1}\" is missing from every pool size the search ran ({2}), so no run applied the event. Available in those pools: {3}": "Событие на {0} с: узла «{1}» нет ни в одном размере пула, который посчитал поиск ({2}), так что событие не сработало ни в одном прогоне. В этих пулах есть: {3}",
@@ -621,5 +620,17 @@
   "Client": "Клиент",
   "E2E p95, s": "E2E p95, с",
   "Spend, $": "Расход, $",
-  "$/task": "$/задача"
+  "$/task": "$/задача",
+  "Override for the shared scenario (or variant A with --set-b)": "Правка для схемы в ссылке (или варианта A при --set-b)",
+  "Override for variant B: embeds an A/B comparison in the link": "Правка для варианта B: вкладывает в ссылку сравнение A/B",
+  "{--base} <address of an editor page>, {--set} \"override\", {--set-b} \"override\"": "{--base} <адрес страницы редактора>, {--set} \"правка\", {--set-b} \"правка\"",
+  "Install the bundled agent skill into .claude/skills and .agents/skills in the current directory": "Установить встроенный навык агента в .claude/skills и .agents/skills в текущей папке",
+  "Overwrite existing skill files that differ from this package": "Перезаписать существующие файлы навыка, если они отличаются от пакета",
+  "SKILL.md under .claude/skills/ and .agents/skills/ in the current directory": "SKILL.md в .claude/skills/ и .agents/skills/ в текущей папке",
+  "Install the agent skill for Claude Code, Codex and Cursor": "Установить навык агента для Claude Code, Codex и Cursor",
+  "Commands: skill install [--force]": "Команды: skill install [--force]",
+  "{0} already exists and differs from this package. Pass --force to overwrite it.": "Файл {0} уже существует и отличается от пакета. Передайте --force, чтобы перезаписать.",
+  "{0} is not a regular file. Remove it first, then run skill install again.": "{0} — не обычный файл. Удалите его и повторите skill install.",
+  "Installed agent skill ({0}): {1}": "Установлен навык агента ({0}): {1}",
+  "Agent skill ({0}) is already up to date: {1}": "Навык агента ({0}) уже актуален: {1}"
 }

@@ -41,16 +41,20 @@
  },
  "golden": {
   "tolerance": 0.1,
-  "recorded": "2026-12-07",
+  "recorded": "2026-12-09",
   "a": {
+   "arr": 160,
    "okShare": 1,
    "ttft50": 1.396,
    "ttft95": 1.396,
    "e2e95": 5.3,
+   "tpot50": 30.671,
+   "tpot95": 30.671,
    "perHour": 24,
    "perReq": 0.00375,
    "util": 0.588889,
    "peak": 0.742381,
+   "need": 1,
    "hit": 0,
    "tokPerSec": 227.556
   }

@@ -11,6 +11,8 @@ const { unresolvedTraceSources } = require('../scenario/trace.js');
 const share = require('./share.js');
 const format = require('./format.js');
 const { createEditorSession } = require('./session.js');
+const { withSets } = require('../experiments/variants.js');
+const { getMetric } = require('../metrics/catalog.js');
 const { createGraphView } = require('./graph-view.js');
 const { createInspector } = require('./inspector.js');
 const { createResults } = require('./results.js');
@@ -18,6 +20,12 @@ const edition = require('../edition.js');
 const { draftStore } = require('./storage.js');
 const { createCaseCatalog } = require('./cases.js');
 const { shortcutOf, shortcutRows, keysOf } = require('./shortcuts.js');
+const embedding = require('./embed.js');
+// The address's embedding options apply before the first render: the theme of the first frame and of the chart.
+const embedOpts = embedding.embedOptions(new URL(location.href).searchParams);
+const isEmbed = embedOpts.embed;
+if (embedOpts.theme) document.documentElement.dataset.theme = embedOpts.theme;
+document.body.classList.toggle('embed', isEmbed);
 // The data block build.js writes from cases/; see ui/case-pack.js.
 const cases = createCaseCatalog(JSON.parse(document.querySelector('#case-data').textContent));
 
@@ -49,7 +57,7 @@ let rejected = null, keptDraft = false;
 // A diagram opened from a link, a share link or a bundled case, belongs to its history entry, never to the workspace:
 // its edits stay in that entry and the saved draft stays as it was. openCase: {slug, variant, edited} while the diagram
 // came from ?case=<slug>[&variant=b] and was not replaced since, or an undo of its replacement brought it back.
-let sharedSession = false, openCase = null;
+let sharedSession = false, openCase = null, sharedAB = null;
 // The text of the open case's variant as the editor exports it right after opening it, kept for the comparison below.
 let caseText = null;
 // Whether a diagram, as exported, is the open case's variant exactly: an undo or an edit typed back is the original.
@@ -77,8 +85,29 @@ function persistDraft() {
           const card = $('#insp .case-card');
           if (card) card.outerHTML = caseCard();
         }
+      } else if (sharedAB && !sharedAB.edited) {
+        try {
+          const baseG = openDocument(JSON.parse(JSON.stringify(sharedAB.baseDoc)));
+          const sets = sharedAB.variant === 'b' ? sharedAB.setA.concat(sharedAB.setB) : sharedAB.setA;
+          const orig = JSON.stringify(exportScenario(sets.length ? withSets(baseG, sets) : baseG));
+          if (orig !== JSON.stringify(graph)) {
+            sharedAB = { ...sharedAB, edited: true };
+            const card = $('#insp .case-card');
+            if (card) card.outerHTML = caseCard();
+          }
+        } catch { /* ignore */ }
       }
-      history.replaceState({ ...history.state, drylaySharedDraft: graph, drylayCase: openCase }, '', url.href);
+      const traceRates = {};
+      for (const n of session.graph.nodes) {
+        if (n.trace && typeof n.traceRate === 'number' && Number.isFinite(n.traceRate) && n.traceRate > 0) traceRates[n.id] = n.traceRate;
+      }
+      history.replaceState({
+        ...history.state,
+        drylaySharedDraft: graph,
+        drylayTraceRates: Object.keys(traceRates).length ? traceRates : null,
+        drylayCase: openCase,
+        drylaySharedAB: sharedAB,
+      }, '', url.href);
     } else {
       drafts.write(JSON.stringify({ graph }));
       keptDraft = false;
@@ -114,12 +143,14 @@ function load() {
 // in the fragment, the edited copy this history entry keeps, a bundled case named by ?case=, the saved draft, the
 // template. An unknown case or variant is reported and the draft opens.
 const query = new URL(location.href).searchParams;
-const caseLink = query.has('case') ? { slug: query.get('case'), variant: query.get('variant') || 'a' } : null;
+const defaultCase = document.querySelector('meta[name="drylay-case"]')?.content || null;
+const caseLink = query.has('case') ? { slug: query.get('case'), variant: query.get('variant') || 'a' }
+  : defaultCase && !location.hash.startsWith('#s=') ? { slug: defaultCase, variant: query.get('variant') || 'a' } : null;
 let initial = template('platform', narrow() ? 'v' : 'h');
 let startMessage = '';
 // A first visit: a plain visit to an installation with no saved draft yet. The page then shows how to start, at Run. A
 // ?case= link, a #s= share link or the shared copy this tab keeps opens a prepared diagram, not a first visit.
-const firstVisit = drafts.read() == null && !caseLink && !location.hash.startsWith('#s=') && !history.state?.drylaySharedDraft;
+const firstVisit = !isEmbed && drafts.read() == null && !caseLink && !location.hash.startsWith('#s=') && !history.state?.drylaySharedDraft;
 try {
   const link = await share.read(location.hash);
   const draft = link ? link.graph : history.state?.drylaySharedDraft;
@@ -147,10 +178,58 @@ try {
     if (link && (g.nodes.length !== link.graph.nodes.length || g.edges.length !== link.graph.edges.length)) {
       throw new Error(tr('The link contains invalid nodes or connections.', 'В ссылке есть некорректные узлы или связи.'));
     }
+    const MAX_AB_SETS = 32;
+    const cleanSets = (arr) => (Array.isArray(arr) ? arr.filter((s) => typeof s === 'string' && s.length > 0 && s.length <= 256).slice(0, MAX_AB_SETS) : []);
+    const cleanSide = (obj) => {
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+      const out = {};
+      for (const [k, v] of Object.entries(obj)) {
+        if (k === 'needAtLeast' && typeof v === 'boolean') out[k] = v;
+        else if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+      }
+      return Object.keys(out).length ? out : null;
+    };
+    const cleanSummary = (s) => {
+      if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
+      const a = cleanSide(s.a), b = cleanSide(s.b);
+      if (!a) return null;
+      return {
+        a, ...(b ? { b } : {}),
+        duration: typeof s.duration === 'number' && Number.isFinite(s.duration) ? s.duration : 600,
+        warmup: typeof s.warmup === 'number' && Number.isFinite(s.warmup) ? s.warmup : 0,
+        seeds: typeof s.seeds === 'number' && Number.isFinite(s.seeds) ? Math.max(1, Math.round(s.seeds)) : 5,
+      };
+    };
+    const savedRates = !link && history.state && history.state.drylayTraceRates;
+    if (savedRates && typeof savedRates === 'object') {
+      for (const n of g.nodes) {
+        if (!n.trace || !Object.prototype.hasOwnProperty.call(savedRates, n.id)) continue;
+        const rate = savedRates[n.id];
+        if (typeof rate === 'number' && Number.isFinite(rate) && rate > 0) n.traceRate = rate;
+      }
+    }
+    const rawAB = link && link.graph && link.graph.ab && typeof link.graph.ab === 'object' ? link.graph.ab : (!link ? history.state?.drylaySharedAB : null);
+    if (rawAB) {
+      const setA = cleanSets(rawAB.setA), setB = cleanSets(rawAB.setB);
+      if (setA.length || setB.length) {
+        // Never trust rawAB.baseDoc from an untrusted #s= link; only restore baseDoc from this tab's history.state.
+        const baseDoc = !link && rawAB.baseDoc ? rawAB.baseDoc : exportScenario(g);
+        if (link && setA.length) g = withSets(g, setA);
+        if (setB.length) {
+          sharedAB = {
+            baseDoc, setA, setB,
+            summary: cleanSummary(rawAB.summary),
+            variant: rawAB.variant === 'b' ? 'b' : 'a',
+            edited: !!rawAB.edited,
+          };
+        }
+      }
+    }
     initial = g;
     sharedSession = true;
   } else initial = load() || initial;
 } catch (e) {
+  sharedAB = null;
   initial = load() || initial;
   if (!e.errors && e.code !== 'document_limit') startMessage = tr('Could not open the shared scenario. ', 'Не удалось открыть схему по ссылке. ') + e.message;
 }
@@ -215,7 +294,7 @@ if (openCase) {
   clearCaseBase();
 }
 let sel = null;                 // {kind:'node'|'edge', id} или {kind:'stand'}
-let speed = 1;
+let speed = embedOpts.speed;
 const selected = () => sel;
 // Dropping the selection closes the node drawer like select(null): the view a narrow drawer moved comes back. A deleted
 // node and an undo or redo that removes the selected node both leave this way.
@@ -247,6 +326,7 @@ function setGraph(g, keepSel) {
   if (!g.cfg) g.cfg = { thr: 75 };
   const left = openCase && { slug: openCase.slug, variant: openCase.variant };
   openCase = null;
+  sharedAB = null;
   clearCaseBase();
   const step = session.replaceGraph(g, { before: left, after: null });
   if (!keepSel) sel = null;
@@ -332,21 +412,96 @@ function noticeTraceFiles() {
 // The address of a case as a link from this page: ?case=<slug>, with &variant=b for B and, when the address names a
 // language, the page's language now: a switch can change it after the page opened. Relative, so it opens in the same
 // installation from disk and over HTTP.
+// An embedded page keeps embed=1 and its theme now, set by the address or later by the host page.
 function caseHref(slug, variant = 'a') {
-  const q = new URLSearchParams();
-  if (new URL(location.href).searchParams.has('lang')) q.set('lang', i18n.lang);
-  q.set('case', slug);
-  if (variant !== 'a') q.set('variant', variant);
-  return '?' + q;
+  const q = embedding.caseQuery({
+    slug, variant, lang: new URL(location.href).searchParams.has('lang') ? i18n.lang : null,
+    embed: isEmbed, theme: document.documentElement.dataset.theme,
+  });
+  return (defaultCase ? '../../?' : '?') + q;
+}
+// The link of an embedded page to the full editor, on the site address the shell gives it.
+const embedLink = $('#embed-link'), embedBase = embedLink.getAttribute('href');
+function renderEmbedLink() {
+  embedLink.href = embedding.editorHref(embedBase, openCase
+    ? { slug: openCase.slug, variant: openCase.variant, lang: i18n.lang }
+    : { lang: i18n.lang, hash: location.hash });
 }
 function renderCaseMenu() {
+  renderEmbedLink();
   const html = cases.list().map((c) => `<a href="${esc(caseHref(c.slug))}" data-case="${esc(c.slug)}" title="${esc(c.question)}"${openCase && openCase.slug === c.slug ? ' aria-current="page"' : ''}>${esc(c.title)}</a>`).join('');
   $('#case-menu').innerHTML = html;
   $('#cases-pop').innerHTML = html;
 }
-// The open case at the top of the run summary: its question, its variants as links, the answer the CLI check gives,
-// and how the CLI measures it. '' when the diagram is not a bundled case.
+const AB_META = {
+  ttft95: { en: 'TTFT p95', ru: 'TTFT p95', f: (v) => format.secs(v) + tr(' s', ' с') },
+  ttft50: { en: 'TTFT p50', ru: 'TTFT p50', f: (v) => format.secs(v) + tr(' s', ' с') },
+  e2e95: { en: 'End-to-end p95', ru: 'Полное время p95', f: (v) => format.secs(v) + tr(' s', ' с') },
+  tpot95: { en: 'TPOT p95', ru: 'TPOT p95', f: (v) => format.fixed(v, 1) + tr(' ms', ' мс') },
+  tpot50: { en: 'TPOT p50', ru: 'TPOT p50', f: (v) => format.fixed(v, 1) + tr(' ms', ' мс') },
+  hit: { en: 'Prompt from cache', ru: 'Промпт из кэша', f: (v) => format.pct(v) },
+  perHour: { en: '$ per hour', ru: '$ в час', f: (v) => format.usd(v) },
+  perReq: { en: '$ per request', ru: '$ за запрос', f: (v) => format.usd(v) },
+  peak: { en: 'Peak pool load', ru: 'Пик загрузки', f: (v) => format.pct(v) },
+  util: { en: 'Pool utilization', ru: 'Загрузка пула', f: (v) => format.pct(v) },
+  okShare: { en: 'Successful', ru: 'Успешных', f: (v) => format.pct(v) },
+  need: { en: 'Nodes needed', ru: 'Нужно нод', f: (v, side) => (side && side.needAtLeast ? '≥ ' : '') + format.fixed(v, v % 1 ? 1 : 0) },
+  tokPerSec: { en: 'Output tok/s', ru: 'Выход ток/с', f: (v) => format.num(v) },
+  arr: { en: 'Requests', ru: 'Запросов', f: (v) => format.num(v) },
+};
+function abDelta(va, vb) {
+  if (va == null || vb == null || !isFinite(va) || !isFinite(vb)) return '—';
+  if (va === 0) return vb === 0 ? '0%' : '—';
+  const d = (vb - va) / va * 100;
+  if (Math.abs(d) < 0.5) return '0%';
+  return (d > 0 ? '+' : '−') + format.num(Math.abs(d)) + '%';
+}
+function renderABTable(a, b, { claimMetrics = [], labelA = 'A', labelB = 'B' } = {}) {
+  if (!a) return '';
+  const defaults = ['ttft95', 'hit', 'perHour', 'peak', 'okShare', 'need'];
+  const keys = [];
+  for (const k of [...claimMetrics, ...defaults]) {
+    if (AB_META[k] && a[k] != null && !keys.includes(k)) keys.push(k);
+    if (keys.length >= 6) break;
+  }
+  if (!keys.length) return '';
+  const rows = keys.map((k) => {
+    const m = AB_META[k], va = a[k], vb = b ? b[k] : null;
+    if (!b) return `<tr><th>${esc(tr(m.en, m.ru))}</th><td>${esc(m.f(va, a))}</td></tr>`;
+    let cls = '';
+    const better = getMetric(k)?.better;
+    if (better && va != null && vb != null && isFinite(va) && isFinite(vb) && va !== 0) {
+      const x = (vb - va) / Math.abs(va);
+      if (Math.abs(x) >= 0.005) cls = (x < 0) === (better === 'low') ? 'good' : 'bad';
+    }
+    return `<tr><th>${esc(tr(m.en, m.ru))}</th><td>${esc(m.f(va, a))}</td><td>${esc(vb == null ? '—' : m.f(vb, b))}</td><td${cls ? ` class="${cls}"` : ''}>${esc(abDelta(va, vb))}</td></tr>`;
+  }).join('');
+  const head = b
+    ? `<tr><th></th><th>${esc(labelA)}</th><th>${esc(labelB)}</th><th>Δ</th></tr>`
+    : `<tr><th></th><th>${esc(labelA)}</th></tr>`;
+  return `<table class="ab case-ab"><thead>${head}</thead><tbody>${rows}</tbody></table>`;
+}
+// The open case (or shared A/B link) at the top of the run summary.
 function caseCard() {
+  if (!openCase && sharedAB && sharedAB.setB.length) {
+    const labelA = tr('A: baseline', 'A: база');
+    const labelB = 'B: ' + format.cut(sharedAB.setB.join(', '), 34);
+    const aBtn = sharedAB.variant === 'a' && !sharedAB.edited
+      ? `<span aria-current="true">${esc(labelA)}</span>`
+      : `<button type="button" data-shared-ab="a">${esc(labelA)}</button>`;
+    const bBtn = sharedAB.variant === 'b' && !sharedAB.edited
+      ? `<span aria-current="true">${esc(labelB)}</span>`
+      : `<button type="button" data-shared-ab="b">${esc(labelB)}</button>`;
+    const sm = sharedAB.summary;
+    const table = sm ? renderABTable(sm.a, sm.b || null, { labelA: 'A', labelB: 'B' }) : '';
+    const span = sm ? (sm.warmup ? message('{0} s after a {1} s warmup', '{0} с после прогрева {1} с', format.num(sm.duration), format.num(sm.warmup)) : message('{0} s', '{0} с', format.num(sm.duration))) : '';
+    const runs = sm ? (sm.seeds === 1 ? tr('1 seed', 'сидов: 1') : message('{0} seeds', 'сидов: {0}', sm.seeds)) : '';
+    return `<section class="case-card"><h3>${tr('Shared comparison: A vs B', 'Сравнение по ссылке: A и B')}</h3>
+      <p class="variants">${aBtn}${bBtn}</p>
+      ${sharedAB.edited ? `<p class="note">${tr('You changed this diagram. The buttons reopen the shared variants.', 'Вы изменили схему. Кнопки вернут исходные варианты из ссылки.')}</p>` : ''}
+      ${table}
+      ${sm ? `<p class="note">${message('Summary from sender’s link ({0}, {1}). Press Run to verify live.', 'Числа из ссылки отправителя ({0}, {1}). Нажмите «Пуск», чтобы проверить вживую.', span, runs)}</p>` : ''}</section>`;
+  }
   if (!openCase) return '';
   const c = cases.copy(openCase.slug), { duration, warmup, seeds } = c.run;
   const variants = Object.entries(c.variants).map(([id, label]) => {
@@ -356,11 +511,13 @@ function caseCard() {
   const span = warmup ? message('{0} s after a {1} s warmup', '{0} с после прогрева {1} с', format.num(duration), format.num(warmup)) : message('{0} s', '{0} с', format.num(duration));
   const runs = seeds === 1 ? tr('1 seed', 'сидов: 1') : message('{0} seeds', 'сидов: {0}', seeds);
   const cmd = `npx @ser_no/drylay${i18n.lang === 'ru' ? ' --lang ru' : ''} case run ${openCase.slug}`;
+  const table = c.golden ? renderABTable(c.golden.a, c.golden.b || null, { claimMetrics: (c.claims || []).map((q) => q.metric), labelA: 'A', labelB: 'B' }) : '';
   return `<section class="case-card"><h3>${esc(message('Case: {0}', 'Кейс: {0}', c.title))}</h3><p class="q">${esc(c.question)}</p>
     <p class="variants">${variants}</p>
     ${openCase.edited ? `<p class="note">${tr('You changed this case. The variant links open the original.', 'Вы изменили кейс. Ссылки на варианты открывают исходный.')}</p>` : ''}
-    <details><summary>${tr('Answer of the CLI check', 'Ответ проверки в CLI')}</summary><p class="note">${esc(c.answer)}</p></details>
-    <p class="note">${message('The CLI checks this case over {0}, {1}. Here you watch one live run.', 'CLI проверяет кейс на {0}, {1}. Здесь идёт один живой прогон.', span, runs)}</p>
+    ${table}
+    ${c.answer ? `<p class="note case-ans">${esc(c.answer)}</p>` : ''}
+    <p class="note">${message('CLI result over {0}, {1}. Press Run to watch one live run.', 'Результат CLI на {0}, {1}. Нажмите «Пуск» для живого прогона.', span, runs)}</p>
     <div class="cli-cmd"><code>${esc(cmd)}</code><button type="button" class="btn copy-cmd" data-copy-cmd="${esc(cmd)}">${tr('Copy', 'Скопировать')}</button></div></section>`;
 }
 
@@ -382,8 +539,28 @@ function setRunning(v) {
   if (v && !session.graph.nodes.some((n) => kindOf(n.type) === 'source')) toast(tr('Add a Client node to generate traffic.', 'На схеме нет клиента, поэтому запросов не будет. Добавьте узел «Клиент».'));
   renderLive(true);
 }
+$('#insp').addEventListener('click', (ev) => {
+  const abBtn = ev.target.closest('[data-shared-ab]');
+  if (abBtn && sharedAB) {
+    try {
+      const next = abBtn.dataset.sharedAb === 'b' ? 'b' : 'a';
+      const baseG = openDocument(JSON.parse(JSON.stringify(sharedAB.baseDoc)));
+      const sets = next === 'b' ? sharedAB.setA.concat(sharedAB.setB) : sharedAB.setA;
+      const nextG = sets.length ? withSets(baseG, sets) : baseG;
+      sharedAB = { ...sharedAB, variant: next, edited: false };
+      setRunning(false);
+      session.replaceGraph(nextG, { before: null, after: null });
+      diagram.forgetLink(); diagram.renderNodes(); diagram.renderEdges(); diagram.fit(); inspector.render();
+      renderLive(true); save(true);
+    } catch {
+      toast(tr('Could not apply the shared variant override.', 'Не удалось применить правку варианта из ссылки.'));
+    }
+    return;
+  }
+});
 $('#run').addEventListener('click', () => setRunning(!session.running));
 $('#reset').addEventListener('click', () => { setRunning(false); session.restart(); renderRunHint(); inspector.renderChaos(); renderLive(true); });
+document.querySelectorAll('.seg button').forEach((x) => x.setAttribute('aria-pressed', String(+x.dataset.sp === speed)));
 document.querySelector('.seg').addEventListener('click', (ev) => {
   const b = ev.target.closest('button'); if (!b) return; speed = +b.dataset.sp;
   document.querySelectorAll('.seg button').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
@@ -554,10 +731,13 @@ languageButton.addEventListener('click', () => {
 $('#my-diagram').hidden = !sharedSession;
 $('#my-diagram').addEventListener('click', () => {
   if (saveT) persistDraft();
-  const url = new URL(location.href); url.hash = '';
+  const current = new URL(location.href);
+  const url = defaultCase ? new URL(current.protocol === 'file:' ? '../../index.html' : '../../', current) : new URL(current.href);
+  url.hash = '';
   url.searchParams.delete('case'); url.searchParams.delete('variant');
   // From disk a language switch leaves the address as it was; the draft opens in the language chosen last.
-  if (url.searchParams.has('lang')) url.searchParams.set('lang', i18n.lang);
+  if (current.searchParams.has('lang')) url.searchParams.set('lang', i18n.lang);
+  if (defaultCase) { location.assign(url.href); return; }
   history.pushState(null, '', url.href);
   location.reload();
 });
@@ -565,7 +745,7 @@ $('#my-diagram').addEventListener('click', () => {
 $('#share').addEventListener('click', async () => {
   const field = $('#share-url'), status = $('#share-msg'), copy = $('#share-copy'), json = $('#share-json');
   // A page opened from disk links to the address of its edition. An edition without one hands over JSON instead.
-  const base = share.linkBase(location.href, edition.offlineShareBase);
+  const base = share.linkBase(defaultCase ? new URL('../../', location.href).href : location.href, edition.offlineShareBase);
   field.value = ''; copy.disabled = true; status.textContent = '';
   field.hidden = copy.hidden = base == null; json.hidden = base != null;
   $('#dlg-share').showModal();
@@ -602,8 +782,20 @@ window.addEventListener('hashchange', () => { clearTimeout(saveT); saveT = 0; lo
 /* ---------- запуск ---------- */
 renderCaseMenu(); renderHistoryButtons(); renderRunHint();
 diagram.renderNodes(); diagram.renderEdges(); inspector.render(); diagram.fit(); renderLive(true);
-// On a narrow screen the run summary is a drawer shown for a selection: a case link opens it with the case card.
-if (openCase && narrow()) select({ kind: 'stand' });
+// On a narrow screen the run summary is a drawer shown for a selection: a case link opens it with the case card. An
+// embedded page shows the diagram first: a tap on a node opens the drawer.
+if (openCase && narrow() && !isEmbed) select({ kind: 'stand' });
+if (embedOpts.autorun) setRunning(true);
+// The host page of an embedded copy switches its theme: the colours, the chart and the links that carry the theme.
+window.addEventListener('message', (ev) => {
+  const theme = embedding.themeMessage(ev.data);
+  if (!theme) return;
+  document.documentElement.dataset.theme = theme;
+  results.drawChart();
+  renderCaseMenu();
+  const card = $('#insp .case-card');
+  if (card) card.outerHTML = caseCard();
+});
 if (rejected) toast(() => (startMessage ? startMessage + ' ' : '') + rejectedText(), showRejectedLabel, showRejected);
 else if (startMessage) toast(startMessage);
 else noticeTraceFiles();

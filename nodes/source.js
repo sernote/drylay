@@ -45,8 +45,17 @@ function spawn(ctx, node, state, row) {
   const p = node.p; const id = ctx.requestId();
   let shared, prompt, out, prefix, session = null;
   if (row) {
-    prompt = Math.max(1, Math.round(row.prompt)); out = Math.max(1, Math.round(row.out)); prefix = row.prefix != null ? row.prefix : 0;
-    shared = Math.min(prompt, row.shared != null ? Math.round(row.shared) : Math.round(prompt * Math.min(100, Math.max(0, p.sharedPct)) / 100));
+    prompt = Math.max(1, Math.round(row.prompt)); out = Math.max(1, Math.round(row.out));
+    if (row.shared != null) {
+      shared = Math.min(prompt, Math.round(row.shared));
+      prefix = row.prefix != null ? row.prefix : 0;
+    } else if (row.prefix != null) {
+      shared = Math.min(prompt, Math.round(prompt * Math.min(100, Math.max(0, p.sharedPct)) / 100));
+      prefix = row.prefix;
+    } else {
+      shared = 0;
+      prefix = id;
+    }
     if (row.session != null) session = 'T' + row.session;
   } else {
     const rnd = ctx.traffic(node.id);
