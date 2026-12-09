@@ -59,7 +59,7 @@ test('schema --json answers briefly with the contract version, the build and eve
   assert.equal(top.buildId, edition.buildId);
   assert.match(top.buildId, /^[0-9a-f]{64}$/);
   const ids = top.operations.map((o) => o.id);
-  assert.deepEqual(ids, ['run', 'compare', 'sweep', 'capacity', 'calibrate', 'backtest', 'share', 'schema', 'init', 'check', 'help', 'case.list', 'case.run', 'case.record', 'case.check', 'case.new']);
+  assert.deepEqual(ids, ['run', 'compare', 'sweep', 'capacity', 'calibrate', 'backtest', 'share', 'schema', 'init', 'check', 'help', 'case.list', 'case.run', 'case.record', 'case.check', 'case.new', 'skill.install']);
   const capacity = top.operations.find((o) => o.id === 'capacity');
   assert.equal(capacity.topic, 'command.capacity');
   assert.equal(typeof capacity.summary, 'string');
@@ -317,7 +317,7 @@ test('the archive carries one brief skill, byte for byte, and runs a bundled cas
 // Run the commands a reader can copy from a checkout or the scoped npm quickstart.
 // The third-party skills installer is exercised separately because it needs the network.
 const INVOCATION = /(?:npx (?:@ser_no\/drylay|--no-install drylay)|node cli\.js|npm exec --yes --package=github:sernote\/drylay -- drylay) ([^`#\n]*)/g;
-const SKILL_INSTALL = 'npx --yes skills add sernote/drylay --skill drylay --agent claude-code codex cursor -y';
+const SKILL_INSTALL = 'npx @ser_no/drylay skill install';
 function readmeCommands(text) {
   return Array.from(text.matchAll(INVOCATION), ([, args]) =>
     Array.from(args.trim().matchAll(/"([^"]*)"|(\S+)/g), (word) => word[1] ?? word[2]));
@@ -435,4 +435,45 @@ test('a renamed fork packs its skill under the new name and its CLI answers unde
   assert.equal(/\bdrylay\b|node cli\.js/.test(help.stdout), false, help.stdout);
   assert.equal(ask(fork.bin, ['--version']).stdout, pkg.version + '\n');
   assert.equal(top.buildId, require(path.join(fork.pkg, 'edition.js')).buildId);
+  const forkCwd = temp('drylay-fork-skill-');
+  const inst = spawnSync(fork.bin, ['skill', 'install'], { cwd: forkCwd, encoding: 'utf8' });
+  assert.equal(inst.status, 0, inst.stderr);
+  for (const dir of ['.claude', '.agents']) {
+    const p = path.join(forkCwd, dir, 'skills', 'fork-sim', 'SKILL.md');
+    assert.equal(fs.lstatSync(p).isFile(), true, `${p} is a plain file`);
+    assert.equal(fs.lstatSync(p).isSymbolicLink(), false, `${p} is not a symlink`);
+  }
+});
+
+test('skill install writes plain files for Claude Code, Codex and Cursor, is idempotent, and requires --force on edits', () => {
+  const cwd = temp('drylay-skill-');
+  const run = (...args) => spawnSync(official.bin, ['skill', ...args], { cwd, encoding: 'utf8' });
+  const a = path.join(cwd, '.claude', 'skills', 'drylay', 'SKILL.md');
+  const b = path.join(cwd, '.agents', 'skills', 'drylay', 'SKILL.md');
+  const r1 = run('install');
+  assert.equal(r1.status, 0, r1.stderr);
+  const srcBytes = fs.readFileSync(path.join(official.pkg, SKILL));
+  for (const p of [a, b]) {
+    assert.equal(fs.lstatSync(p).isFile(), true);
+    assert.equal(fs.lstatSync(p).isSymbolicLink(), false);
+    assert.ok(fs.readFileSync(p).equals(srcBytes));
+  }
+  const r2 = run('install');
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.match(r2.stdout, /already up to date/i);
+  fs.writeFileSync(a, 'custom edit\n');
+  const r3 = run('install');
+  assert.equal(r3.status, 2);
+  assert.match(r3.stderr, /--force/);
+  assert.equal(fs.readFileSync(a, 'utf8'), 'custom edit\n', 'refuses without --force');
+  const r4 = run('install', '--force');
+  assert.equal(r4.status, 0, r4.stderr);
+  assert.ok(fs.readFileSync(a).equals(srcBytes), '--force overwrites modified skill');
+  assert.equal(run('bogus').status, 2);
+  // Symlink parent directory must be refused before writing anything.
+  const symCwd = temp('drylay-skill-sym-'), outside = temp('drylay-skill-out-');
+  fs.mkdirSync(path.join(symCwd, '.claude'), { recursive: true });
+  fs.symlinkSync(outside, path.join(symCwd, '.claude', 'skills'));
+  const rSym = spawnSync(official.bin, ['skill', 'install', '--force'], { cwd: symCwd, encoding: 'utf8' });
+  assert.equal(rSym.status, 2, 'refuses symlink parent directory');
 });

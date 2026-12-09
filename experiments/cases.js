@@ -10,7 +10,7 @@ const { observedWindow } = require('../evidence/vllm.js');
 const { basisOf, compareFacts, backtestGraph, judgeObservations } = require('../evidence/backtest.js');
 
 // Metrics a baseline records and compares.
-const GOLD = ['okShare', 'ttft50', 'ttft95', 'e2e95', 'perHour', 'perReq', 'util', 'peak', 'hit', 'tokPerSec'];
+const GOLD = ['arr', 'okShare', 'ttft50', 'ttft95', 'e2e95', 'tpot50', 'tpot95', 'perHour', 'perReq', 'util', 'peak', 'need', 'hit', 'tokPerSec'];
 const num = (x) => x != null && isFinite(x);
 const isPlainObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 

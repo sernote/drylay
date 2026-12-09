@@ -70,11 +70,13 @@ npx @ser_no/drylay capacity gateway.json --find nodes --pool "@llm" --traffic 2 
 
 ## Cases
 
-Seven cases ask platform questions. Five compare variants A and B on the same requests. [Stream speed](cases/stream-speed-limit) compares two traffic levels instead: half of current traffic in A, current traffic in B. The GLM-5 case runs a single variant fitted to measurements and checks it against a held-out benchmark. CI checks the claims of every case.
+Nine cases ask platform questions. Seven compare variants A and B on the same requests. [Stream speed](cases/stream-speed-limit) compares two traffic levels instead: half of current traffic in A, current traffic in B. The GLM-5 case runs a single variant fitted to measurements and checks it against a held-out benchmark. CI checks the claims of every case.
 
 | Case | Result | Demo |
 | --- | --- | --- |
 | [Timestamp at the start of a prompt](cases/timestamp-in-prompt) | Cached prompt falls from 69.8% to 0.0%, TTFT p95 rises from 0.28 s to 2.57 s, cost unchanged | [Open](https://drylay.tech/?case=timestamp-in-prompt) |
+| [An agent on an external API loses prompt caching](cases/agent-api-cache) | Cached prompt drops from 87.7% to 0.9%, hourly API spend jumps from $255 to $811 (+218%), TTFT p95 rises 21.9% | [Open](https://drylay.tech/?case=agent-api-cache) |
+| [External API vs an owned GPU over a full day](cases/api-vs-gpu-day) | Local GPU cuts TTFT p95 by 69.5% (0.79 s to 0.24 s), but overnight idle leaves it 55.4% costlier ($5.00 vs $3.22/h) | [Open](https://drylay.tech/?case=api-vs-gpu-day) |
 | [Session affinity for an agent](cases/agent-session-affinity) | Peak pool load falls from 100.0% to 68.9% and TTFT p95 drops 79.7% while success climbs to 100% | [Open](https://drylay.tech/?case=agent-session-affinity) |
 | [An agent with too little prefix cache](cases/agent-tight-cache) | A 20,000-token KV pool cuts the cached prompt from 86.4% to 31.1%, and only 1.20% of requests succeed | [Open](https://drylay.tech/?case=agent-tight-cache) |
 | [A classifier handles 30% of requests](cases/classifier-frees-capacity) | The bill rises 9.6%; peak pool load falls from 95.7% to 56.6%, freeing headroom without adding a fourth node | [Open](https://drylay.tech/?case=classifier-frees-capacity) |
@@ -86,25 +88,17 @@ Two more cases pin engine invariants: [a second replica splits prefix cache reus
 
 ## Give your agent the skill
 
-Run this once in the project where you use Claude Code, Codex or Cursor. The skills installer requires Node.js 22.20 or later.
+Run this once in the project where you use Claude Code, Codex or Cursor (works on Node.js 18+ without a separate installer and writes `.claude/skills/drylay/SKILL.md` and `.agents/skills/drylay/SKILL.md`):
 
 ```sh
-npx --yes skills add sernote/drylay --skill drylay --agent claude-code codex cursor -y
-```
-
-On Node.js 18 or 20, copy the skill file into the project instead. Claude Code reads it from `.claude/skills/drylay/SKILL.md`, Codex and Cursor from `.agents/skills/drylay/SKILL.md`. These commands write both.
-
-```sh
-mkdir -p .claude/skills/drylay .agents/skills/drylay
-curl -fsSL https://raw.githubusercontent.com/sernote/drylay/main/.claude/skills/drylay/SKILL.md -o .claude/skills/drylay/SKILL.md
-cp .claude/skills/drylay/SKILL.md .agents/skills/drylay/SKILL.md
+npx @ser_no/drylay skill install
 ```
 
 Ask your agent: *“What happens to p95 latency if we drop the timestamp from the prompt prefix and switch the router to `affinity`? And how many replicas do we need at twice the traffic?”*
 
 The agent edits the platform JSON, runs the dry test in the CLI and brings back before/after numbers before you touch prod. Open the same file on the board to see which queue or cache shifted. CLI catalog: `npx @ser_no/drylay schema --json`. [Read the skill](.claude/skills/drylay/SKILL.md)
 
-## Use your own measurements
+## Optional: calibrate with your own measurements
 
 Start with a [scenario](scenarios) and replace its assumed rates with measurements from your serving stack. Fit node speeds on one benchmark, then check the model against a separate traffic window. To mark a calibrated scenario as validated, every compared metric must fall within 15% of its observation.
 

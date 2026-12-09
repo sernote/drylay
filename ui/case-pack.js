@@ -96,15 +96,18 @@ function readCase(dir, slug) {
   const gA = withSets(graph, variants.a.set);
   if (variants.b) withSets(graph, variants.b.set);
   const window = plan(gA, { duration: seconds('duration'), warmup: seconds('warmup') });
+  const rawClaims = Array.isArray(c.claims) ? c.claims.map((q) => ({ metric: q.metric, on: q.on || 'a', ...(q.min != null ? { min: q.min } : {}), ...(q.max != null ? { max: q.max } : {}), ...(q.text ? { text: q.text } : {}) })) : [];
+  const golden = c.golden && c.golden.a ? { a: c.golden.a, ...(c.golden.b ? { b: c.golden.b } : {}) } : null;
   const copyIn = (dictionary) => {
     const t = (s) => (dictionary && typeof s === 'string' && Object.hasOwn(dictionary, s) ? dictionary[s] : s);
     return { title: t(c.title), question: t(c.question), answer: t(c.answer || ''),
       variants: Object.fromEntries(Object.keys(variants).map((id) => [id, labels[id] ? t(labels[id]) : id.toUpperCase()])),
+      claims: rawClaims.map((q) => ({ ...q, ...(q.text ? { text: t(q.text) } : {}) })),
       ...(typeof doc.basisNote === 'string' ? { basisNote: t(doc.basisNote) } : {}) };
   };
   const copy = { en: copyIn(null) };
   for (const [lang, dictionary] of Object.entries(c.translations || {}).sort(([a], [b]) => (a < b ? -1 : 1))) copy[lang] = copyIn(dictionary);
-  return { slug, copy, run: { ...window, seeds: run.seeds != null ? Math.max(1, +run.seeds) : 5 }, scenario: doc, variants };
+  return { slug, copy, run: { ...window, seeds: run.seeds != null ? Math.max(1, +run.seeds) : 5 }, ...(golden ? { golden } : {}), scenario: doc, variants };
 }
 
 // Every case directory under root/cases, in directory order.

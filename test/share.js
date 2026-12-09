@@ -261,3 +261,37 @@ test('share warns about a long link by the length of the link it prints, ?lang=r
   assert.ok(ru.stdout.trim().length > 8000, `Russian link of ${ru.stdout.trim().length} characters`);
   assert.ok(ru.stderr.includes(CHAT.ru), 'the Russian link is longer than 8000 characters, so it warns');
 });
+
+test('share --set and --set-b embed a backward-compatible A/B comparison without reading private trace files', async () => {
+  const gw = path.join(repo, 'scenarios', 'gateway.json');
+  const rSet = cliShare([gw, '--set', '@router.strategy=rr']);
+  const openedSet = await share.read(link(rSet));
+  assert.equal(openedSet.graph.nodes.find((n) => n.type === 'router').p.strategy, 'rr');
+
+  const rAB = cliShare([gw, '--set-b', '@router.strategy=rr']);
+  const fragAB = link(rAB);
+  assert.ok(rAB.stdout.trim().length < 8000, `A/B share link stays well under 8000 chars (${rAB.stdout.trim().length})`);
+  const openedAB = await share.read(fragAB);
+  assert.deepEqual(openedAB.graph.ab.setB, ['@router.strategy=rr']);
+  assert.ok(openedAB.graph.ab.summary && openedAB.graph.ab.summary.a && openedAB.graph.ab.summary.b, 'embeds 5-seed summary');
+  assert.ok(openedAB.graph.ab.summary.a.ttft95 != null && openedAB.graph.ab.summary.b.ttft95 != null);
+
+  const bad = cliShare([gw, '--set-b', '@llm.nope=1']);
+  assert.equal(bad.status, 2, 'invalid --set-b exits with code 2');
+
+  // Privacy: a scenario referencing an external trace file must never read it or embed a summary.
+  const dir = temp(), g = JSON.parse(fs.readFileSync(path.join(repo, 'scenarios', 'replay.json'), 'utf8'));
+  const file = writeJSON(dir, 'replay.json', g);
+  const rPriv = cliShare([file, '--set-b', '@router.strategy=rr'], { cwd: dir });
+  const openedPriv = await share.read(link(rPriv));
+  assert.deepEqual(openedPriv.graph.ab.setB, ['@router.strategy=rr']);
+  assert.equal(openedPriv.graph.ab.summary, undefined, 'no summary computed when trace files stay local');
+
+  // Embedded trace with --set traffic=2 (without --set-b) preserves ab.setA so the browser applies traceRate.
+  const emb = JSON.parse(fs.readFileSync(gw, 'utf8'));
+  emb.nodes[0].trace = [{ t: 0, prompt: 100, out: 10 }, { t: 2, prompt: 100, out: 10 }];
+  const embFile = writeJSON(dir, 'emb.json', emb);
+  const rEmb = cliShare([embFile, '--set', 'traffic=2'], { cwd: dir });
+  const openedEmb = await share.read(link(rEmb));
+  assert.deepEqual(openedEmb.graph.ab.setA, ['traffic=2']);
+});

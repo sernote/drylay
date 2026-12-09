@@ -1,0 +1,121 @@
+{
+ "dir": "h",
+ "basis": "assumed",
+ "cfg": {
+  "thr": 75
+ },
+ "nodes": [
+  {
+   "id": "n1",
+   "type": "source",
+   "name": "Chat (daytime peak)",
+   "x": 40,
+   "y": 160,
+   "p": {
+    "rps": 2,
+    "prompt": 3000,
+    "sharedPct": 70,
+    "prefixes": 20,
+    "out": 300,
+    "profile": "day",
+    "nightPct": 15,
+    "klass": "interactive",
+    "timeout": 60,
+    "deadline": 1800
+   }
+  },
+  {
+   "id": "n2",
+   "type": "gateway",
+   "name": "LLM gateway",
+   "x": 280,
+   "y": 160,
+   "p": {
+    "ms": 5,
+    "limit": 0,
+    "retries": 1,
+    "attemptTimeout": 0,
+    "retryBudget": 0,
+    "retryBackoffMs": 50
+   }
+  },
+  {
+   "id": "n3",
+   "type": "router",
+   "name": "Router",
+   "x": 520,
+   "y": 160,
+   "p": {
+    "strategy": "standby",
+    "primary": "n4",
+    "standby": "n5",
+    "easyPct": 70,
+    "escalatePct": 10,
+    "spill": true,
+    "spillGap": 0,
+    "spillRatio": 0,
+    "burst": true,
+    "failover": true
+   }
+  },
+  {
+   "id": "n4",
+   "type": "api",
+   "name": "External API",
+   "x": 760,
+   "y": 80,
+   "p": {
+    "ttftMs": 500,
+    "prefillTps": 0,
+    "tps": 80,
+    "limit": 0,
+    "itpm": 0,
+    "otpm": 0,
+    "priceIn": 0.5,
+    "priceCached": 0.05,
+    "priceCacheWrite": 0,
+    "priceOut": 1.5,
+    "cacheTtl": 300
+   }
+  },
+  {
+   "id": "n5",
+   "type": "llm",
+   "name": "Owned GPU",
+   "x": 760,
+   "y": 240,
+   "p": {
+    "maxSeqs": 32,
+    "queueMax": 64,
+    "prefillTps": 12000,
+    "decodeTps": 60,
+    "batchPenalty": 2,
+    "maxBatchedTokens": 2048,
+    "cacheK": 400,
+    "warmup": 30,
+    "costHour": 5,
+    "billing": "hour",
+    "sleepAfter": 1,
+    "batchCap": 50
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "n1",
+   "to": "n2"
+  },
+  {
+   "from": "n2",
+   "to": "n3"
+  },
+  {
+   "from": "n3",
+   "to": "n4"
+  },
+  {
+   "from": "n3",
+   "to": "n5"
+  }
+ ]
+}

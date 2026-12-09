@@ -70,11 +70,13 @@ npx @ser_no/drylay --lang ru capacity gateway.json --find nodes --pool "@llm" --
 
 ## Кейсы
 
-Семь кейсов отвечают на вопросы о платформе. Пять сравнивают варианты A и B на одних и тех же запросах. [Скорость стрима](cases/stream-speed-limit) сравнивает два уровня трафика: в A половина нынешнего, в B нынешний. Кейс GLM-5 прогоняет один вариант, подогнанный под замеры, и сверяет его с отложенным бенчмарком. Утверждения каждого кейса проверяются в CI.
+Девять кейсов отвечают на вопросы о платформе. Семь сравнивают варианты A и B на одних и тех же запросах. [Скорость стрима](cases/stream-speed-limit) сравнивает два уровня трафика: в A половина нынешнего, в B нынешний. Кейс GLM-5 прогоняет один вариант, подогнанный под замеры, и сверяет его с отложенным бенчмарком. Утверждения каждого кейса проверяются в CI.
 
 | Кейс | Результат | Демо |
 | --- | --- | --- |
 | [Метка времени в начале промпта](cases/timestamp-in-prompt) | Доля промпта из кэша падает с 69,8 до 0,0 %, TTFT p95 растёт с 0,28 до 2,57 с, счёт тот же | [Открыть](https://drylay.tech/?lang=ru&case=timestamp-in-prompt) |
+| [Агент на внешнем API теряет кэш промптов](cases/agent-api-cache) | Доля промпта из кэша падает с 87,7 до 0,9 %, счёт за API растёт с $255 до $811 в час (+218 %), TTFT p95 выше на 21,9 % | [Открыть](https://drylay.tech/?lang=ru&case=agent-api-cache) |
+| [Внешний API против своего GPU на суточном трафике](cases/api-vs-gpu-day) | Свой GPU снижает TTFT p95 на 69,5 % (с 0,79 до 0,24 с), но из-за ночного простоя обходится на 55,4 % дороже ($5,00 против $3,22/ч) | [Открыть](https://drylay.tech/?lang=ru&case=api-vs-gpu-day) |
 | [Агент: маршрутизация по сессии](cases/agent-session-affinity) | Пик загрузки пула падает со 100,0 до 68,9 %, TTFT p95 ниже на 79,7 %, успешных — 100 % | [Открыть](https://drylay.tech/?lang=ru&case=agent-session-affinity) |
 | [Агенту мало кэша префиксов](cases/agent-tight-cache) | С KV-пулом на 20 000 токенов доля промпта из кэша падает с 86,4 до 31,1 %, успешных остаётся 1,20 % | [Открыть](https://drylay.tech/?lang=ru&case=agent-tight-cache) |
 | [Классификатор снимает 30 % запросов](cases/classifier-frees-capacity) | Счёт растёт на 9,6 %; пик загрузки пула падает с 95,7 до 56,6 %, и четвёртая нода не нужна | [Открыть](https://drylay.tech/?lang=ru&case=classifier-frees-capacity) |
@@ -86,25 +88,17 @@ npx @ser_no/drylay --lang ru capacity gateway.json --find nodes --pool "@llm" --
 
 ## Установить навык агента
 
-Выполните команду в проекте, где вы работаете с Claude Code, Codex или Cursor. Для установщика нужен Node.js 22.20 или новее.
+Выполните команду в проекте, где вы работаете с Claude Code, Codex или Cursor (работает на Node.js 18+ без отдельного установщика и записывает `.claude/skills/drylay/SKILL.md` и `.agents/skills/drylay/SKILL.md`):
 
 ```sh
-npx --yes skills add sernote/drylay --skill drylay --agent claude-code codex cursor -y
-```
-
-На Node.js 18 или 20 скопируйте файл навыка в проект вручную. Claude Code читает его из `.claude/skills/drylay/SKILL.md`, Codex и Cursor — из `.agents/skills/drylay/SKILL.md`. Эти команды записывают оба файла.
-
-```sh
-mkdir -p .claude/skills/drylay .agents/skills/drylay
-curl -fsSL https://raw.githubusercontent.com/sernote/drylay/main/.claude/skills/drylay/SKILL.md -o .claude/skills/drylay/SKILL.md
-cp .claude/skills/drylay/SKILL.md .agents/skills/drylay/SKILL.md
+npx @ser_no/drylay skill install
 ```
 
 Пример запроса агенту: «Если убрать метку времени из начала промпта и переключить роутер на `affinity`, как изменится задержка p95? И сколько реплик понадобится при вдвое большем трафике?»
 
 Агент правит JSON-схему, прогоняет dry-тест в CLI и приносит цифры «было / стало» до выкатки. Схему можно открыть на доске и посмотреть, где выросла очередь или просел кэш. Каталог команд: `npx @ser_no/drylay schema --json`. [Текст навыка](.claude/skills/drylay/SKILL.md)
 
-## Подставить свои замеры
+## Дополнительно: подставить свои замеры
 
 Выберите [сценарий](scenarios) и замените условные скорости узлов данными вашей платформы. Откалибруйте модель на одном наборе замеров и проверьте на другом интервале трафика. Сценарий получит отметку `validated`, если после калибровки каждая метрика, которую вы сравниваете, отклоняется от замера не более чем на 15 %.
 

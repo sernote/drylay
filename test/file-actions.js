@@ -452,7 +452,7 @@ test('init -o --force replaces an existing file with the template, keeping its p
   const alone = cli(dir, ['init', 'agent', '--force']);
   assert.deepEqual([alone.status, alone.out, alone.err], [2, '', 'Error: --force replaces the file named by -o. Add -o <file>, or drop --force to print the template.\n']);
   const other = cli(dir, ['run', file, '--force', '-o', path.join(dir, 'x.json')]);
-  assert.deepEqual([other.status, other.err], [2, 'Error: Flag --force does not apply to run. Supported commands: init\n']);
+  assert.deepEqual([other.status, other.err], [2, 'Error: Flag --force does not apply to run. Supported commands: init, skill install\n']);
 });
 
 test('simultaneous init -o for one new file: exactly one writes it, completely', async (t) => {

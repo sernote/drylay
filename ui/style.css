@@ -251,11 +251,13 @@ table.keys td:first-child { font: 500 13px ui-monospace, Menlo, Consolas, monosp
   font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; color: var(--ink);
 }
 .cli-cmd .copy-cmd { padding: 3px 8px; min-height: 26px; font-size: 12px; flex: none; }
-.case-card .variants { display: flex; flex-wrap: wrap; gap: 6px 10px; margin: 8px 0; }
-.case-card .variants a, .case-card .variants span { padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; text-decoration: none; font-size: 13px; }
-.case-card .variants a { color: var(--ink); background: var(--card); }
-.case-card .variants a:hover { border-color: var(--ink); }
+.case-card .variants { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0; }
+.case-card .variants a, .case-card .variants button, .case-card .variants span { padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; text-decoration: none; font: 400 13px/1.3 var(--sans); }
+.case-card .variants a, .case-card .variants button { color: var(--ink); background: var(--card); cursor: pointer; }
+.case-card .variants a:hover, .case-card .variants button:hover { border-color: var(--ink); }
 .case-card .variants [aria-current="true"] { border-color: var(--ink); background: var(--paper); font-weight: 600; }
+.case-card .case-ab { margin: 8px 0 6px; }
+.case-card .case-ans { margin: 6px 0; color: var(--ink); }
 #insp .fields + #st-batch h3 { margin-top: 16px; }
 table.ab { width: 100%; border-collapse: collapse; font: 500 12.5px var(--cond); font-variant-numeric: tabular-nums; }
 table.ab th, table.ab td { padding: 3px 0 3px 5px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid-strong); }

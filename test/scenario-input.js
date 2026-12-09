@@ -66,10 +66,10 @@ test('file rows keep the aliased fields they name, and an embedded row keeps eve
   const [a, b, c] = g.nodes;
   assert.deepEqual(a, { id: 'a', type: 'source', name: 'A', x: 0, y: 0, p: a.p, traceFile: 'traces/a.json', trace: [
     { t: 0, prompt: 10, out: 1, prefix: 'h', session: 7, shared: 4 },
-    { t: 20, prompt: 20, out: 2, prefix: 0 },
+    { t: 20, prompt: 20, out: 2 },
     { t: 30, prompt: 30, out: 3, prefix: 'pa', session: 's1' },
   ] });
-  assert.deepEqual(b.trace, [{ t: 0, prompt: 4, out: 4, prefix: 0 }, { t: 15, prompt: 5, out: 5, prefix: 'pb', session: 'x', shared: 1 }]);
+  assert.deepEqual(b.trace, [{ t: 0, prompt: 4, out: 4 }, { t: 15, prompt: 5, out: 5, prefix: 'pb', session: 'x', shared: 1 }]);
   assert.equal(b.traceFile, 'b.jsonl');
   assert.deepEqual(c.trace, [{ t: 2, prompt: 3, out: 1 }, { t: 37, prompt: 9, out: 9, tag: 'kept' }]);
   assert.equal('traceFile' in c, false);
@@ -103,7 +103,7 @@ test('invalid file rows are skipped with one warning naming the first problem; v
   write(dir, 'mixed.jsonl', jsonl([{ t: 1, prompt: 1, out: 1 }, { t: 2, prompt: 0, out: 1 }, { t: 'x', prompt: 1, out: 1 }, { t: 3, prompt: 1, out: 1, session: {} }]));
   const file = write(dir, 's.json', scenario([source('a', 'mixed.jsonl')]));
   const en = load('en', file), ru = load('ru', file);
-  assert.deepEqual(en.g.nodes[0].trace, [{ t: 0, prompt: 1, out: 1, prefix: 0 }]);
+  assert.deepEqual(en.g.nodes[0].trace, [{ t: 0, prompt: 1, out: 1 }]);
   assert.deepEqual(ru.g.nodes[0].trace, en.g.nodes[0].trace);
   assert.deepEqual(en.warn, ['mixed.jsonl: skipped 3 invalid rows. First problem at row 2: prompt must be a positive token count']);
   assert.deepEqual(ru.warn, ['mixed.jsonl: пропущено некорректных строк: 3. Первая ошибка — строка 2: prompt должно задавать положительное число токенов']);
@@ -276,7 +276,7 @@ test('parseTrace reads JSON and JSONL text with the field aliases and reports wh
   const { parseTrace } = require('../scenario/trace.js');
   const text = jsonl([{ ts: 2_000_000_000_000, prompt_tokens: 2, completion_tokens: 2 }, { t: 1, prompt: 0, out: 1 }, { time: 1_000_000_000, input_tokens: 1, output_tokens: 1, conversation_id: 's' }]);
   assert.deepEqual(parseTrace(text, 'x.jsonl'), {
-    rows: [{ t: 1_000_000_000, prompt: 1, out: 1, prefix: 0, session: 's' }, { t: 2_000_000_000, prompt: 2, out: 2, prefix: 0 }],
+    rows: [{ t: 1_000_000_000, prompt: 1, out: 1, session: 's' }, { t: 2_000_000_000, prompt: 2, out: 2 }],
     skipped: 1, firstProblem: { row: 2, reason: 'prompt must be a positive token count' },
   });
   assert.deepEqual(parseTrace(' []', 'none.json'), { rows: [], skipped: 0, firstProblem: undefined });
@@ -475,4 +475,26 @@ test('spike on a client that replays a trace is reported as a no-op, in both lan
   // The event stays in the scenario: it is a warning, not a dropped event.
   const kept = load('en', files.embedded);
   assert.deepEqual(kept.g.events, [{ t: 5, do: 'spike', node: 'a', sec: 10 }]);
+});
+
+test('a trace without prefix or shared gets zero cache hit and spreads across replicas under affinity', () => {
+  const { Sim, STEP } = require('../sim.js');
+  const { sanitize } = require('../types.js');
+  const rows = Array.from({ length: 20 }, (_, i) => ({ t: i * 0.5, prompt: 1000, out: 50 }));
+  const g = sanitize({
+    dir: 'h', cfg: { thr: 75 },
+    nodes: [
+      { id: 's', type: 'source', name: 'S', x: 0, y: 0, p: { sharedPct: 70, timeout: 60 }, trace: rows },
+      { id: 'r', type: 'router', name: 'R', x: 200, y: 0, p: { strategy: 'affinity', spill: false } },
+      { id: 'l1', type: 'llm', name: 'LLM-1', x: 400, y: 0, p: { cacheK: 400 } },
+      { id: 'l2', type: 'llm', name: 'LLM-2', x: 400, y: 120, p: { cacheK: 400 } },
+    ],
+    edges: [{ from: 's', to: 'r' }, { from: 'r', to: 'l1' }, { from: 'r', to: 'l2' }],
+  });
+  const sim = new Sim(g, 7);
+  for (let i = 0; i < 2000; i++) sim.step(STEP);
+  const sm = sim.summary(75, true);
+  assert.equal(sm.hit, 0, 'unlabelled trace rows do not fabricate shared prefix cache hits');
+  const c1 = sim.R('l1').nCalls, c2 = sim.R('l2').nCalls;
+  assert.ok(c1 > 0 && c2 > 0, `affinity spreads unlabelled trace requests across replicas (got ${c1} and ${c2})`);
 });

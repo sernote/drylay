@@ -1,0 +1,92 @@
+{
+ "title": "An agent on an external API loses prompt caching",
+ "question": "What happens to the bill and TTFT when a six-step agent on an external API has a dynamic value at the start of its prompt?",
+ "answer": "The bill more than triples and TTFT rises. With a stable prefix, the agent pays the cache-write rate once and reuses the growing session context across all six steps at the cached rate; breaking the prefix forces every step to re-bill and re-prefill the full prompt.",
+ "scenario": "scenario.json",
+ "run": {
+  "duration": "600",
+  "seeds": 5
+ },
+ "variants": {
+  "a": {
+   "label": "stable prefix",
+   "set": []
+  },
+  "b": {
+   "label": "dynamic prefix",
+   "set": [],
+   "events": [
+    "0:bust:Assistant chat"
+   ]
+  }
+ },
+ "claims": [
+  {
+   "metric": "hit",
+   "on": "a",
+   "min": 0.7,
+   "text": "With a stable prefix, at least 70 % of prompt tokens come from cache"
+  },
+  {
+   "metric": "hit",
+   "on": "b",
+   "max": 0.02,
+   "text": "With a dynamic prefix, at most 2 % of prompt tokens come from cache"
+  },
+  {
+   "metric": "perHour",
+   "on": "ratio",
+   "min": 2,
+   "text": "Hourly API spend at least doubles"
+  },
+  {
+   "metric": "ttft95",
+   "on": "ratio",
+   "min": 1.15,
+   "text": "TTFT p95 rises by at least 15 %"
+  }
+ ],
+ "translations": {
+  "ru": {
+   "An agent on an external API loses prompt caching": "Агент на внешнем API теряет кэш промптов",
+   "What happens to the bill and TTFT when a six-step agent on an external API has a dynamic value at the start of its prompt?": "Что будет со счётом и TTFT, если у шестишагового агента на внешнем API в начале промпта окажется динамическое значение?",
+   "The bill more than triples and TTFT rises. With a stable prefix, the agent pays the cache-write rate once and reuses the growing session context across all six steps at the cached rate; breaking the prefix forces every step to re-bill and re-prefill the full prompt.": "Счёт вырастает больше чем втрое, а TTFT заметно растёт. Со стабильным префиксом агент один раз платит за запись в кэш и на всех шести шагах переиспользует растущий контекст сессии по дешёвому тарифу; сломанный префикс заставляет заново оплачивать и прогонять через prefill весь промпт на каждом шаге.",
+   "stable prefix": "стабильный префикс",
+   "dynamic prefix": "динамический префикс",
+   "With a stable prefix, at least 70 % of prompt tokens come from cache": "Со стабильным префиксом из кэша берётся минимум 70 % промпта",
+   "With a dynamic prefix, at most 2 % of prompt tokens come from cache": "С динамическим префиксом из кэша берётся не больше 2 % промпта",
+   "Hourly API spend at least doubles": "Расход на API в час растёт минимум вдвое",
+   "TTFT p95 rises by at least 15 %": "TTFT p95 растёт минимум на 15 %"
+  }
+ },
+ "golden": {
+  "tolerance": 0.1,
+  "recorded": "2026-12-09",
+  "a": {
+   "arr": 1205.6,
+   "okShare": 1,
+   "ttft50": 9.77557,
+   "ttft95": 10.6637,
+   "e2e95": 18.2048,
+   "tpot50": 12.5,
+   "tpot95": 12.5,
+   "perHour": 254.995,
+   "perReq": 0.0351978,
+   "hit": 0.877221,
+   "tokPerSec": 1407.29
+  },
+  "b": {
+   "arr": 1205.6,
+   "okShare": 1,
+   "ttft50": 11.7408,
+   "ttft95": 13.0029,
+   "e2e95": 20.2102,
+   "tpot50": 12.5,
+   "tpot95": 12.5,
+   "perHour": 811.435,
+   "perReq": 0.112375,
+   "hit": 0.00873136,
+   "tokPerSec": 1404.28
+  }
+ }
+}

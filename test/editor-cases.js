@@ -23,7 +23,7 @@ const catalog = createCaseCatalog(records);
 const caseFile = (slug) => JSON.parse(fs.readFileSync(path.join(root, 'cases', slug, 'case.json'), 'utf8'));
 
 ok('every bundled case directory is in the catalog, in directory order', () => {
-  assert.equal(slugs.length, 9);
+  assert.equal(slugs.length, 11);
   assert.deepEqual(records.map((r) => r.slug), slugs);
   assert.deepEqual(catalog.list().map((c) => c.slug), slugs);
 });
@@ -156,6 +156,39 @@ ok('a case scenario’s evidence note speaks the language of the page; any other
   assert.equal(catalog.basisNote(slug, undefined), undefined);
   i18n.set('en');
   assert.equal(catalog.basisNote(slug, note), note);
+});
+
+ok('packed cases carry golden numbers, translated claims and stageSite writes static OG pages', () => {
+  const { casePage, stageSite } = require('../scripts/stage-site.js');
+  for (const lang of ['en', 'ru']) {
+    i18n.set(lang);
+    const copy = catalog.copy('timestamp-in-prompt');
+    assert.ok(copy.golden && copy.golden.a && copy.golden.b, 'golden A and B are packed');
+    assert.ok(Array.isArray(copy.claims) && copy.claims.length > 0, 'claims are packed');
+    if (lang === 'ru') assert.match(copy.claims[0].text, /[А-Яа-яЁё]/, 'claims are translated');
+  }
+  i18n.set('en');
+  // Regression: $ patterns ($<, $&, $`, $$) in case copy must never trigger String.replace injection.
+  const baseHtml = fs.readFileSync(path.join(root, 'drylay.html'), 'utf8');
+  const injected = casePage(baseHtml, {
+    slug: 'dollar-test',
+    copy: {
+      en: { title: 'Under $<0.01 & $` cost', question: "What's $& worth?", answer: 'About $$1.' },
+      ru: { title: 'Дешевле $<0.01', question: 'Q', answer: 'A' },
+    },
+  });
+  assert.match(injected, /<title data-ru="Дешевле \$&lt;0\.01 — Drylay">Under \$&lt;0\.01 &amp; \$` cost — Drylay<\/title>/);
+  assert.match(injected, /<link rel="canonical" href="https:\/\/drylay\.tech\/cases\/dollar-test\/">/);
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'drylay-site-'));
+  try {
+    const staged = stageSite(root, out);
+    assert.equal(staged.length, 11);
+    const html = fs.readFileSync(path.join(out, 'cases', 'timestamp-in-prompt', 'index.html'), 'utf8');
+    assert.match(html, /<meta property="og:title" content="A timestamp at the start of a prompt — Drylay">/);
+    assert.match(html, /<meta property="og:url" content="https:\/\/drylay\.tech\/cases\/timestamp-in-prompt\/">/);
+    assert.match(html, /<meta name="drylay-case" content="timestamp-in-prompt">/);
+    assert.match(html, /<link rel="canonical" href="https:\/\/drylay\.tech\/cases\/timestamp-in-prompt\/">/);
+  } finally { fs.rmSync(out, { recursive: true, force: true }); }
 });
 
 console.log(`\n${n} checks passed`);

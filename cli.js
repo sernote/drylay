@@ -897,7 +897,7 @@ function cmdCase(pos, opt, agent) {
     if (sub === 'run' && !fs.existsSync(caseDirectory(dir)) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(dir)) die(msg("No case directory or bundled case named {0}. Bundled cases: {1}. Run node cli.js case list for their titles.", dir, bundledNames().join(', ')));
     const k = loadCase(sub === 'run' ? caseDirectory(dir) : dir); let r = runCase(k);
     if (sub === 'record') {
-      const pickG = (x) => (x ? Object.fromEntries(GOLD.filter((m) => x.mean[m] != null).map((m) => [m, +x.mean[m].toPrecision(6)])) : undefined);
+      const pickG = (x) => (x ? { ...Object.fromEntries(GOLD.filter((m) => x.mean[m] != null).map((m) => [m, +x.mean[m].toPrecision(6)])), ...(x.needAtLeast ? { needAtLeast: true } : {}) } : undefined);
       const c = readJSON(k.file); c.golden = { tolerance: (c.golden && c.golden.tolerance) || 0.1, recorded: today(), a: pickG(r.a), ...(r.b ? { b: pickG(r.b) } : {}) };
       replaceDocument(k.file, JSON.stringify(c, null, 1) + '\n'); r = runCase(loadCase(dir));
     }
@@ -936,6 +936,7 @@ const TOO_LARGE = {
   nodes: (n) => msg("more than {0} nodes", n), edges: (n) => msg("more than {0} edges", n), events: (n) => msg("more than {0} events", n),
   rows: (n) => msg("more than {0} embedded trace requests", n), bytes: (n) => msg("more than {0} bytes of JSON", n), chars: (n) => msg("the link would be longer than {0} characters", n),
 };
+const SHARE_SUMMARY_KEYS = ['ttft95', 'hit', 'perHour', 'perReq', 'peak', 'okShare', 'need', 'tpot95'];
 function cmdShare(pos, opt) {
   if (!pos[0]) die(msg("Supply a scenario file, e.g. node cli.js share scenarios/gateway.json"), missing('scenario'));
   let base = null;
@@ -950,8 +951,26 @@ function cmdShare(pos, opt) {
     if (!edition.offlineShareBase) die(msg("The edition {0} has no web address for links. Name the address of its editor page with --base, e.g. --base https://tools.example/drylay/, or send the scenario file.", edition.editionId));
     base = edition.offlineShareBase;
   }
+  const setA = opt.set || [], setB = opt['set-b'] || [];
+  const gA = setA.length ? withSets(g, setA) : g;
+  const gB = setB.length ? withSets(g, setA.concat(setB), () => { try { V.withSets(g, setA); return '--set-b'; } catch (e) { return '--set'; } }) : null;
+  const hasTraceRateA = gA.nodes.some((n) => n.traceRate != null);
+  const doc = T.exportScenario(hasTraceRateA ? g : gA);
+  if (setB.length || hasTraceRateA) {
+    const ab = {};
+    if (hasTraceRateA && setA.length) ab.setA = setA;
+    if (setB.length) ab.setB = setB;
+    const hasTraceFiles = g.nodes.some((n) => typeof n.traceFile === 'string' || typeof n.trace === 'string');
+    if (setB.length && !hasTraceFiles) {
+      const pl = plan(gA, {}), o = { duration: pl.duration, warmup: pl.warmup, seed: 7, seeds: 5 };
+      const rA = runSeeds(gA, o), rB = runSeeds(gB, o);
+      const pick = (r) => ({ ...Object.fromEntries(SHARE_SUMMARY_KEYS.filter((k) => r.mean[k] != null).map((k) => [k, +r.mean[k].toPrecision(5)])), ...(r.needAtLeast ? { needAtLeast: true } : {}) });
+      ab.summary = { a: pick(rA), b: pick(rB), duration: pl.duration, warmup: pl.warmup, seeds: o.seeds };
+    }
+    doc.ab = ab;
+  }
   let made;
-  try { made = shareLink.link(T.exportScenario(g), base); } catch (e) {
+  try { made = shareLink.link(doc, base); } catch (e) {
     if (!(e instanceof shareLink.ShareError)) throw e;
     die(msg("{0} is too large for a link: {1}. Send the JSON file instead.", pos[0], TOO_LARGE[e.reason](e.limit)));
   }
@@ -964,6 +983,47 @@ function cmdShare(pos, opt) {
   if (url.href.length > 8000) notes.push(msg("If a chat cuts off this link, send the JSON file instead."));
   for (const n of notes) console.error(n);
   return url.href;
+}
+
+function cmdSkill(pos, opt) {
+  if (pos[0] !== 'install') die(msg("Commands: skill install [--force]"));
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
+  const name = String(pkg.name).replace(/^@[^/]+\//, '');
+  const src = path.join(__dirname, '.claude', 'skills', name, 'SKILL.md');
+  const bytes = fs.readFileSync(src);
+  const targets = [
+    path.join('.claude', 'skills', name, 'SKILL.md'),
+    path.join('.agents', 'skills', name, 'SKILL.md'),
+  ];
+  const plan = [];
+  for (const rel of targets) {
+    const parts = rel.split(path.sep);
+    for (let i = 1; i < parts.length; i++) {
+      const dirRel = parts.slice(0, i).join(path.sep), dirAbs = path.resolve(dirRel);
+      let dstat = null;
+      try { dstat = fs.lstatSync(dirAbs); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      if (dstat && (!dstat.isDirectory() || dstat.isSymbolicLink())) die(msg("{0} is not a regular file. Remove it first, then run skill install again.", dirRel));
+    }
+    const abs = path.resolve(rel);
+    let stat = null;
+    try { stat = fs.lstatSync(abs); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    if (!stat) { plan.push({ rel, abs, action: 'create' }); continue; }
+    if (!stat.isFile()) die(msg("{0} is not a regular file. Remove it first, then run skill install again.", rel));
+    if (fs.readFileSync(abs).equals(bytes)) { plan.push({ rel, abs, action: 'skip' }); continue; }
+    if (!opt.force) die(msg("{0} already exists and differs from this package. Pass --force to overwrite it.", rel));
+    plan.push({ rel, abs, action: 'replace' });
+  }
+  const written = [];
+  for (const item of plan) {
+    if (item.action === 'skip') continue;
+    fs.mkdirSync(path.dirname(item.abs), { recursive: true });
+    if (item.action === 'create') {
+      if (!createDocument(item.abs, bytes)) die(msg("{0} already exists and differs from this package. Pass --force to overwrite it.", item.rel));
+    } else replaceDocument(item.abs, bytes);
+    written.push(item.rel);
+  }
+  if (!written.length) return msg("Agent skill ({0}) is already up to date: {1}", name, targets.join(', '));
+  return msg("Installed agent skill ({0}): {1}", name, written.join(', '));
 }
 
 // What each event action does, for the scenario format; the node types it changes come from the catalog (eventTypes)
@@ -1102,7 +1162,7 @@ function cmdCheck(pos, opt, agent) {
 
 const help = () => renderHelp(OPERATIONS, GLOBAL, LANGUAGE);
 
-const CMDS = { case: cmdCase, run: cmdRun, compare: cmdCompare, sweep: cmdSweep, capacity: cmdCapacity, calibrate: cmdCalibrate, backtest: cmdBacktest, share: cmdShare, schema: cmdSchema, init: cmdInit, check: cmdCheck };
+const CMDS = { case: cmdCase, skill: cmdSkill, run: cmdRun, compare: cmdCompare, sweep: cmdSweep, capacity: cmdCapacity, calibrate: cmdCalibrate, backtest: cmdBacktest, share: cmdShare, schema: cmdSchema, init: cmdInit, check: cmdCheck };
 
 /* ---------- --format agent-v1 ---------- */
 // Явная пара --format agent-v1 включает ответ одним JSON и для ошибок. Сначала без чтения файлов отказываем командам,
@@ -1168,7 +1228,7 @@ function agentMain(argv) {
     const unknown = (name) => die(msg("Unknown command \"{0}\".", name), { code: 'unknown_command', field: 'command', near: near(name, names) });
     if (!CMDS[cmd] && cmd !== 'help') unknown(cmd);
     const { pos, opt, seen, where } = parseArgs(argv.slice(1), cmd, AGENT_KEYS);
-    const name = cmd === 'case' ? (pos[0] == null ? 'case' : 'case ' + pos[0]) : cmd, op = OPERATIONS.find((o) => o.name === name);
+    const name = cmd === 'case' || cmd === 'skill' ? (pos[0] == null ? cmd : cmd + ' ' + pos[0]) : cmd, op = OPERATIONS.find((o) => o.name === name);
     if (!op) { operation = name; unknown(name); }
     operation = op.id;
     const writer = op.writes.some((w) => w.always) ? op.name : (['apply', 'mark'].find((k) => seen.includes(k)) || '').replace(/^(?=.)/, '--');
@@ -1214,7 +1274,7 @@ function main(argv) {
   const asked = ['help', HELP_FLAG.flag, HELP_FLAG.alias].includes(argv[0]), cmd = argv[0] === undefined || asked ? 'help' : argv[0];
   if (!asked && cmd !== 'help' && !CMDS[cmd]) die(msg("Unknown command \"{0}\".\n\n{1}", cmd, help()));
   const { pos, opt, seen } = parseArgs(argv.slice(1), cmd);
-  checkFlags(cmd === 'case' ? 'case ' + pos[0] : cmd, seen);   // сначала флаги: неприменимый — ошибка и рядом с --help
+  checkFlags(cmd === 'case' || cmd === 'skill' ? cmd + ' ' + pos[0] : cmd, seen);   // сначала флаги: неприменимый — ошибка и рядом с --help
   const out = cmd === 'help' || opt.help ? help() : CMDS[cmd](pos, opt);
   if (opt.out && opt.newFile) { if (!createDocument(opt.out, out + '\n')) die(opt.newFile); return msg("Wrote {0}", opt.out); }
   if (opt.out) { writeOutput(opt.out, out + '\n', opt.protectedReportInputs); return msg("Wrote {0}", opt.out); }
