@@ -20,6 +20,12 @@ const edition = require('../edition.js');
 const { draftStore } = require('./storage.js');
 const { createCaseCatalog } = require('./cases.js');
 const { shortcutOf, shortcutRows, keysOf } = require('./shortcuts.js');
+const embedding = require('./embed.js');
+// The address's embedding options apply before the first render: the theme of the first frame and of the chart.
+const embedOpts = embedding.embedOptions(new URL(location.href).searchParams);
+const isEmbed = embedOpts.embed;
+if (embedOpts.theme) document.documentElement.dataset.theme = embedOpts.theme;
+document.body.classList.toggle('embed', isEmbed);
 // The data block build.js writes from cases/; see ui/case-pack.js.
 const cases = createCaseCatalog(JSON.parse(document.querySelector('#case-data').textContent));
 
@@ -134,7 +140,7 @@ let initial = template('platform', narrow() ? 'v' : 'h');
 let startMessage = '';
 // A first visit: a plain visit to an installation with no saved draft yet. The page then shows how to start, at Run. A
 // ?case= link, a #s= share link or the shared copy this tab keeps opens a prepared diagram, not a first visit.
-const firstVisit = drafts.read() == null && !caseLink && !location.hash.startsWith('#s=') && !history.state?.drylaySharedDraft;
+const firstVisit = !isEmbed && drafts.read() == null && !caseLink && !location.hash.startsWith('#s=') && !history.state?.drylaySharedDraft;
 try {
   const link = await share.read(location.hash);
   const draft = link ? link.graph : history.state?.drylaySharedDraft;
@@ -270,7 +276,7 @@ if (openCase) {
   clearCaseBase();
 }
 let sel = null;                 // {kind:'node'|'edge', id} или {kind:'stand'}
-let speed = 1;
+let speed = embedOpts.speed;
 const selected = () => sel;
 // Dropping the selection closes the node drawer like select(null): the view a narrow drawer moved comes back. A deleted
 // node and an undo or redo that removes the selected node both leave this way.
@@ -388,14 +394,23 @@ function noticeTraceFiles() {
 // The address of a case as a link from this page: ?case=<slug>, with &variant=b for B and, when the address names a
 // language, the page's language now: a switch can change it after the page opened. Relative, so it opens in the same
 // installation from disk and over HTTP.
+// An embedded page keeps embed=1 and its theme now, set by the address or later by the host page.
 function caseHref(slug, variant = 'a') {
-  const q = new URLSearchParams();
-  if (new URL(location.href).searchParams.has('lang')) q.set('lang', i18n.lang);
-  q.set('case', slug);
-  if (variant !== 'a') q.set('variant', variant);
+  const q = embedding.caseQuery({
+    slug, variant, lang: new URL(location.href).searchParams.has('lang') ? i18n.lang : null,
+    embed: isEmbed, theme: document.documentElement.dataset.theme,
+  });
   return (defaultCase ? '../../?' : '?') + q;
 }
+// The link of an embedded page to the full editor, on the site address the shell gives it.
+const embedLink = $('#embed-link'), embedBase = embedLink.getAttribute('href');
+function renderEmbedLink() {
+  embedLink.href = embedding.editorHref(embedBase, openCase
+    ? { slug: openCase.slug, variant: openCase.variant, lang: i18n.lang }
+    : { lang: i18n.lang, hash: location.hash });
+}
 function renderCaseMenu() {
+  renderEmbedLink();
   const html = cases.list().map((c) => `<a href="${esc(caseHref(c.slug))}" data-case="${esc(c.slug)}" title="${esc(c.question)}"${openCase && openCase.slug === c.slug ? ' aria-current="page"' : ''}>${esc(c.title)}</a>`).join('');
   $('#case-menu').innerHTML = html;
   $('#cases-pop').innerHTML = html;
@@ -527,6 +542,7 @@ $('#insp').addEventListener('click', (ev) => {
 });
 $('#run').addEventListener('click', () => setRunning(!session.running));
 $('#reset').addEventListener('click', () => { setRunning(false); session.restart(); renderRunHint(); inspector.renderChaos(); renderLive(true); });
+document.querySelectorAll('.seg button').forEach((x) => x.setAttribute('aria-pressed', String(+x.dataset.sp === speed)));
 document.querySelector('.seg').addEventListener('click', (ev) => {
   const b = ev.target.closest('button'); if (!b) return; speed = +b.dataset.sp;
   document.querySelectorAll('.seg button').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
@@ -745,8 +761,20 @@ window.addEventListener('hashchange', () => { clearTimeout(saveT); saveT = 0; lo
 /* ---------- запуск ---------- */
 renderCaseMenu(); renderHistoryButtons(); renderRunHint();
 diagram.renderNodes(); diagram.renderEdges(); inspector.render(); diagram.fit(); renderLive(true);
-// On a narrow screen the run summary is a drawer shown for a selection: a case link opens it with the case card.
-if (openCase && narrow()) select({ kind: 'stand' });
+// On a narrow screen the run summary is a drawer shown for a selection: a case link opens it with the case card. An
+// embedded page shows the diagram first: a tap on a node opens the drawer.
+if (openCase && narrow() && !isEmbed) select({ kind: 'stand' });
+if (embedOpts.autorun) setRunning(true);
+// The host page of an embedded copy switches its theme: the colours, the chart and the links that carry the theme.
+window.addEventListener('message', (ev) => {
+  const theme = embedding.themeMessage(ev.data);
+  if (!theme) return;
+  document.documentElement.dataset.theme = theme;
+  results.drawChart();
+  renderCaseMenu();
+  const card = $('#insp .case-card');
+  if (card) card.outerHTML = caseCard();
+});
 if (rejected) toast(() => (startMessage ? startMessage + ' ' : '') + rejectedText(), showRejectedLabel, showRejected);
 else if (startMessage) toast(startMessage);
 else noticeTraceFiles();

@@ -364,3 +364,33 @@ dialog .row { margin-top: 10px; }
   #top { flex-wrap: wrap; gap: 4px; }
   #top .btn, #top .seg button { padding-inline: 6px; }
 }
+
+/* ——— встраивание: ?embed=1 ——— */
+/* The page inside a blog, a handbook or a doc: the diagram, the run controls, the case card and the metrics. Editing
+   tools, menus and the onboarding are gone; a quiet link in the header leads to the full editor. */
+.embed-link { display: none; }
+body.embed #pal, body.embed .brand, body.embed #undo, body.embed #redo, body.embed #language, body.embed #about,
+body.embed #github, body.embed #cases-menu, body.embed #menu, body.embed .case-card .cli-cmd, body.embed #insp details.how { display: none; }
+body.embed {
+  grid-template-columns: minmax(0, 1fr) 276px;
+  grid-template-areas: "top top" "stage insp" "met met";
+}
+@media (max-width: 1120px) and (min-width: 821px) {
+  body.embed { grid-template-columns: minmax(0, 1fr) 256px; }
+}
+body.embed #top { padding: 6px 10px; gap: 6px; }
+body.embed .embed-link {
+  display: inline-flex; align-items: center; min-height: 30px; padding: 4px 8px; border-radius: 4px;
+  color: var(--ink-2); font-size: 12.5px; font-weight: 600; text-decoration: none; white-space: nowrap;
+}
+body.embed .embed-link:hover { color: var(--flow); background: var(--card); text-decoration: underline; text-underline-offset: 2px; }
+@media (max-width: 820px) {
+  body.embed { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "top" "stage" "met"; }
+  body.embed #top { padding: 6px 8px; gap: 4px 6px; }
+  body.embed .clock { display: inline; min-width: 0; }
+  body.embed .embed-link { margin-inline-start: auto; padding-inline: 4px; }
+}
+@media (max-width: 390px) {
+  body.embed #top .btn.primary { min-width: 64px; }
+  body.embed .clock { font-size: 14px; }
+}
