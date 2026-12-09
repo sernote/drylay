@@ -6,7 +6,7 @@
 
 Схема платформы лежит в одном JSON-файле. Её собирают на доске в браузере или правят вместе с агентом, а тем же движком в CLI прогоняют dry-тест «было / стало»: что станет с очередями, задержками, сбоями и счётом. Сейчас в наборе узлы AI-платформы: шлюзы, роутеры, кэш префиксов, пулы моделей, внешние API, агенты и сервисы с очередями.
 
-[Открыть симулятор](https://drylay.tech/?lang=ru) · [npm](https://www.npmjs.com/package/@ser_no/drylay) · [English](README.md)
+[Открыть симулятор](https://drylay.tech/?lang=ru) · [Витрина кейсов](https://drylay.tech/cases/?lang=ru) · [npm](https://www.npmjs.com/package/@ser_no/drylay) · [English](README.md)
 
 О маршрутизации запросов к LLM и кэшировании я пишу на [notevskii.tech](https://notevskii.tech/ai-platform/) и в [инженерных заметках в Telegram](https://t.me/+5selvK-B8DlmMDNi).
 

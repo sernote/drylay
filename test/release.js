@@ -11,7 +11,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const repo = path.join(__dirname, '..');
 const SITE = 'https://drylay.tech/'; // rename: keep
 // Versions already on npm. A published version is immutable, so the next release needs a new number.
-const PUBLISHED = ['0.0.0-stage', '0.1.0', '0.2.0'];
+const PUBLISHED = ['0.0.0-stage', '0.1.0', '0.2.0', '0.2.1'];
 const read = (file) => fs.readFileSync(path.join(repo, file), 'utf8');
 const pkg = JSON.parse(read('package.json'));
 const [, owner, name] = /github\.com\/([^/]+)\/([^/.]+)\.git$/.exec(pkg.repository.url);

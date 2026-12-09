@@ -87,9 +87,14 @@ function persistDraft() {
         }
       } else if (sharedAB && !sharedAB.edited) {
         try {
-          const baseG = openDocument(JSON.parse(JSON.stringify(sharedAB.baseDoc)));
-          const sets = sharedAB.variant === 'b' ? sharedAB.setA.concat(sharedAB.setB) : sharedAB.setA;
-          const orig = JSON.stringify(exportScenario(sets.length ? withSets(baseG, sets) : baseG));
+          let orig;
+          if (sharedAB.docB) {
+            orig = JSON.stringify(sharedAB.variant === 'b' ? sharedAB.docB : sharedAB.baseDoc);
+          } else {
+            const baseG = openDocument(JSON.parse(JSON.stringify(sharedAB.baseDoc)));
+            const sets = sharedAB.variant === 'b' ? sharedAB.setA.concat(sharedAB.setB) : sharedAB.setA;
+            orig = JSON.stringify(exportScenario(sets.length ? withSets(baseG, sets) : baseG));
+          }
           if (orig !== JSON.stringify(graph)) {
             sharedAB = { ...sharedAB, edited: true };
             const card = $('#insp .case-card');
@@ -211,13 +216,22 @@ try {
     const rawAB = link && link.graph && link.graph.ab && typeof link.graph.ab === 'object' ? link.graph.ab : (!link ? history.state?.drylaySharedAB : null);
     if (rawAB) {
       const setA = cleanSets(rawAB.setA), setB = cleanSets(rawAB.setB);
-      if (setA.length || setB.length) {
+      let docB = null;
+      const rawB = link ? rawAB.graphB : (rawAB.docB || rawAB.graphB);
+      if (rawB && typeof rawB === 'object' && !Array.isArray(rawB)) {
+        const gB = openDocument(rawB);
+        if (link && (gB.nodes.length !== rawB.nodes.length || gB.edges.length !== rawB.edges.length)) {
+          throw new Error(tr('The link contains invalid nodes or connections.', 'В ссылке есть некорректные узлы или связи.'));
+        }
+        docB = exportScenario(gB);
+      }
+      if (setA.length || setB.length || docB) {
         // Never trust rawAB.baseDoc from an untrusted #s= link; only restore baseDoc from this tab's history.state.
         const baseDoc = !link && rawAB.baseDoc ? rawAB.baseDoc : exportScenario(g);
         if (link && setA.length) g = withSets(g, setA);
-        if (setB.length) {
+        if (setB.length || docB) {
           sharedAB = {
-            baseDoc, setA, setB,
+            baseDoc, setA, setB, ...(docB ? { docB } : {}),
             summary: cleanSummary(rawAB.summary),
             variant: rawAB.variant === 'b' ? 'b' : 'a',
             edited: !!rawAB.edited,
@@ -307,6 +321,7 @@ const results = createResults({
   session, setRunning, blocked: traceFilesBlock, renderLive, save, caseCard,
   basisNote: () => (openCase ? cases.basisNote(openCase.slug, session.graph.basisNote) : session.graph.basisNote),
   renderChaos: () => inspector.renderChaos(), onBaselineChange: saveCaseBase,
+  onShareAB: () => openShareDialog({ preferAB: true }),
 });
 const inspector = createInspector({
   session, diagram, selected, select, forget, save, toast, narrow, renderLive,
@@ -432,6 +447,16 @@ function renderCaseMenu() {
   const html = cases.list().map((c) => `<a href="${esc(caseHref(c.slug))}" data-case="${esc(c.slug)}" title="${esc(c.question)}"${openCase && openCase.slug === c.slug ? ' aria-current="page"' : ''}>${esc(c.title)}</a>`).join('');
   $('#case-menu').innerHTML = html;
   $('#cases-pop').innerHTML = html;
+  const gal = $('#cases-gallery'), sep = $('#cases-gallery-sep');
+  if (gal && sep) {
+    const href = defaultCase ? '../' : (edition.offlineShareBase ? new URL('cases/', edition.offlineShareBase).href : null);
+    gal.hidden = sep.hidden = !href;
+    if (href) {
+      gal.href = i18n.lang === 'ru' ? href + '?lang=ru' : href;
+      if (defaultCase) { gal.removeAttribute('target'); gal.removeAttribute('rel'); }
+      else { gal.target = '_blank'; gal.rel = 'noopener noreferrer'; }
+    }
+  }
 }
 const AB_META = {
   ttft95: { en: 'TTFT p95', ru: 'TTFT p95', f: (v) => format.secs(v) + tr(' s', ' с') },
@@ -483,9 +508,9 @@ function renderABTable(a, b, { claimMetrics = [], labelA = 'A', labelB = 'B' } =
 }
 // The open case (or shared A/B link) at the top of the run summary.
 function caseCard() {
-  if (!openCase && sharedAB && sharedAB.setB.length) {
+  if (!openCase && sharedAB && (sharedAB.setB.length || sharedAB.docB)) {
     const labelA = tr('A: baseline', 'A: база');
-    const labelB = 'B: ' + format.cut(sharedAB.setB.join(', '), 34);
+    const labelB = sharedAB.setB.length ? ('B: ' + format.cut(sharedAB.setB.join(', '), 34)) : tr('B: variant', 'B: вариант');
     const aBtn = sharedAB.variant === 'a' && !sharedAB.edited
       ? `<span aria-current="true">${esc(labelA)}</span>`
       : `<button type="button" data-shared-ab="a">${esc(labelA)}</button>`;
@@ -544,9 +569,14 @@ $('#insp').addEventListener('click', (ev) => {
   if (abBtn && sharedAB) {
     try {
       const next = abBtn.dataset.sharedAb === 'b' ? 'b' : 'a';
-      const baseG = openDocument(JSON.parse(JSON.stringify(sharedAB.baseDoc)));
-      const sets = next === 'b' ? sharedAB.setA.concat(sharedAB.setB) : sharedAB.setA;
-      const nextG = sets.length ? withSets(baseG, sets) : baseG;
+      let nextG;
+      if (sharedAB.docB) {
+        nextG = openDocument(JSON.parse(JSON.stringify(next === 'b' ? sharedAB.docB : sharedAB.baseDoc)));
+      } else {
+        const baseG = openDocument(JSON.parse(JSON.stringify(sharedAB.baseDoc)));
+        const sets = next === 'b' ? sharedAB.setA.concat(sharedAB.setB) : sharedAB.setA;
+        nextG = sets.length ? withSets(baseG, sets) : baseG;
+      }
       sharedAB = { ...sharedAB, variant: next, edited: false };
       setRunning(false);
       session.replaceGraph(nextG, { before: null, after: null });
@@ -742,12 +772,94 @@ $('#my-diagram').addEventListener('click', () => {
   location.reload();
 });
 
-$('#share').addEventListener('click', async () => {
+const pickABMetrics = (s) => {
+  if (!s) return null;
+  const out = {};
+  for (const k of Object.keys(AB_META)) {
+    if (typeof s[k] === 'number' && Number.isFinite(s[k])) out[k] = s[k];
+  }
+  if (typeof s.needAtLeast === 'boolean') out.needAtLeast = s.needAtLeast;
+  return Object.keys(out).length ? out : null;
+};
+
+let shareState = { base: null, hash: '', hasBaselineDiff: false };
+
+function updateShareEmbed() {
+  const details = $('#share-embed'), code = $('#share-embed-code'), msg = $('#share-embed-msg');
+  if (!details || !code) return;
+  if (!shareState.base) { details.hidden = true; return; }
+  details.hidden = false;
+  const theme = $('#share-embed-theme').value === 'dark' ? 'dark' : 'light';
+  const autorun = $('#share-embed-auto').checked;
+  const includeAB = shareState.hasBaselineDiff && $('#share-ab-toggle').checked;
+  const useCase = openCase && !openCase.edited && !includeAB;
+  const src = useCase
+    ? embedding.embedUrl(shareState.base, { slug: openCase.slug, variant: openCase.variant, lang: i18n.lang === 'ru' ? 'ru' : null, theme, autorun })
+    : embedding.embedUrl(shareState.base, { lang: i18n.lang === 'ru' ? 'ru' : null, theme, autorun, hash: shareState.hash });
+  const title = useCase ? cases.copy(openCase.slug).title : 'Drylay';
+  code.value = embedding.embedSnippet(src, { title });
+  if (msg) msg.textContent = '';
+}
+
+async function refreshShareLink() {
+  const field = $('#share-url'), status = $('#share-msg'), copy = $('#share-copy');
+  if (!shareState.base) return;
+  field.value = ''; copy.disabled = true; status.textContent = '';
+  try {
+    const url = new URL(shareState.base);
+    // A link made in Russian opens in Russian; English is the default and needs no query.
+    if (i18n.lang === 'ru') url.searchParams.set('lang', 'ru');
+    const includeAB = shareState.hasBaselineDiff && $('#share-ab-toggle').checked;
+    let payload;
+    if (includeAB) {
+      const docA = exportScenario(session.baseline.graph);
+      const docB = exportScenario(session.graph);
+      let summary = null;
+      if (!session.baselineStale && session.sim.t > 0) {
+        const sB = session.sim.summary(session.graph.cfg.thr, true);
+        const B = session.baseline.s;
+        if (Math.abs(sB.T - B.T) <= Math.max(1, B.T * 0.02)) {
+          const a = pickABMetrics(B), b = pickABMetrics(sB);
+          if (a && b) summary = { a, b, duration: Math.round(B.T), warmup: 0, seeds: 1 };
+        }
+      }
+      payload = { ...docA, ab: { graphB: docB, ...(summary ? { summary } : {}) } };
+    } else {
+      payload = exportScenario(session.graph);
+    }
+    const hash = await share.encode(payload);
+    shareState.hash = hash;
+    url.hash = hash;
+    field.value = url.href;
+    if (url.href.length > 8000) status.textContent = tr('If your chat cuts off this link, send the JSON file instead.', 'Если чат обрежет ссылку, отправьте схему в JSON.');
+    copy.disabled = false;
+    updateShareEmbed();
+    field.focus(); field.select();
+  } catch (e) { status.textContent = e.message; }
+}
+
+async function openShareDialog({ preferAB = false } = {}) {
   const field = $('#share-url'), status = $('#share-msg'), copy = $('#share-copy'), json = $('#share-json');
+  const abRow = $('#share-ab-row'), abToggle = $('#share-ab-toggle'), embedBox = $('#share-embed');
   // A page opened from disk links to the address of its edition. An edition without one hands over JSON instead.
   const base = share.linkBase(defaultCase ? new URL('../../', location.href).href : location.href, edition.offlineShareBase);
+  const hasBaselineDiff = !!(session.baseline && session.baseline.graph
+    && JSON.stringify(exportScenario(session.baseline.graph)) !== JSON.stringify(exportScenario(session.graph)));
+  shareState = { base, hash: '', hasBaselineDiff };
   field.value = ''; copy.disabled = true; status.textContent = '';
   field.hidden = copy.hidden = base == null; json.hidden = base != null;
+  if (abRow && abToggle) {
+    abRow.hidden = !(base != null && hasBaselineDiff);
+    abToggle.checked = !!(base != null && hasBaselineDiff && (preferAB || true));
+  }
+  if (embedBox) {
+    embedBox.open = false;
+    embedBox.hidden = base == null;
+    const isDark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+    $('#share-embed-theme').value = isDark ? 'dark' : 'light';
+    $('#share-embed-auto').checked = false;
+    $('#share-embed-msg').textContent = '';
+  }
   $('#dlg-share').showModal();
   if (base == null) {
     status.textContent = tr('This copy has no web address for links. Export the scenario as JSON and send the file: it opens in the same edition.',
@@ -755,16 +867,22 @@ $('#share').addEventListener('click', async () => {
     json.focus();
     return;
   }
+  await refreshShareLink();
+}
+
+$('#share').addEventListener('click', () => openShareDialog());
+$('#share-ab-toggle')?.addEventListener('change', () => refreshShareLink());
+$('#share-embed-theme')?.addEventListener('change', updateShareEmbed);
+$('#share-embed-auto')?.addEventListener('change', updateShareEmbed);
+$('#share-embed-copy')?.addEventListener('click', async () => {
+  const code = $('#share-embed-code'), msg = $('#share-embed-msg');
   try {
-    const url = new URL(base);
-    // A link made in Russian opens in Russian; English is the default and needs no query.
-    if (i18n.lang === 'ru') url.searchParams.set('lang', 'ru');
-    url.hash = await share.encode(exportScenario(session.graph));
-    field.value = url.href;
-    if (url.href.length > 8000) status.textContent = tr('If your chat cuts off this link, send the JSON file instead.', 'Если чат обрежет ссылку, отправьте схему в JSON.');
-    copy.disabled = false;
-    field.focus(); field.select();
-  } catch (e) { status.textContent = e.message; }
+    await navigator.clipboard.writeText(code.value);
+    msg.textContent = tr('Embed code copied.', 'Код скопирован.');
+  } catch {
+    code.focus(); code.select();
+    msg.textContent = tr('Copy the selected code.', 'Скопируйте выделенный код.');
+  }
 });
 $('#share-copy').addEventListener('click', async () => {
   const field = $('#share-url');

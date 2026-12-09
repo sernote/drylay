@@ -1,6 +1,6 @@
 {
   "name": "@ser_no/drylay",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Runnable platform model: test changes in browser or CLI on the same JSON before prod.",
   "keywords": [
     "llm",

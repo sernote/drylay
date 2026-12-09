@@ -586,4 +586,50 @@ export const checks = [
       assert.equal(await p2.evaluate(() => window.__drylay.G.nodes[0].traceRate ?? null), null, 'switching back to A clears traceRate');
     },
   },
+  {
+    name: 'Share dialog builds an A/B link from a saved baseline and an embed iframe snippet for cases and custom diagrams',
+    async run({ open }) {
+      // 1. Bundled case embed snippet uses short ?case=...&embed=1 URL and updates live with theme & autorun.
+      const { page: pCase } = await open({ hash: '?case=timestamp-in-prompt' });
+      await pCase.locator('#menu summary').click();
+      await pCase.locator('#share').click();
+      await pCase.locator('#dlg-share').waitFor({ state: 'visible' });
+      await pCase.waitForFunction(() => document.querySelector('#share-url').value.includes('#s='));
+      await pCase.locator('#share-embed summary').click();
+      const initialCode = await pCase.locator('#share-embed-code').inputValue();
+      assert.match(initialCode, /<iframe src="[^"]*\?case=timestamp-in-prompt&amp;embed=1&amp;theme=(light|dark)"/);
+      await pCase.locator('#share-embed-theme').selectOption('dark');
+      await pCase.locator('#share-embed-auto').check();
+      const updatedCode = await pCase.locator('#share-embed-code').inputValue();
+      assert.match(updatedCode, /theme=dark&amp;autorun=1/);
+
+      // 2. Browser A/B share from saved baseline: save baseline, edit diagram, Share A/B, open link, switch A <-> B, reload.
+      const { page } = await open();
+      await page.evaluate(() => {
+        const { sim } = window.__drylay;
+        for (let i = 0; i < 300; i++) sim.step(0.01);
+        window.__drylay.select({ kind: 'stand' });
+      });
+      await page.locator('#insp [data-ab="save"]').click();
+      const origName = await page.evaluate(() => window.__drylay.G.nodes[0].name);
+      await rename(page, 'Variant B Ω');
+      await page.evaluate(() => window.__drylay.select({ kind: 'stand' }));
+      await page.locator('#insp [data-ab="share"]').click();
+      await page.locator('#dlg-share').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#share-ab-row').isVisible(), true, 'A/B toggle is visible when baseline differs');
+      assert.equal(await page.locator('#share-ab-toggle').isChecked(), true, 'A/B toggle is checked');
+      await page.waitForFunction(() => document.querySelector('#share-url').value.includes('#s='));
+      const shareHref = await page.locator('#share-url').inputValue();
+      const abHash = new URL(shareHref).hash;
+      const { page: peer } = await open({ hash: abHash });
+      assert.equal(await peer.locator('#insp .case-card').isVisible(), true, 'recipient sees A/B card');
+      assert.equal(await peer.evaluate(() => window.__drylay.G.nodes[0].name), origName, 'starts on baseline A');
+      await peer.locator('#insp .case-card [data-shared-ab="b"]').click();
+      assert.equal(await peer.evaluate(() => window.__drylay.G.nodes[0].name), 'Variant B Ω', 'switches to variant B');
+      await navigate(peer, () => peer.reload());
+      assert.equal(await peer.evaluate(() => window.__drylay.G.nodes[0].name), 'Variant B Ω', 'reload keeps variant B');
+      await peer.locator('#insp .case-card [data-shared-ab="a"]').click();
+      assert.equal(await peer.evaluate(() => window.__drylay.G.nodes[0].name), origName, 'switches back to baseline A');
+    },
+  },
 ];

@@ -6,7 +6,7 @@
 
 One JSON file describes the platform. Edit it on the browser board or with a coding agent, then run the same engine in the CLI to dry-test before/after queues, latency, failures and spend. Built-in nodes start with AI platforms: gateways, routers, prefix caches, LLM pools, external APIs, multi-step agents and queued services.
 
-[Open the simulator](https://drylay.tech/) · [npm](https://www.npmjs.com/package/@ser_no/drylay) · [Русский](README.ru.md)
+[Open the simulator](https://drylay.tech/) · [Cases gallery](https://drylay.tech/cases/) · [npm](https://www.npmjs.com/package/@ser_no/drylay) · [Русский](README.ru.md)
 
 More on LLM routing and caching at [notevskii.tech](https://notevskii.tech/ai-platform/) and in my [engineering notes on Telegram](https://t.me/+5selvK-B8DlmMDNi).
 

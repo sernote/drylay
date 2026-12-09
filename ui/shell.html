@@ -60,6 +60,8 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
     <summary class="btn" data-ru="Кейсы">Cases</summary>
     <div class="pop">
       <div id="cases-pop" class="cases"></div>
+      <hr id="cases-gallery-sep" hidden>
+      <a id="cases-gallery" class="cases-all" hidden data-ru="Все кейсы и embed ↗">All cases gallery &amp; embed ↗</a>
     </div>
   </details>
   <details id="menu" class="menu">
@@ -132,8 +134,18 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
 <dialog id="dlg-share" aria-labelledby="share-heading">
   <h2 id="share-heading" data-ru="Поделиться схемой">Share scenario</h2>
   <p data-ru="В ссылке сохранена копия текущей схемы. Получатель сможет открыть её и запустить свою симуляцию.">The link contains a snapshot of this scenario. Anyone with it can open their own copy and run it.</p>
+  <label id="share-ab-row" class="chk" hidden><input id="share-ab-toggle" type="checkbox"><span data-ru="Включить сохранённую базу как сравнение A и B">Include saved baseline as A vs B comparison</span></label>
   <input id="share-url" type="url" readonly aria-label="Scenario link" data-ru-aria-label="Ссылка на схему">
   <p id="share-msg" role="status"></p>
+  <details id="share-embed" hidden>
+    <summary data-ru="Встроить на страницу (&lt;iframe&gt;)">Embed in a page (&lt;iframe&gt;)</summary>
+    <div class="embed-opts">
+      <label><span data-ru="Тема">Theme</span> <select id="share-embed-theme"><option value="light" data-ru="Светлая">Light</option><option value="dark" data-ru="Тёмная">Dark</option></select></label>
+      <label class="chk"><input id="share-embed-auto" type="checkbox"><span data-ru="Автозапуск">Autorun</span></label>
+    </div>
+    <textarea id="share-embed-code" rows="3" readonly spellcheck="false" aria-label="Embed HTML code" data-ru-aria-label="HTML-код для встраивания"></textarea>
+    <div class="row"><button type="button" class="btn" id="share-embed-copy" data-ru="Скопировать код">Copy embed code</button><span id="share-embed-msg" class="note" role="status"></span></div>
+  </details>
   <div class="row"><button class="btn" id="share-copy" data-ru="Скопировать ссылку">Copy link</button><button class="btn" id="share-json" hidden data-ru="Экспорт JSON">Export JSON</button><span class="grow"></span><button class="btn" data-close data-ru="Закрыть">Close</button></div>
 </dialog>
 

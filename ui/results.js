@@ -2,7 +2,7 @@
 // What the run shows as numbers: the clock, the KPI strip with the evidence level, the TTFT chart, the run summary
 // with its cost and capacity, the A/B baseline and the fast-forward job. Totals come from the run's own snapshot
 // and summary; the metric catalog gives each metric its display unit and better direction.
-const { BASIS, BASIS_HINT } = require('../types.js');
+const { BASIS, BASIS_HINT, exportScenario } = require('../types.js');
 const { DAY } = require('../sim.js');
 const { getMetric } = require('../metrics/catalog.js');
 const { tr, message, esc, fixed, num, rate, secs, percent, pct, metric, metricPct, usd, dot, clock, setText, setHTML } = require('./format.js');
@@ -211,7 +211,8 @@ function createResults(ctx) {
         h += `<p class="note">${verdict}${
           Math.abs(s.arr - B.arr) > B.arr * 0.02 ? tr(' Request counts differ, so traffic volume accounts for part of the change.', ' Запросов пришло разное число, поэтому часть разницы даёт объём, а не схема.') : ''}</p>`;
       }
-      b = `<button class="btn" data-ab="rerun">${tr('Run for the same duration', 'Прогнать столько же')}</button><button class="btn" data-ab="drop">${tr('Clear baseline', 'Забыть базу')}</button>`;
+      const canShareAB = !!(base.graph && JSON.stringify(exportScenario(base.graph)) !== JSON.stringify(exportScenario(session.graph)));
+      b = `<button class="btn" data-ab="rerun">${tr('Run for the same duration', 'Прогнать столько же')}</button>${canShareAB ? `<button class="btn" data-ab="share">${tr('Share A/B', 'Поделиться A/B')}</button>` : ''}<button class="btn" data-ab="drop">${tr('Clear baseline', 'Забыть базу')}</button>`;
     }
     setHTML($('#st-ab'), h); setHTML($('#st-ab-btn'), b);
   }
@@ -263,6 +264,7 @@ function createResults(ctx) {
     if (b.dataset.ab === 'save') { if (session.saveBaseline()) ctx.onBaselineChange?.(); return renderStandLive(true); }
     if (b.dataset.ab === 'drop') { session.dropBaseline(); ctx.onBaselineChange?.(); return renderStandLive(true); }
     if (b.dataset.ab === 'rerun') return fastRun(() => session.rerun());
+    if (b.dataset.ab === 'share') return ctx.onShareAB?.();
   });
 
   function drawChart() {

@@ -180,7 +180,7 @@ function createEditorSession(graph, makeSim, options = {}) {
     // it is refused.
     saveBaseline() {
       if (job) return false;
-      baseline = { s: sim.summary(graph.cfg.thr, true), script: sim.script.map((a) => ({ ...a })), basis: graph.basis || 'assumed' };
+      baseline = { s: sim.summary(graph.cfg.thr, true), script: sim.script.map((a) => ({ ...a })), basis: graph.basis || 'assumed', graph: snapshot(graph) };
       stale = null; faults = [];
       return true;
     },
@@ -189,6 +189,7 @@ function createEditorSession(graph, makeSim, options = {}) {
       baseline = {
         s: { ...saved.s }, script: Array.isArray(saved.script) ? saved.script.map((a) => ({ ...a })) : [],
         basis: typeof saved.basis === 'string' ? saved.basis : 'assumed', useGraphPlan: !!isStale,
+        graph: saved.graph ? snapshot(saved.graph) : null,
       };
       stale = isStale ? 'edit' : null;
       return true;
