@@ -49,4 +49,31 @@ function editorHref(base, { slug = null, variant = 'a', lang = 'en', hash = '' }
   return url.href;
 }
 
-module.exports = { THEME_MESSAGE, embedOptions, themeMessage, caseQuery, editorHref };
+const escAttr = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// The iframe URL for an embedded case or shared scenario.
+function embedUrl(base, { slug = null, variant = 'a', lang = null, theme = null, autorun = false, hash = '' } = {}) {
+  const url = new URL(base);
+  url.search = '';
+  url.hash = '';
+  const q = new URLSearchParams();
+  if (lang === 'en' || lang === 'ru') q.set('lang', lang);
+  if (slug) {
+    q.set('case', slug);
+    if (variant === 'b') q.set('variant', 'b');
+  }
+  q.set('embed', '1');
+  if (THEMES.includes(theme)) q.set('theme', theme);
+  if (autorun) q.set('autorun', '1');
+  url.search = q.toString();
+  if (!slug && typeof hash === 'string' && hash.startsWith('#s=')) url.hash = hash;
+  return url.href;
+}
+
+// A ready-to-paste <iframe> snippet for blogs, docs and RFCs.
+function embedSnippet(src, { title = 'Drylay', height = 560 } = {}) {
+  const h = Number.isFinite(+height) && +height > 0 ? Math.round(+height) : 560;
+  return `<iframe src="${escAttr(src)}" title="${escAttr(title || 'Drylay')}" width="100%" height="${h}" style="border:1px solid #d7d7dc;border-radius:8px" loading="lazy"></iframe>`;
+}
+
+module.exports = { THEME_MESSAGE, embedOptions, themeMessage, caseQuery, editorHref, embedUrl, embedSnippet };

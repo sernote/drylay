@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { THEME_MESSAGE, embedOptions, themeMessage, caseQuery, editorHref } = require('../ui/embed.js');
+const { THEME_MESSAGE, embedOptions, themeMessage, caseQuery, editorHref, embedUrl, embedSnippet } = require('../ui/embed.js');
 
 const repo = path.join(__dirname, '..');
 const SITE = 'https://drylay.tech/'; // rename: keep
@@ -75,4 +75,29 @@ test('a renamed fork keeps the theme protocol and renames the attribution', () =
   const attribution = lines('ui/shell.html').filter((l) => l.includes('Made with Drylay'));
   assert.equal(attribution.length, 1);
   assert.ok(!attribution[0].includes(KEEP), 'the attribution follows a fork name');
+});
+
+test('embedUrl and embedSnippet build escaped iframe markup for cases and shared links', () => {
+  assert.equal(
+    embedUrl(SITE, { slug: 'timestamp-in-prompt', variant: 'b', lang: 'ru', theme: 'dark', autorun: true }),
+    SITE + '?lang=ru&case=timestamp-in-prompt&variant=b&embed=1&theme=dark&autorun=1',
+  );
+  assert.equal(
+    embedUrl(SITE, { slug: 'timestamp-in-prompt', theme: 'light' }),
+    SITE + '?case=timestamp-in-prompt&embed=1&theme=light',
+  );
+  assert.equal(
+    embedUrl(SITE, { lang: 'ru', theme: 'dark', hash: '#s=1g.abc' }),
+    SITE + '?lang=ru&embed=1&theme=dark#s=1g.abc',
+  );
+  assert.equal(
+    embedUrl(SITE, { slug: 'x', hash: '#s=1g.abc' }),
+    SITE + '?case=x&embed=1',
+    'case embed drops scenario hash',
+  );
+  const html = embedSnippet('https://drylay.tech/?case=a&embed=1&theme=light', { title: 'A "quoted" <case>', height: 520 });
+  assert.equal(
+    html,
+    '<iframe src="https://drylay.tech/?case=a&amp;embed=1&amp;theme=light" title="A &quot;quoted&quot; &lt;case&gt;" width="100%" height="520" style="border:1px solid #d7d7dc;border-radius:8px" loading="lazy"></iframe>',
+  );
 });

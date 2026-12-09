@@ -186,13 +186,16 @@ ok('packed cases carry golden numbers, translated claims and stageSite writes st
     const staged = stageSite(root, out);
     assert.equal(staged.length, 11);
     const indexHtml = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
+    const galleryHtml = fs.readFileSync(path.join(out, 'cases', 'index.html'), 'utf8');
     const html = fs.readFileSync(path.join(out, 'cases', 'timestamp-in-prompt', 'index.html'), 'utf8');
-    for (const [label, doc] of [['index.html', indexHtml], ['case page', html]]) {
+    for (const [label, doc] of [['index.html', indexHtml], ['cases/index.html', galleryHtml], ['case page', html]]) {
       assert.ok(doc.includes('114981788'), `${label} carries Metrika counter ID`);
       assert.ok(doc.includes("location.hostname !== 'drylay.tech'"), `${label} guards Metrika by drylay.tech hostname`);
       assert.ok(doc.includes('location.origin + location.pathname + location.search'), `${label} strips #s= hash from Metrika url`);
       assert.ok(doc.includes('reachGoal'), `${label} wires anonymous Metrika goals`);
     }
+    for (const slug of slugs) assert.ok(galleryHtml.includes(slug), `cases gallery lists ${slug}`);
+    assert.ok(galleryHtml.includes('id="g-filters"') && galleryHtml.includes('id="g-embed-dlg"'), 'cases gallery has category filters and embed dialog');
     assert.match(html, /<meta property="og:title" content="A timestamp at the start of a prompt — Drylay">/);
     assert.match(html, /<meta property="og:url" content="https:\/\/drylay\.tech\/cases\/timestamp-in-prompt\/">/);
     assert.match(html, /<meta name="drylay-case" content="timestamp-in-prompt">/);

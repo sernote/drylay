@@ -295,3 +295,17 @@ test('share --set and --set-b embed a backward-compatible A/B comparison without
   const openedEmb = await share.read(link(rEmb));
   assert.deepEqual(openedEmb.graph.ab.setA, ['traffic=2']);
 });
+
+test('share.encode and share.read round-trip browser A/B links (ab.graphB) and enforce combined limits', async () => {
+  const T = require('../types.js');
+  const gA = T.exportScenario(T.template('gateway', 'h'));
+  const gB = T.exportScenario(T.template('gateway', 'h'));
+  gB.nodes[0].name = 'Variant B client';
+  const hash = await share.encode({ ...gA, ab: { graphB: gB, summary: { a: { ttft95: 0.3 }, b: { ttft95: 0.1 }, duration: 60, warmup: 0, seeds: 1 } } });
+  const opened = await share.read(hash);
+  assert.equal(opened.graph.ab.graphB.nodes[0].name, 'Variant B client');
+  assert.equal(opened.graph.ab.summary.b.ttft95, 0.1);
+  // Combined node limit across A + B (> 256) must be refused.
+  const big = (n) => ({ dir: 'h', cfg: { thr: 75 }, nodes: Array.from({ length: n }, (_, i) => ({ id: 'n' + i, type: 'service', name: 'S' + i, x: 0, y: 0, p: {} })), edges: [] });
+  await assert.rejects(() => share.encode({ ...big(150), ab: { graphB: big(150) } }), /too large/);
+});

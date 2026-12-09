@@ -12,14 +12,24 @@ const DrylayShare = (() => {
 
   // Links open automatically. Keep graph traversal and rendering bounded as well as bytes.
   // Larger diagrams can still be exchanged as JSON files.
-  function checkGraph(graph) {
+  function graphCounts(graph) {
     if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) throw invalid();
-    if (graph.nodes.length > 256 || graph.edges.length > 512 || (graph.events?.length || 0) > 4096) throw tooLarge();
     let rows = 0;
     for (const node of graph.nodes) {
       if (Array.isArray(node?.trace)) rows += node.trace.length;
       if (rows > 32768) throw tooLarge();
     }
+    return { nodes: graph.nodes.length, edges: graph.edges.length, events: graph.events?.length || 0, rows };
+  }
+
+  function checkGraph(graph) {
+    const a = graphCounts(graph);
+    let nodes = a.nodes, edges = a.edges, events = a.events, rows = a.rows;
+    if (graph.ab && graph.ab.graphB !== undefined) {
+      const b = graphCounts(graph.ab.graphB);
+      nodes += b.nodes; edges += b.edges; events += b.events; rows += b.rows;
+    }
+    if (nodes > 256 || edges > 512 || events > 4096 || rows > 32768) throw tooLarge();
   }
 
   async function readBytes(stream, limit) {

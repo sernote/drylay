@@ -358,8 +358,19 @@ dialog .row { margin-top: 10px; }
   body.has-sel #toast { display: none; }
 }
 
+#share-ab-row { margin: 0 0 8px; }
 #share-url { width: 100%; padding: 8px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 4px; font: inherit; }
 #share-msg { margin-top: 8px; }
+#share-embed { margin: 10px 0 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+#share-embed summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ink); }
+#share-embed .embed-opts { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin: 8px 0; font-size: 13px; }
+#share-embed .embed-opts select { padding: 3px 6px; background: var(--card); border: 1px solid var(--line); border-radius: 4px; color: var(--ink); font: inherit; }
+#share-embed .embed-opts .chk { margin-top: 0; }
+#share-embed-code { width: 100%; padding: 8px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 4px; font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; resize: vertical; }
+#share-embed .row { margin-top: 6px; align-items: center; }
+#share-embed-msg { margin: 0; }
+.cases-all { display: block; padding: 6px 8px; border-radius: 4px; text-decoration: none; color: var(--flow); font-weight: 600; font-size: 13px; }
+.cases-all:hover { background: var(--paper); }
 @media (max-width: 390px) {
   #top { flex-wrap: wrap; gap: 4px; }
   #top .btn, #top .seg button { padding-inline: 6px; }
