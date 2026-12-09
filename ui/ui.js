@@ -97,7 +97,17 @@ function persistDraft() {
           }
         } catch { /* ignore */ }
       }
-      history.replaceState({ ...history.state, drylaySharedDraft: graph, drylayCase: openCase, drylaySharedAB: sharedAB }, '', url.href);
+      const traceRates = {};
+      for (const n of session.graph.nodes) {
+        if (n.trace && typeof n.traceRate === 'number' && Number.isFinite(n.traceRate) && n.traceRate > 0) traceRates[n.id] = n.traceRate;
+      }
+      history.replaceState({
+        ...history.state,
+        drylaySharedDraft: graph,
+        drylayTraceRates: Object.keys(traceRates).length ? traceRates : null,
+        drylayCase: openCase,
+        drylaySharedAB: sharedAB,
+      }, '', url.href);
     } else {
       drafts.write(JSON.stringify({ graph }));
       keptDraft = false;
@@ -190,6 +200,14 @@ try {
         seeds: typeof s.seeds === 'number' && Number.isFinite(s.seeds) ? Math.max(1, Math.round(s.seeds)) : 5,
       };
     };
+    const savedRates = !link && history.state && history.state.drylayTraceRates;
+    if (savedRates && typeof savedRates === 'object') {
+      for (const n of g.nodes) {
+        if (!n.trace || !Object.prototype.hasOwnProperty.call(savedRates, n.id)) continue;
+        const rate = savedRates[n.id];
+        if (typeof rate === 'number' && Number.isFinite(rate) && rate > 0) n.traceRate = rate;
+      }
+    }
     const rawAB = link && link.graph && link.graph.ab && typeof link.graph.ab === 'object' ? link.graph.ab : (!link ? history.state?.drylaySharedAB : null);
     if (rawAB) {
       const setA = cleanSets(rawAB.setA), setB = cleanSets(rawAB.setB);
@@ -713,10 +731,13 @@ languageButton.addEventListener('click', () => {
 $('#my-diagram').hidden = !sharedSession;
 $('#my-diagram').addEventListener('click', () => {
   if (saveT) persistDraft();
-  const url = new URL(location.href); url.hash = '';
+  const current = new URL(location.href);
+  const url = defaultCase ? new URL(current.protocol === 'file:' ? '../../index.html' : '../../', current) : new URL(current.href);
+  url.hash = '';
   url.searchParams.delete('case'); url.searchParams.delete('variant');
   // From disk a language switch leaves the address as it was; the draft opens in the language chosen last.
-  if (url.searchParams.has('lang')) url.searchParams.set('lang', i18n.lang);
+  if (current.searchParams.has('lang')) url.searchParams.set('lang', i18n.lang);
+  if (defaultCase) { location.assign(url.href); return; }
   history.pushState(null, '', url.href);
   location.reload();
 });

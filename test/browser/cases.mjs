@@ -513,4 +513,77 @@ export const checks = [
       assert.notEqual(await p2.evaluate(() => window.__drylay.sim.g.nodes[0].name), 'SPOOFED-NODE', 'ab.baseDoc from link is ignored');
     },
   },
+  {
+    name: 'leaving a static /cases/<slug>/ page via My diagram routes back to the root editor and opens the saved draft',
+    targets: ['http'],
+    async run({ open }) {
+      const { createServer } = await import('node:http');
+      const { mkdtempSync, rmSync } = await import('node:fs');
+      const os = await import('node:os');
+      const { stageSite } = require('../../scripts/stage-site.js');
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'drylay-staged-cases-'));
+      let srv;
+      try {
+        stageSite(repo, dir);
+        const indexHtml = readFileSync(path.join(dir, 'index.html'));
+        const caseHtml = readFileSync(path.join(dir, 'cases', 'timestamp-in-prompt', 'index.html'));
+        srv = createServer((req, res) => {
+          const { pathname } = new URL(req.url, 'http://x');
+          if (pathname === '/' || pathname === '/index.html') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(indexHtml);
+          if (pathname === '/cases/timestamp-in-prompt/' || pathname === '/cases/timestamp-in-prompt/index.html') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(caseHtml);
+          res.writeHead(404).end('not found');
+        });
+        await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+        const base = `http://127.0.0.1:${srv.address().port}/`;
+        const { page } = await open({ href: base });
+        await rename(page, 'Mine Ω');
+        await page.waitForFunction(() => /Mine Ω/.test(localStorage.getItem('drylay.v1') || ''));
+        await navigate(page, () => page.goto(`${base}cases/timestamp-in-prompt/?lang=ru`));
+        assert.equal(await page.locator('#insp .case-card').isVisible(), true);
+        assert.equal(await page.evaluate(() => document.documentElement.lang), 'ru');
+        await page.locator('#menu summary').click();
+        await navigate(page, () => page.locator('#my-diagram').click());
+        const after = new URL(page.url());
+        assert.equal(after.pathname, '/', 'routed back to root editor');
+        assert.equal(after.search, '?lang=ru', 'kept language query');
+        assert.equal((await exported(page)).nodes[0].name, 'Mine Ω', 'saved workspace draft opened');
+        assert.equal(await page.locator('#insp .case-card').count(), 0, 'case card cleared');
+      } finally {
+        if (srv) srv.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: 'reloading a shared embedded-trace link preserves traceRate for A-only and A/B variants',
+    async run({ open }) {
+      const { encode } = (await import('../../ui/share.js')).default;
+      const doc = opened(catalog.document('replica-prefix-cache'));
+      // 1. A-only link (--set traffic=2): edit clears #s= and saves drylaySharedDraft; reload must keep traceRate=2.
+      const aOnlyHash = await encode({ ...doc, ab: { setA: ['traffic=2'] } });
+      const { page } = await open({ hash: aOnlyHash });
+      assert.equal(await page.evaluate(() => window.__drylay.G.nodes[0].traceRate), 2);
+      await page.locator('#pal [data-type="service"]').click();
+      await page.waitForFunction(() => !location.hash && history.state?.drylayTraceRates);
+      await navigate(page, () => page.reload());
+      assert.equal(await page.evaluate(() => window.__drylay.G.nodes[0].traceRate), 2, 'A-only traceRate survives reload');
+      assert.equal(await page.evaluate(() => window.__drylay.G.nodes.length), doc.nodes.length + 1);
+      // 2. A/B link (--set-b traffic=3): switch to B, reload keeps traceRate=3 + summary; switch back to A clears it.
+      const abHash = await encode({
+        ...doc,
+        ab: { setB: ['traffic=3'], summary: { a: { ttft95: 0.5 }, b: { ttft95: 1.5 }, duration: 60, warmup: 0, seeds: 1 } },
+      });
+      const { page: p2 } = await open({ hash: abHash });
+      assert.equal(await p2.evaluate(() => window.__drylay.G.nodes[0].traceRate ?? null), null);
+      await p2.locator('#insp .case-card [data-shared-ab="b"]').click();
+      assert.equal(await p2.evaluate(() => window.__drylay.G.nodes[0].traceRate), 3);
+      await navigate(p2, () => p2.reload());
+      assert.equal(await p2.evaluate(() => window.__drylay.G.nodes[0].traceRate), 3, 'B variant traceRate survives reload');
+      assert.equal(await p2.locator('#insp .case-card table.case-ab').isVisible(), true);
+      await p2.locator('#insp .case-card [data-shared-ab="a"]').click();
+      assert.equal(await p2.evaluate(() => window.__drylay.G.nodes[0].traceRate ?? null), null);
+      await navigate(p2, () => p2.reload());
+      assert.equal(await p2.evaluate(() => window.__drylay.G.nodes[0].traceRate ?? null), null, 'switching back to A clears traceRate');
+    },
+  },
 ];
