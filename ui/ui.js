@@ -280,10 +280,13 @@ const CASE_BASE_KEY = 'drylay.caseBase';
 function saveCaseBase() {
   try {
     if (openCase && session.baseline) {
-      sessionStorage.setItem(CASE_BASE_KEY, JSON.stringify({
+      const base = {
         slug: openCase.slug, variant: openCase.variant,
         s: session.baseline.s, script: session.baseline.script, basis: session.baseline.basis,
-      }));
+      };
+      const withGraph = session.baseline.graph ? { ...base, graph: exportScenario(session.baseline.graph) } : base;
+      try { sessionStorage.setItem(CASE_BASE_KEY, JSON.stringify(withGraph)); }
+      catch { sessionStorage.setItem(CASE_BASE_KEY, JSON.stringify(base)); }
     } else {
       sessionStorage.removeItem(CASE_BASE_KEY);
     }
@@ -303,7 +306,12 @@ function loadCaseBase(slug) {
 session = createEditorSession(initial, makeSim, { notify: (kind) => results.replayChanged(kind) });
 if (openCase) {
   const savedBase = loadCaseBase(openCase.slug);
-  if (savedBase) session.restoreBaseline(savedBase, savedBase.variant !== openCase.variant);
+  if (savedBase) {
+    if (savedBase.graph) {
+      try { savedBase.graph = openDocument(savedBase.graph); } catch { savedBase.graph = null; }
+    }
+    session.restoreBaseline(savedBase, savedBase.variant !== openCase.variant);
+  }
 } else {
   clearCaseBase();
 }
@@ -782,28 +790,40 @@ const pickABMetrics = (s) => {
   return Object.keys(out).length ? out : null;
 };
 
-let shareState = { base: null, hash: '', hasBaselineDiff: false };
+let shareState = { base: null, hash: '', hasBaselineDiff: false, ready: false, seq: 0 };
 
 function updateShareEmbed() {
-  const details = $('#share-embed'), code = $('#share-embed-code'), msg = $('#share-embed-msg');
+  const details = $('#share-embed'), code = $('#share-embed-code'), copy = $('#share-embed-copy'), msg = $('#share-embed-msg');
   if (!details || !code) return;
-  if (!shareState.base) { details.hidden = true; return; }
-  details.hidden = false;
+  const includeAB = shareState.hasBaselineDiff && $('#share-ab-toggle').checked;
+  const useCase = !!(openCase && !openCase.edited && !includeAB);
+  const available = !!(shareState.base && shareState.ready && (useCase || shareState.hash));
+  details.hidden = !available;
+  if (!available) {
+    details.open = false;
+    code.value = '';
+    if (copy) copy.disabled = true;
+    if (msg) msg.textContent = '';
+    return;
+  }
   const theme = $('#share-embed-theme').value === 'dark' ? 'dark' : 'light';
   const autorun = $('#share-embed-auto').checked;
-  const includeAB = shareState.hasBaselineDiff && $('#share-ab-toggle').checked;
-  const useCase = openCase && !openCase.edited && !includeAB;
   const src = useCase
     ? embedding.embedUrl(shareState.base, { slug: openCase.slug, variant: openCase.variant, lang: i18n.lang === 'ru' ? 'ru' : null, theme, autorun })
     : embedding.embedUrl(shareState.base, { lang: i18n.lang === 'ru' ? 'ru' : null, theme, autorun, hash: shareState.hash });
   const title = useCase ? cases.copy(openCase.slug).title : 'Drylay';
   code.value = embedding.embedSnippet(src, { title });
+  if (copy) copy.disabled = false;
   if (msg) msg.textContent = '';
 }
 
 async function refreshShareLink() {
   const field = $('#share-url'), status = $('#share-msg'), copy = $('#share-copy');
   if (!shareState.base) return;
+  const seq = ++shareState.seq;
+  shareState.hash = '';
+  shareState.ready = false;
+  updateShareEmbed();
   field.value = ''; copy.disabled = true; status.textContent = '';
   try {
     const url = new URL(shareState.base);
@@ -828,14 +848,22 @@ async function refreshShareLink() {
       payload = exportScenario(session.graph);
     }
     const hash = await share.encode(payload);
+    if (seq !== shareState.seq) return;
     shareState.hash = hash;
+    shareState.ready = true;
     url.hash = hash;
     field.value = url.href;
     if (url.href.length > 8000) status.textContent = tr('If your chat cuts off this link, send the JSON file instead.', 'Если чат обрежет ссылку, отправьте схему в JSON.');
     copy.disabled = false;
     updateShareEmbed();
     field.focus(); field.select();
-  } catch (e) { status.textContent = e.message; }
+  } catch (e) {
+    if (seq !== shareState.seq) return;
+    shareState.hash = '';
+    shareState.ready = false;
+    updateShareEmbed();
+    status.textContent = e.message;
+  }
 }
 
 async function openShareDialog({ preferAB = false } = {}) {
@@ -845,7 +873,7 @@ async function openShareDialog({ preferAB = false } = {}) {
   const base = share.linkBase(defaultCase ? new URL('../../', location.href).href : location.href, edition.offlineShareBase);
   const hasBaselineDiff = !!(session.baseline && session.baseline.graph
     && JSON.stringify(exportScenario(session.baseline.graph)) !== JSON.stringify(exportScenario(session.graph)));
-  shareState = { base, hash: '', hasBaselineDiff };
+  shareState = { base, hash: '', hasBaselineDiff, ready: false, seq: shareState.seq + 1 };
   field.value = ''; copy.disabled = true; status.textContent = '';
   field.hidden = copy.hidden = base == null; json.hidden = base != null;
   if (abRow && abToggle) {
@@ -854,12 +882,12 @@ async function openShareDialog({ preferAB = false } = {}) {
   }
   if (embedBox) {
     embedBox.open = false;
-    embedBox.hidden = base == null;
     const isDark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
     $('#share-embed-theme').value = isDark ? 'dark' : 'light';
     $('#share-embed-auto').checked = false;
     $('#share-embed-msg').textContent = '';
   }
+  updateShareEmbed();
   $('#dlg-share').showModal();
   if (base == null) {
     status.textContent = tr('This copy has no web address for links. Export the scenario as JSON and send the file: it opens in the same edition.',
