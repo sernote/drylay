@@ -179,11 +179,20 @@ ok('packed cases carry golden numbers, translated claims and stageSite writes st
   });
   assert.match(injected, /<title data-ru="Дешевле \$&lt;0\.01 — Drylay">Under \$&lt;0\.01 &amp; \$` cost — Drylay<\/title>/);
   assert.match(injected, /<link rel="canonical" href="https:\/\/drylay\.tech\/cases\/dollar-test\/">/);
+  assert.equal(baseHtml.includes('mc.yandex.ru'), false, 'offline drylay.html has no Metrika loader');
+  assert.equal(baseHtml.includes('114981788'), false, 'offline drylay.html has no Metrika counter ID');
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'drylay-site-'));
   try {
     const staged = stageSite(root, out);
     assert.equal(staged.length, 11);
+    const indexHtml = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
     const html = fs.readFileSync(path.join(out, 'cases', 'timestamp-in-prompt', 'index.html'), 'utf8');
+    for (const [label, doc] of [['index.html', indexHtml], ['case page', html]]) {
+      assert.ok(doc.includes('114981788'), `${label} carries Metrika counter ID`);
+      assert.ok(doc.includes("location.hostname !== 'drylay.tech'"), `${label} guards Metrika by drylay.tech hostname`);
+      assert.ok(doc.includes('location.origin + location.pathname + location.search'), `${label} strips #s= hash from Metrika url`);
+      assert.ok(doc.includes('reachGoal'), `${label} wires anonymous Metrika goals`);
+    }
     assert.match(html, /<meta property="og:title" content="A timestamp at the start of a prompt — Drylay">/);
     assert.match(html, /<meta property="og:url" content="https:\/\/drylay\.tech\/cases\/timestamp-in-prompt\/">/);
     assert.match(html, /<meta name="drylay-case" content="timestamp-in-prompt">/);
