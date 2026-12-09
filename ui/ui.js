@@ -12,6 +12,7 @@ const share = require('./share.js');
 const format = require('./format.js');
 const { createEditorSession } = require('./session.js');
 const { withSets } = require('../experiments/variants.js');
+const { getMetric } = require('../metrics/catalog.js');
 const { createGraphView } = require('./graph-view.js');
 const { createInspector } = require('./inspector.js');
 const { createResults } = require('./results.js');
@@ -434,7 +435,13 @@ function renderABTable(a, b, { claimMetrics = [], labelA = 'A', labelB = 'B' } =
   const rows = keys.map((k) => {
     const m = AB_META[k], va = a[k], vb = b ? b[k] : null;
     if (!b) return `<tr><th>${esc(tr(m.en, m.ru))}</th><td>${esc(m.f(va, a))}</td></tr>`;
-    return `<tr><th>${esc(tr(m.en, m.ru))}</th><td>${esc(m.f(va, a))}</td><td>${esc(vb == null ? '—' : m.f(vb, b))}</td><td>${esc(abDelta(va, vb))}</td></tr>`;
+    let cls = '';
+    const better = getMetric(k)?.better;
+    if (better && va != null && vb != null && isFinite(va) && isFinite(vb) && va !== 0) {
+      const x = (vb - va) / Math.abs(va);
+      if (Math.abs(x) >= 0.005) cls = (x < 0) === (better === 'low') ? 'good' : 'bad';
+    }
+    return `<tr><th>${esc(tr(m.en, m.ru))}</th><td>${esc(m.f(va, a))}</td><td>${esc(vb == null ? '—' : m.f(vb, b))}</td><td${cls ? ` class="${cls}"` : ''}>${esc(abDelta(va, vb))}</td></tr>`;
   }).join('');
   const head = b
     ? `<tr><th></th><th>${esc(labelA)}</th><th>${esc(labelB)}</th><th>Δ</th></tr>`
