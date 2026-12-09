@@ -42,6 +42,18 @@ npx @ser_no/drylay case run timestamp-in-prompt
 
 With a stable prefix, three rented replicas serve 69.8% of prompt tokens from cache. Put a fresh timestamp first and the cache drops to 0%. Across the same five seeds, p95 time to first token rises from **0.28 s to 2.57 s**. Both variants cost $15/hour, but peak load jumps past the 75% sizing target to 97.4%, requiring at least a fourth replica. The case uses assumed node speeds and prices. [Scenario and results](cases/timestamp-in-prompt) · [Open in the simulator](https://drylay.tech/?case=timestamp-in-prompt)
 
+## Give your agent the skill
+
+Run this once in the project where you use Claude Code, Codex or Cursor (works on Node.js 18+ without a separate installer and writes `.claude/skills/drylay/SKILL.md` and `.agents/skills/drylay/SKILL.md`):
+
+```sh
+npx @ser_no/drylay skill install
+```
+
+Ask your agent: *“What happens to p95 latency if we drop the timestamp from the prompt prefix and switch the router to `affinity`? And how many replicas do we need at twice the traffic?”*
+
+The agent edits the platform JSON, runs the dry test in the CLI and brings back before/after numbers plus a clickable A/B browser link (`share --set-b`) before you touch prod. CLI catalog: `npx @ser_no/drylay schema --json`. [Read the skill](.claude/skills/drylay/SKILL.md)
+
 ## Test a change on your platform
 
 Start from a template or your own JSON, then dry-test the change before you make it. Here every LLM replica's KV cache pool shrinks from 400,000 to 50,000 tokens:
@@ -60,7 +72,11 @@ npx @ser_no/drylay compare gateway.json --set-b "@llm.cacheK=50" --slo "ttft95<=
 SLO for B: failed — TTFT p95, s: 32.765 (requires <= 1.500); Successful, %: 83.70 (requires >= 99.50).
 ```
 
-The bill stays the same, but active requests now wait for KV room, node queues fill and one request in six is refused. To see where, open `gateway.json` in the [simulator](https://drylay.tech/) with **Export or import JSON** and run both versions.
+The bill stays the same, but active requests now wait for KV room, node queues fill and one request in six is refused. To open the same A/B comparison in the [simulator](https://drylay.tech/) and inspect where queues build up:
+
+```sh
+npx @ser_no/drylay share gateway.json --set-b "@llm.cacheK=50"
+```
 
 To size the pool instead, search for the smallest one that meets the same targets at twice the traffic:
 
@@ -76,7 +92,7 @@ Nine cases ask platform questions. Seven compare variants A and B on the same re
 | --- | --- | --- |
 | [Timestamp at the start of a prompt](cases/timestamp-in-prompt) | Cached prompt falls from 69.8% to 0.0%, TTFT p95 rises from 0.28 s to 2.57 s, cost unchanged | [Open](https://drylay.tech/?case=timestamp-in-prompt) |
 | [An agent on an external API loses prompt caching](cases/agent-api-cache) | Cached prompt drops from 87.7% to 0.9%, hourly API spend jumps from $255 to $811 (+218%), TTFT p95 rises 21.9% | [Open](https://drylay.tech/?case=agent-api-cache) |
-| [External API vs an owned GPU over a full day](cases/api-vs-gpu-day) | Local GPU cuts TTFT p95 by 69.5% (0.79 s to 0.24 s), but overnight idle leaves it 55.4% costlier ($5.00 vs $3.22/h) | [Open](https://drylay.tech/?case=api-vs-gpu-day) |
+| [External API vs an owned GPU over a full day](cases/api-vs-gpu-day) | Local GPU cuts TTFT p95 by 69.5% (0.79 s to 0.24 s), but slower decode raises end-to-end p95 by 69.0% (8.8 s to 14.8 s) and overnight idle leaves it 55.4% costlier ($5.00 vs $3.22/h) | [Open](https://drylay.tech/?case=api-vs-gpu-day) |
 | [Session affinity for an agent](cases/agent-session-affinity) | Peak pool load falls from 100.0% to 68.9% and TTFT p95 drops 79.7% while success climbs to 100% | [Open](https://drylay.tech/?case=agent-session-affinity) |
 | [An agent with too little prefix cache](cases/agent-tight-cache) | A 20,000-token KV pool cuts the cached prompt from 86.4% to 31.1%, and only 1.20% of requests succeed | [Open](https://drylay.tech/?case=agent-tight-cache) |
 | [A classifier handles 30% of requests](cases/classifier-frees-capacity) | The bill rises 9.6%; peak pool load falls from 95.7% to 56.6%, freeing headroom without adding a fourth node | [Open](https://drylay.tech/?case=classifier-frees-capacity) |
@@ -85,18 +101,6 @@ Nine cases ask platform questions. Seven compare variants A and B on the same re
 | [GLM-5 decode time at 16 concurrent requests](cases/inferencex-glm5-decode) | Measured: 30.67 ms/token predicted against 33.61 in a held-out vLLM benchmark | [Open](https://drylay.tech/?case=inferencex-glm5-decode) |
 
 Two more cases pin engine invariants: [a second replica splits prefix cache reuse](cases/replica-prefix-cache) ([open](https://drylay.tech/?case=replica-prefix-cache)) and [sampling percentiles preserves outcomes](cases/percentiles-keep-outcomes) ([open](https://drylay.tech/?case=percentiles-keep-outcomes)). [Questions, results and evidence for every case](cases)
-
-## Give your agent the skill
-
-Run this once in the project where you use Claude Code, Codex or Cursor (works on Node.js 18+ without a separate installer and writes `.claude/skills/drylay/SKILL.md` and `.agents/skills/drylay/SKILL.md`):
-
-```sh
-npx @ser_no/drylay skill install
-```
-
-Ask your agent: *“What happens to p95 latency if we drop the timestamp from the prompt prefix and switch the router to `affinity`? And how many replicas do we need at twice the traffic?”*
-
-The agent edits the platform JSON, runs the dry test in the CLI and brings back before/after numbers before you touch prod. Open the same file on the board to see which queue or cache shifted. CLI catalog: `npx @ser_no/drylay schema --json`. [Read the skill](.claude/skills/drylay/SKILL.md)
 
 ## Optional: calibrate with your own measurements
 
