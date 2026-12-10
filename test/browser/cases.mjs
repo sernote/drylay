@@ -243,7 +243,9 @@ export const checks = [
         assert.deepEqual(await menuCases(page), want, `${start} → ${next}: the menu links ask for ${next}`);
         const variant = page.locator('#insp .case-card .variants a');
         assert.equal(await variant.getAttribute('href'), `?lang=${next}&case=timestamp-in-prompt&variant=b`);
-        await navigate(page, () => variant.click());
+        await page.evaluate(() => { window.__noReload = true; });
+        await variant.click();
+        assert.equal(await page.evaluate(() => window.__noReload), true, 'variant B switches in-place without reloading the page');
         assert.deepEqual([await lang(page), await page.evaluate(() => location.search)], [next, `?lang=${next}&case=timestamp-in-prompt&variant=b`], 'variant B opens in the new language');
         await page.locator('#menu summary').click();
         await navigate(page, () => page.locator('#case-menu a[data-case="percentiles-keep-outcomes"]').click());
@@ -413,8 +415,10 @@ export const checks = [
       await page.locator('#insp [data-ab="save"]').click();
       const baseCol = () => page.locator('#st-ab tbody tr').evaluateAll((trs) => trs.map((tr) => tr.children[1].textContent));
       const savedBase = await baseCol();
-      // Navigate via the real variant B link.
-      await navigate(page, () => page.locator('#insp .case-card .variants a').click());
+      // Switch via the real variant B link (in-place, no page reload).
+      await page.evaluate(() => { window.__noReload = true; });
+      await page.locator('#insp .case-card .variants a').click();
+      assert.equal(await page.evaluate(() => window.__noReload), true, 'A→B switch happens without reloading');
       assert.equal(await page.evaluate(() => new URL(location.href).searchParams.get('variant')), 'b');
       assert.deepEqual(await baseCol(), savedBase, 'baseline column survives A→B navigation');
       const staleCells = await page.locator('#st-ab tbody tr').evaluateAll((trs) => trs.map((tr) => [tr.children[2].textContent, tr.children[3].textContent]));
@@ -635,7 +639,7 @@ export const checks = [
       const { page: pCross } = await open({ hash: '?case=timestamp-in-prompt' });
       await pCross.evaluate(() => { for (let i = 0; i < 300; i++) window.__drylay.sim.step(0.01); window.__drylay.select({ kind: 'stand' }); });
       await pCross.locator('#insp [data-ab="save"]').click();
-      await navigate(pCross, () => pCross.locator('#insp .case-card .variants a').click());
+      await pCross.locator('#insp .case-card .variants a').click();
       await pCross.evaluate(() => window.__drylay.select({ kind: 'stand' }));
       assert.equal(await pCross.locator('#insp [data-ab="share"]').isVisible(), true, 'Share A/B is available after A->B case switch');
       await pCross.locator('#insp [data-ab="share"]').click();
@@ -655,6 +659,37 @@ export const checks = [
       assert.equal(await pBig.locator('#share-embed').isHidden(), true, 'embed is hidden when share.encode fails');
       assert.equal(await pBig.locator('#share-embed-code').inputValue(), '', 'embed code is cleared on failure');
       assert.equal(await pBig.locator('#share-embed-copy').isDisabled(), true, 'embed copy button is disabled on failure');
+    },
+  },
+  {
+    name: 'switching case A/B variants happens in-place without reload, keeps live run and speed, and supports Back/Forward and reload',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=timestamp-in-prompt&lang=en' });
+      await page.evaluate(() => { window.__noReload = true; });
+      await page.locator('[data-sp="16"]').click();
+      await page.locator('#run').click();
+      await page.waitForFunction(() => window.__drylay.sim.t > 2, null, { timeout: 15000 });
+      // Click Variant B while running at 16×: stays on same document, keeps running at 16×, runs variant B bust event.
+      await page.locator('#insp .case-card .variants a').click();
+      assert.equal(await page.evaluate(() => window.__noReload), true, 'A→B did not reload');
+      assert.equal(await page.evaluate(() => new URL(location.href).searchParams.get('variant')), 'b');
+      assert.equal(await page.locator('[data-sp="16"]').getAttribute('aria-pressed'), 'true', '16× speed preserved');
+      assert.equal(await page.locator('#run').getAttribute('aria-pressed'), 'true', 'live run continues on variant B');
+      await page.waitForFunction(() => window.__drylay.sim.t > 1 && window.__drylay.sim.R('n1').bust === true, null, { timeout: 15000 });
+      // Browser Back returns to Variant A without reload; Forward returns to Variant B without reload.
+      await page.evaluate(() => window.__drylay.setRunning(false));
+      await page.goBack();
+      await page.waitForFunction(() => !new URL(location.href).searchParams.has('variant'));
+      assert.equal(await page.evaluate(() => window.__noReload), true, 'Back switched to A without reload');
+      assert.equal(await page.locator('#insp .case-card .variants [aria-current]').textContent().then((t) => t.startsWith('A:')), true);
+      await page.goForward();
+      await page.waitForFunction(() => new URL(location.href).searchParams.get('variant') === 'b');
+      assert.equal(await page.evaluate(() => window.__noReload), true, 'Forward switched to B without reload');
+      assert.equal(await page.locator('#insp .case-card .variants [aria-current]').textContent().then((t) => t.startsWith('B:')), true);
+      // Reloading after in-place switch loads Variant B directly.
+      await navigate(page, () => page.reload());
+      assert.equal(await page.evaluate(() => new URL(location.href).searchParams.get('variant')), 'b');
+      assert.equal(await page.locator('#insp .case-card .variants [aria-current]').textContent().then((t) => t.startsWith('B:')), true);
     },
   },
 ];
