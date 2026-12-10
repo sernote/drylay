@@ -303,18 +303,17 @@ function loadCaseBase(slug) {
   } catch { /* Storage is optional. */ }
   return null;
 }
-session = createEditorSession(initial, makeSim, { notify: (kind) => results.replayChanged(kind) });
-if (openCase) {
-  const savedBase = loadCaseBase(openCase.slug);
-  if (savedBase) {
-    if (savedBase.graph) {
-      try { savedBase.graph = openDocument(savedBase.graph); } catch { savedBase.graph = null; }
-    }
-    session.restoreBaseline(savedBase, savedBase.variant !== openCase.variant);
+function restoreCaseBase(slug, variant) {
+  const savedBase = loadCaseBase(slug);
+  if (!savedBase) return;
+  if (savedBase.graph) {
+    try { savedBase.graph = openDocument(savedBase.graph); } catch { savedBase.graph = null; }
   }
-} else {
-  clearCaseBase();
+  session.restoreBaseline(savedBase, savedBase.variant !== variant);
 }
+session = createEditorSession(initial, makeSim, { notify: (kind) => results.replayChanged(kind) });
+if (openCase) restoreCaseBase(openCase.slug, openCase.variant);
+else clearCaseBase();
 let sel = null;                 // {kind:'node'|'edge', id} или {kind:'stand'}
 let speed = embedOpts.speed;
 const selected = () => sel;
@@ -539,7 +538,9 @@ function caseCard() {
   const c = cases.copy(openCase.slug), { duration, warmup, seeds } = c.run;
   const variants = Object.entries(c.variants).map(([id, label]) => {
     const text = esc(id.toUpperCase() + ': ' + label);
-    return id === openCase.variant && !openCase.edited ? `<span aria-current="true">${text}</span>` : `<a href="${esc(caseHref(openCase.slug, id))}">${text}</a>`;
+    return id === openCase.variant && !openCase.edited
+      ? `<span aria-current="true">${text}</span>`
+      : `<a href="${esc(caseHref(openCase.slug, id))}" data-case-variant="${esc(id)}">${text}</a>`;
   }).join('');
   const span = warmup ? message('{0} s after a {1} s warmup', '{0} с после прогрева {1} с', format.num(duration), format.num(warmup)) : message('{0} s', '{0} с', format.num(duration));
   const runs = seeds === 1 ? tr('1 seed', 'сидов: 1') : message('{0} seeds', 'сидов: {0}', seeds);
@@ -572,7 +573,46 @@ function setRunning(v) {
   if (v && !session.graph.nodes.some((n) => kindOf(n.type) === 'source')) toast(tr('Add a Client node to generate traffic.', 'На схеме нет клиента, поэтому запросов не будет. Добавьте узел «Клиент».'));
   renderLive(true);
 }
+function switchCaseVariant(nextVariant, { pushHistory = true, draft = null, edited = false } = {}) {
+  if (!openCase) return false;
+  let nextDoc;
+  if (draft) {
+    nextDoc = openDocument(draft);
+  } else {
+    const doc = cases.document(openCase.slug, nextVariant);
+    if (!doc) return false;
+    nextDoc = openDocument(doc);
+  }
+  if (!nextDoc.cfg) nextDoc.cfg = { thr: 75 };
+  if (pushHistory && saveT) persistDraft();
+  const wasRunning = session.running;
+  const keepStand = sel && sel.kind === 'stand';
+  const left = { slug: openCase.slug, variant: openCase.variant };
+  openCase = { slug: openCase.slug, variant: nextVariant, edited: !!edited };
+  caseText = null;
+  setRunning(false);
+  session.replaceGraph(nextDoc, { before: left, after: { slug: openCase.slug, variant: nextVariant } });
+  restoreCaseBase(openCase.slug, openCase.variant);
+  sel = keepStand ? { kind: 'stand' } : null;
+  diagram.setLink(null); diagram.forgetLink();
+  renderCaseMenu();
+  diagram.renderNodes(); diagram.renderEdges(); diagram.markSel(); inspector.render(); diagram.fit();
+  if (keepStand && narrow()) diagram.fitAboveDrawer();
+  if (pushHistory) {
+    const nextUrl = new URL(caseHref(openCase.slug, nextVariant), location.href).href;
+    try { history.pushState({ drylayCase: { ...openCase } }, '', nextUrl); } catch { /* opaque-origin iframe: keep in-place switch */ }
+  }
+  renderHistoryButtons(); renderRunButton(); renderRunHint(); renderLive(true);
+  if (wasRunning) setRunning(true);
+  return true;
+}
 $('#insp').addEventListener('click', (ev) => {
+  const varLink = ev.target.closest('a[data-case-variant]');
+  if (varLink && openCase && ev.button === 0 && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey) {
+    ev.preventDefault();
+    if (!switchCaseVariant(varLink.dataset.caseVariant, { pushHistory: true })) location.href = varLink.href;
+    return;
+  }
   const abBtn = ev.target.closest('[data-shared-ab]');
   if (abBtn && sharedAB) {
     try {
@@ -924,6 +964,23 @@ $('#share-copy').addEventListener('click', async () => {
 });
 $('#share-json').addEventListener('click', () => { $('#dlg-share').close(); openJSON(); });
 window.addEventListener('hashchange', () => { clearTimeout(saveT); saveT = 0; location.reload(); });
+window.addEventListener('popstate', () => {
+  clearTimeout(saveT); saveT = 0;
+  const q = new URL(location.href).searchParams;
+  const slug = q.has('case') ? q.get('case') : (defaultCase && !location.hash.startsWith('#s=') ? defaultCase : null);
+  const variant = q.get('variant') || 'a';
+  if (openCase && slug === openCase.slug && !location.hash.startsWith('#s=')) {
+    const st = history.state;
+    if (st?.drylaySharedDraft && st?.drylayCase?.slug === slug) {
+      try {
+        if (switchCaseVariant(st.drylayCase.variant || variant, { pushHistory: false, draft: st.drylaySharedDraft, edited: !!st.drylayCase.edited })) return;
+      } catch { /* fall back to reload */ }
+    } else if (switchCaseVariant(variant, { pushHistory: false })) {
+      return;
+    }
+  }
+  location.reload();
+});
 
 /* ---------- запуск ---------- */
 renderCaseMenu(); renderHistoryButtons(); renderRunHint();
