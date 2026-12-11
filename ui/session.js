@@ -159,9 +159,10 @@ function createEditorSession(graph, makeSim, options = {}) {
     cancelReplay,
     // Import, a template or a case: a new run, paused, without the old baseline or job. One undo step, returned.
     // origins: {before, after}, what the page says about the diagram on each side, returned by the undo and the redo.
-    replaceGraph(next, origins) {
+    replaceGraph(next, origins, { recordHistory = true } = {}) {
       const before = snapshot(graph);
       install(next);
+      if (!recordHistory) return null;
       lastStep = steps.record(before, snapshot(graph), { replace: true });
       if (origins) lastStep.origins = origins;
       return lastStep;

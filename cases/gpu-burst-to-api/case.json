@@ -1,0 +1,92 @@
+{
+ "title": "GPU burst to external API",
+ "question": "Wait for GPU queue failure, or spill to an external API as soon as GPU slots fill?",
+ "answer": "Both policies keep 100% of requests succeeding by falling back to an unthrottled external API, but spilling early when GPU slots fill cuts p95 TTFT by ~5.7× (−82%) for ~12% more spend. Note that burst triggers on instantaneous slot/KV saturation, so a few requests can spill even outside the spike.",
+ "scenario": "scenario.json",
+ "run": {
+  "duration": 120,
+  "warmup": 0,
+  "seed": 7,
+  "seeds": 5
+ },
+ "variants": {
+  "a": {
+   "label": "wait for GPU failure (standby)"
+  },
+  "b": {
+   "label": "spill when slots fill (burst)",
+   "set": [
+    "@router.strategy=least"
+   ]
+  }
+ },
+ "claims": [
+  {
+   "metric": "ttft95",
+   "on": "b",
+   "max": 1,
+   "text": "Early burst keeps p95 TTFT under 1 s during the 3× spike"
+  },
+  {
+   "metric": "ttft95",
+   "on": "a",
+   "min": 2,
+   "text": "Waiting for queue_full failover lets p95 TTFT climb past 2 s"
+  },
+  {
+   "metric": "okShare",
+   "on": "b",
+   "min": 0.99,
+   "text": "Burst keeps success rate above 99%"
+  }
+ ],
+ "translations": {
+  "ru": {
+   "GPU burst to external API": "Перелив пика со своего GPU во внешний API",
+   "Wait for GPU queue failure, or spill to an external API as soon as GPU slots fill?": "Ждать отказа очереди GPU или переливать запросы во внешний API сразу, как заняты слоты?",
+   "Both policies keep 100% of requests succeeding by falling back to an unthrottled external API, but spilling early when GPU slots fill cuts p95 TTFT by ~5.7× (−82%) for ~12% more spend. Note that burst triggers on instantaneous slot/KV saturation, so a few requests can spill even outside the spike.": "Обе политики удерживают 100 % успешных запросов за счёт внешнего API без лимита, но ранний перелив при занятых слотах GPU снижает TTFT p95 в ~5,7 раза (−82 %) за +12 % к расходу. Перелив срабатывает на мгновенное заполнение слотов/KV, поэтому единичные запросы могут уходить в API и вне пика.",
+   "wait for GPU failure (standby)": "ждать отказа GPU (standby)",
+   "spill when slots fill (burst)": "перелив при занятых слотах (burst)",
+   "Early burst keeps p95 TTFT under 1 s during the 3× spike": "Ранний перелив удерживает TTFT p95 ниже 1 с во время всплеска ×3",
+   "Waiting for queue_full failover lets p95 TTFT climb past 2 s": "Ожидание отказа очереди (failover) разгоняет TTFT p95 выше 2 с",
+   "Burst keeps success rate above 99%": "Перелив удерживает долю успешных выше 99 %"
+  }
+ },
+ "golden": {
+  "tolerance": 0.1,
+  "recorded": "2026-12-11",
+  "a": {
+   "arr": 322.2,
+   "okShare": 1,
+   "ttft50": 0.170732,
+   "ttft95": 2.57671,
+   "e2e95": 18.89,
+   "tpot50": 25.5869,
+   "tpot95": 32.4124,
+   "perHour": 17.2675,
+   "perReq": 0.0018517,
+   "util": 0.587435,
+   "peak": 0.774964,
+   "need": 1.8,
+   "hit": 0.582041,
+   "tokPerSec": 794.112,
+   "needAtLeast": true
+  },
+  "b": {
+   "arr": 322.2,
+   "okShare": 1,
+   "ttft50": 0.128309,
+   "ttft95": 0.45401,
+   "e2e95": 17.306,
+   "tpot50": 25.1259,
+   "tpot95": 31.6638,
+   "perHour": 19.2841,
+   "perReq": 0.00206991,
+   "util": 0.558854,
+   "peak": 0.71906,
+   "need": 1,
+   "hit": 0.583232,
+   "tokPerSec": 794.112
+  }
+ }
+}

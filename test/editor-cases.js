@@ -23,7 +23,7 @@ const catalog = createCaseCatalog(records);
 const caseFile = (slug) => JSON.parse(fs.readFileSync(path.join(root, 'cases', slug, 'case.json'), 'utf8'));
 
 ok('every bundled case directory is in the catalog, in directory order', () => {
-  assert.equal(slugs.length, 11);
+  assert.equal(slugs.length, 12);
   assert.deepEqual(records.map((r) => r.slug), slugs);
   assert.deepEqual(catalog.list().map((c) => c.slug), slugs);
 });
@@ -159,7 +159,13 @@ ok('a case scenario’s evidence note speaks the language of the page; any other
 });
 
 ok('packed cases carry golden numbers, translated claims and stageSite writes static OG pages', () => {
-  const { casePage, stageSite } = require('../scripts/stage-site.js');
+  const { casePage, stageSite, GALLERY_METRICS } = require('../scripts/stage-site.js');
+  for (const slug of slugs) {
+    const c = caseFile(slug);
+    for (const cl of c.claims || []) {
+      assert.ok(GALLERY_METRICS[cl.metric], `${slug}: claim metric "${cl.metric}" is in GALLERY_METRICS`);
+    }
+  }
   for (const lang of ['en', 'ru']) {
     i18n.set(lang);
     const copy = catalog.copy('timestamp-in-prompt');
@@ -184,7 +190,7 @@ ok('packed cases carry golden numbers, translated claims and stageSite writes st
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'drylay-site-'));
   try {
     const staged = stageSite(root, out);
-    assert.equal(staged.length, 11);
+    assert.equal(staged.length, 12);
     const indexHtml = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
     const galleryHtml = fs.readFileSync(path.join(out, 'cases', 'index.html'), 'utf8');
     const html = fs.readFileSync(path.join(out, 'cases', 'timestamp-in-prompt', 'index.html'), 'utf8');
@@ -195,6 +201,7 @@ ok('packed cases carry golden numbers, translated claims and stageSite writes st
       assert.ok(doc.includes('reachGoal'), `${label} wires anonymous Metrika goals`);
     }
     for (const slug of slugs) assert.ok(galleryHtml.includes(slug), `cases gallery lists ${slug}`);
+    assert.ok(galleryHtml.includes('TPOT p50'), 'cases gallery renders TPOT p50 for inferencex-glm5-decode');
     assert.ok(galleryHtml.includes('id="g-filters"') && galleryHtml.includes('id="g-embed-dlg"'), 'cases gallery has category filters and embed dialog');
     assert.match(html, /<meta property="og:title" content="A timestamp at the start of a prompt — Drylay">/);
     assert.match(html, /<meta property="og:url" content="https:\/\/drylay\.tech\/cases\/timestamp-in-prompt\/">/);

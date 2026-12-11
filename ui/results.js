@@ -31,8 +31,10 @@ function createResults(ctx) {
   function renderStand() {
     const G = session.graph;
     const scope = G.basis === 'validated' && G.basisNote ? `<p class="note basis-scope">${esc(ctx.basisNote())}</p>` : '';
-    $('#insp').innerHTML = `<h2>${tr('Run summary', 'Стенд')}<button class="x" data-act="close" aria-label="${tr('Close', 'Закрыть')}">×</button></h2>${ctx.caseCard()}${scope}
-    <h3>${tr('Run cost', 'Деньги за прогон')}</h3><dl class="kv" id="st-money"></dl><p class="note" id="st-perreq"></p><p class="note" id="st-even"></p>
+    const cr = ctx.caseRun ? ctx.caseRun() : null;
+    const caseAction = cr ? `<div class="row case-run"><button class="btn primary" data-fast="${cr.duration}">${esc(message('Run {0} · {1} s', 'Прогнать {0} · {1} с', cr.variant.toUpperCase(), num(cr.duration)))}</button><span class="note">${tr('1 run, seed 7', 'Один прогон, seed 7')}</span></div>` : '';
+    $('#insp').innerHTML = `<h2>${tr('Run summary', 'Стенд')}<button class="x" data-act="close" aria-label="${tr('Close', 'Закрыть')}">×</button></h2>${ctx.caseCard()}${caseAction}${scope}
+    <h3>${tr('My run · Cost', 'Мой прогон · Деньги')}</h3><dl class="kv" id="st-money"></dl><p class="note" id="st-perreq"></p><p class="note" id="st-even"></p>
     <h3>${tr('LLM capacity', 'Мощность LLM')}</h3><dl class="kv" id="st-cap"></dl><dl class="kv" id="st-tpot"></dl><p class="note" id="st-need"></p>
     <div class="fields"><label class="fld numf"><span>${tr('Target peak utilization, %', 'Порог закупки, % загрузки в пике')}</span><input type="number" inputmode="decimal" id="cfg-thr" min="10" max="100" value="${session.graph.cfg.thr}"></label></div>
     <div id="st-batch"></div>
@@ -57,8 +59,12 @@ function createResults(ctx) {
     const kv = (rows) => rows.map((x) => `<dt>${x[0]}</dt><dd>${x[1]}</dd>`).join('');
     const idle = `<div class="idle">${tr('Click Run or fast-forward to see results.', 'Нажмите «Пуск» или запустите быстрый прогон.')}</div>`;
     const warming = started && session.running && s.T < 25 && s.ok < 20;
+    const apiNodes = G.nodes.filter((n) => n.type === 'api');
+    const apiCalls = apiNodes.reduce((a, n) => a + (session.reading(n.id)?.received || 0), 0);
+    const apiCost = apiNodes.reduce((a, n) => a + (session.reading(n.id)?.cost || 0), 0);
     setHTML($('#st-money'), !started ? idle : kv([[message('Spent in {0}', 'Потрачено за {0}', clock(s.T)), usd(s.cost)], [tr('Per hour', 'В час'), usd(s.perHour)], [tr('Per year at this load', 'В год при такой нагрузке'), warming ? '—' : usd(s.perYear)],
       [tr('Per successful request', 'За успешный запрос'), warming ? '—' : usd(s.perReq)], [tr('Per million output tokens', 'За млн токенов ответа'), warming ? '—' : usd(s.perMTok)],
+      ...(apiNodes.length ? [[tr('External API calls', 'Вызовов внешнего API'), num(apiCalls)], [tr('External API spend', 'Расход на внешний API'), usd(apiCost)]] : []),
       ...(s.nOwn ? [[tr('Idle time on owned GPUs', 'Своё железо простаивает'), num(s.ownIdleDay) + tr(' GPU-hours/day', ' GPU-ч в сутки')]] : [])]));
     setHTML($('#st-perreq'), !started ? '' : warming
       ? tr('Warming up… Unit costs appear once enough requests finish or 25 s elapse.', 'Мало данных: цена запроса появится после 20 завершений или 25 с.')
@@ -69,7 +75,8 @@ function createResults(ctx) {
     let breakEven = '';
     const ev = s.even;
     if (started && ev) {
-      const api = message('“{0}”', '«{0}»', esc(ev.apiName));
+      const apiLabel = ctx.displayName ? ctx.displayName(ev.apiName) : ev.apiName;
+      const api = message('“{0}”', '«{0}»', esc(apiLabel));
       const estimate = ev.u <= 1
         ? message(
           'Across the pool, self-hosted LLM nodes cost less than {0} above {1} utilization.',
@@ -144,7 +151,8 @@ function createResults(ctx) {
       : `<h3>${tr('By client', 'По клиентам')}</h3><table class="ab clients"><thead><tr><th>${tr('Client', 'Клиент')}</th><th>${tr('OK', 'Усп.')}</th><th>TTFT</th><th>E2E</th><th>${tr('$/task', '$/зад.')}</th></tr></thead><tbody>`
         + sources.map((n) => {
           const c = s.bySource[n.id] || {};
-          return `<tr><th title="${esc(n.name)}">${esc(n.name)}</th><td>${metricPct('okShare', c.okShare)}</td><td>${secs(c.ttft95)}</td><td>${secs(c.e2e95)}</td><td>${warming ? '—' : usd(c.perReq)}</td></tr>`;
+          const label = ctx.displayName ? ctx.displayName(n.name) : n.name;
+          return `<tr><th title="${esc(label)}">${esc(label)}</th><td>${metricPct('okShare', c.okShare)}</td><td>${secs(c.ttft95)}</td><td>${secs(c.e2e95)}</td><td>${warming ? '—' : usd(c.perReq)}</td></tr>`;
         }).join('')
         + `</tbody></table><p class="note">${tr('p95 latencies in seconds; batch clients show —.', 'Задержки p95 в секундах; у пакетных клиентов — прочерк.')}</p>`);
     renderAB(s);
@@ -248,6 +256,9 @@ function createResults(ctx) {
     }
     chunks = 0;
     ctx.renderChaos(); ctx.renderLive(true);
+    if (kind === 'done' && typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('drylay:run-complete'));
+    }
   }
 
   const insp = $('#insp');
@@ -274,7 +285,8 @@ function createResults(ctx) {
     x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
     // The last `span` seconds of the run. A shorter run fills the width with what it has (at least 10 s), so the line
     // spans the chart from its first samples instead of a sliver at the left.
-    const day = sim.dayMode(), span = day ? DAY : 180, t1 = Math.max(10, sim.t), t0 = Math.max(0, t1 - span), shown = t1 - t0, X = (t) => (t - t0) / shown * w;
+    const day = sim.dayMode(), fastSpan = !day && !session.fast.busy && session.fast.target > 180 && session.fast.target <= 600 ? session.fast.target : 180;
+    const span = day ? DAY : fastSpan, t1 = Math.max(10, sim.t), t0 = Math.max(0, t1 - span), shown = t1 - t0, X = (t) => (t - t0) / shown * w;
     const H = sim.hist.filter((p) => p.t >= t0); let max = 0, maxR = 0; for (const p of H) { if (p.ttft95 > max) max = p.ttft95; if (p.rps > maxR) maxR = p.rps; }
     const top = max <= 0 ? 1 : [0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300].find((v) => v >= max * 1.15) || max * 1.2;
     const y0 = 20, Y = (v) => h - 3 - (v / top) * (h - y0 - 3), bw = Math.max(1, w / shown);
@@ -311,8 +323,14 @@ function createResults(ctx) {
     const run = sim.summary(G.cfg.thr, false);
     setText($('#k-cost'), started ? usd(run.perReq) : '—');
     setText($('#k-util'), started ? metricPct('util', run.util) : '—');
-    const errs = Object.entries(s.errs).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${errorLabel(k)}: ${num(v)}`).join(', ');
-    setText($('#k-err'), started ? (errs || tr('none', 'нет')) : '—'); $('#k-err').parentNode.classList.toggle('bad', !!errs);
+    const errEntries = Object.entries(s.errs).sort((a, b) => b[1] - a[1]);
+    const fullErrs = errEntries.map(([k, v]) => `${errorLabel(k)}: ${num(v)}`).join(', ');
+    const shortErrs = errEntries.length ? `${errorLabel(errEntries[0][0])}: ${num(errEntries[0][1])}${errEntries.length > 1 ? ` +${errEntries.length - 1}` : ''}` : '';
+    const errEl = $('#k-err');
+    setText(errEl, started ? (shortErrs || tr('none', 'нет')) : '—');
+    errEl.parentNode.classList.toggle('bad', !!shortErrs);
+    errEl.parentNode.title = fullErrs || tr('Errors in the last 10 s', 'Ошибки за последние 10 с');
+    errEl.parentNode.dataset.fullErrs = fullErrs;
     drawChart(s);
     renderStandLive(force === true);
   }

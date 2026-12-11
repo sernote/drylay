@@ -45,14 +45,23 @@ function metrikaSnippet() {
     if (caseSlug) p.case = caseSlug;
     goal('open_source', p);
   });
+  var caseEdited = false;
+  window.addEventListener('drylay:run-complete', function() { goal('case_run_complete'); });
   document.addEventListener('click', function(e) {
     var t = e.target && e.target.closest ? e.target : null;
     if (!t) return;
     var el;
-    if ((el = t.closest('#run, [data-fast]'))) { goal('sim_run', { mode: el.id === 'run' ? 'live' : 'fast' }); return; }
-    if (t.closest('.case-card .variants a, [data-shared-ab], #cases-pop a, #case-menu a')) { goal('case_switch'); return; }
-    if (t.closest('#pal [data-type], [data-chaos]')) { goal('interact'); return; }
+    if ((el = t.closest('#run'))) { if (el.getAttribute('aria-pressed') === 'false') goal('sim_run', { mode: 'live' }); return; }
+    if (t.closest('[data-fast]')) { goal('sim_run', { mode: 'fast' }); return; }
+    if (t.closest('[data-case-variant], [data-shared-ab]')) { goal('case_variant_switch'); return; }
+    if (t.closest('.case-card .variants a, #cases-pop a, #case-menu a')) { goal('case_switch'); return; }
+    if (t.closest('#pal [data-type], [data-chaos]')) {
+      goal('interact');
+      if (!caseEdited && document.querySelector('#insp .case-card')) { caseEdited = true; goal('case_edit'); }
+      return;
+    }
     if (t.closest('button[data-copy-cmd]')) { goal('copy_cli'); return; }
+    if (t.closest('#share-copy, #share-embed-copy')) { goal('share_copy_success'); return; }
     if (t.closest('#share, [data-dlg="json"]')) { goal('share_open'); return; }
   }, true);
 })();
@@ -109,12 +118,16 @@ const GALLERY_METRICS = {
   ttft50: { en: 'TTFT p50', ru: 'TTFT p50', f: (v, ru) => (v < 1 ? v.toFixed(2) : v.toFixed(1)) + (ru ? ' с' : ' s') },
   e2e95: { en: 'End-to-end p95', ru: 'Полное время p95', f: (v, ru) => (v < 10 ? v.toFixed(2) : v.toFixed(1)) + (ru ? ' с' : ' s') },
   tpot95: { en: 'TPOT p95', ru: 'TPOT p95', f: (v, ru) => v.toFixed(1) + (ru ? ' мс' : ' ms') },
+  tpot50: { en: 'TPOT p50', ru: 'TPOT p50', f: (v, ru) => v.toFixed(1) + (ru ? ' мс' : ' ms') },
   hit: { en: 'Prompt from cache', ru: 'Промпт из кэша', f: (v) => `${(v * 100).toFixed(1)}%` },
   perHour: { en: '$ per hour', ru: '$ в час', f: (v) => `$${v < 10 ? v.toFixed(2) : v.toFixed(1)}` },
   perReq: { en: '$ per request', ru: '$ за запрос', f: (v) => `$${v < 0.01 ? v.toFixed(4) : v.toFixed(3)}` },
   peak: { en: 'Peak pool load', ru: 'Пик загрузки', f: (v) => `${(v * 100).toFixed(1)}%` },
+  util: { en: 'Pool utilization', ru: 'Загрузка пула', f: (v) => `${(v * 100).toFixed(1)}%` },
   okShare: { en: 'Successful', ru: 'Успешных', f: (v) => `${(v * 100).toFixed(1)}%` },
   need: { en: 'Nodes needed', ru: 'Нужно нод', f: (v, _ru, side) => (side && side.needAtLeast ? '≥ ' : '') + (v % 1 ? v.toFixed(1) : String(v)) },
+  tokPerSec: { en: 'Output tok/s', ru: 'Выход ток/с', f: (v) => String(Math.round(v)) },
+  arr: { en: 'Requests', ru: 'Запросов', f: (v) => String(Math.round(v)) },
 };
 
 function deltaInfo(k, va, vb) {
@@ -168,7 +181,7 @@ function casesGalleryPage(records, siteBase = 'https://drylay.tech/') { // renam
   const base = siteBase.replace(/\/+$/, '') + '/';
   const url = `${base}cases/`;
   const title = 'LLM Platform Cases — Drylay';
-  const desc = '11 interactive AI-platform failure and sizing cases: prompt prefix caching, multi-step agents, API vs GPU, retry storms and KV limits. Run in browser or CLI.';
+  const desc = `${records.length} interactive AI-platform failure and sizing cases: prompt prefix caching, multi-step agents, API vs GPU, retry storms and KV limits. Run in browser or CLI.`;
   const items = records.map(galleryCardData);
   const safeJson = JSON.stringify({ base, cats: GALLERY_CATS, items }).replace(/[</]/g, (c) => (c === '<' ? '\\u003c' : '\\/'));
   const cardsHtml = items.map((c) => {
@@ -485,4 +498,4 @@ if (require.main === module) {
   console.log(`Staged ${out} with index.html, cases gallery and ${slugs.length} case pages.`);
 }
 
-module.exports = { casePage, caseTags, casesGalleryPage, stageSite };
+module.exports = { casePage, caseTags, casesGalleryPage, stageSite, GALLERY_METRICS };

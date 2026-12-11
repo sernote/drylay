@@ -78,7 +78,7 @@ export const checks = [
         if (lang === 'ru') await page.locator('#language').click();
         await page.locator('#menu summary').click();
         const want = inLang(lang, () => catalog.list());
-        assert.equal(want.length, 11);
+        assert.equal(want.length, 12);
         assert.deepEqual(await menuCases(page), want.map((c) => ({ slug: c.slug, text: c.title, href: `?case=${c.slug}` })));
         assert.equal(await page.locator('#case-menu a').first().isVisible(), true);
         await page.locator('#menu summary').click();
@@ -410,7 +410,7 @@ export const checks = [
     name: 'saving a baseline on variant A preserves it across the A→B switch, replays variant B events and clears on another case',
     async run({ open }) {
       const { page } = await open({ hash: '?case=timestamp-in-prompt' });
-      await page.locator('#insp [data-fast="600"]').click();
+      await page.locator('#insp [data-fast="600"]').first().click();
       await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
       await page.locator('#insp [data-ab="save"]').click();
       const baseCol = () => page.locator('#st-ab tbody tr').evaluateAll((trs) => trs.map((tr) => tr.children[1].textContent));
@@ -442,7 +442,7 @@ export const checks = [
       assert.equal(await page.locator('#cases-menu summary').isVisible(), true);
       assert.equal(await page.locator('#cases-menu summary').textContent(), 'Cases');
       await page.locator('#cases-menu summary').click();
-      assert.equal(await page.locator('#cases-pop a').count(), 11);
+      assert.equal(await page.locator('#cases-pop a').count(), 12);
       assert.equal(await page.locator('#cases-pop a').first().isVisible(), true);
       await page.locator('#menu summary').click();
       assert.deepEqual(await page.evaluate(() => [document.querySelector('#cases-menu').open, document.querySelector('#menu').open]), [false, true], 'opening Scenario closes Cases');
@@ -593,12 +593,12 @@ export const checks = [
   {
     name: 'Share dialog builds an A/B link from a saved baseline and an embed iframe snippet for cases and custom diagrams',
     async run({ open }) {
-      // 1. Bundled case embed snippet uses short ?case=...&embed=1 URL and updates live with theme & autorun.
+      // 1. Unmodified bundled case shares canonical /cases/<slug>/ URL and embed snippet uses short ?case=...&embed=1.
       const { page: pCase } = await open({ hash: '?case=timestamp-in-prompt' });
       await pCase.locator('#menu summary').click();
       await pCase.locator('#share').click();
       await pCase.locator('#dlg-share').waitFor({ state: 'visible' });
-      await pCase.waitForFunction(() => document.querySelector('#share-url').value.includes('#s='));
+      await pCase.waitForFunction(() => document.querySelector('#share-url').value.includes('/cases/timestamp-in-prompt/'));
       await pCase.locator('#share-embed summary').click();
       const initialCode = await pCase.locator('#share-embed-code').inputValue();
       assert.match(initialCode, /<iframe src="[^"]*\?case=timestamp-in-prompt&amp;embed=1&amp;theme=(light|dark)"/);
@@ -690,6 +690,20 @@ export const checks = [
       await navigate(page, () => page.reload());
       assert.equal(await page.evaluate(() => new URL(location.href).searchParams.get('variant')), 'b');
       assert.equal(await page.locator('#insp .case-card .variants [aria-current]').textContent().then((t) => t.startsWith('B:')), true);
+
+      // Ctrl+Z after A→B syncs ?variant= URL back to A.
+      await page.locator('#insp .case-card .variants a').click();
+      assert.equal(await page.evaluate(() => new URL(location.href).searchParams.has('variant')), false);
+      await page.keyboard.press('Control+z');
+      assert.equal(await page.evaluate(() => new URL(location.href).searchParams.get('variant')), 'b', 'Ctrl+Z restores ?variant=b in URL');
+
+      // gpu-burst-to-api fast-forward shows External API calls & spend, and A→B carries fast-forward over.
+      const { page: pBurst } = await open({ hash: '?case=gpu-burst-to-api&lang=en' });
+      await pBurst.evaluate(() => window.__drylay.select({ kind: 'stand' }));
+      await pBurst.locator('#insp [data-fast="120"]').click();
+      await pBurst.waitForFunction(() => /External API spend/.test(document.querySelector('#insp')?.textContent || ''), null, { timeout: 15000 });
+      await pBurst.locator('#insp .case-card .variants a').click();
+      assert.equal(await pBurst.evaluate(() => Math.round(window.__drylay.sim.t)), 120, 'A→B carries completed 120s fast-forward over to variant B');
     },
   },
 ];
