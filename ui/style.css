@@ -98,15 +98,17 @@ button { cursor: pointer; }
 .menu .pop .cases a[aria-current] { font-weight: 600; box-shadow: inset 3px 0 0 var(--flow); }
 .menu .pop hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; width: 100%; }
 /* Undo and Redo in the menu stand in for the header buttons where the header has no room for them. */
-.menu .pop .hist-m { display: none; }
+.menu .pop .hist-m, .menu .pop .mob-only { display: none; }
+.menu .pop a.mob-only { color: inherit; text-decoration: none; padding: 8px; border-radius: 4px; }
+.menu .pop a.mob-only:hover { background: var(--paper); }
 .menu .pop button:disabled { opacity: .4; cursor: default; background: none; }
 
 /* ——— палитра ——— */
-#pal { grid-area: pal; background: var(--panel); border-right: 1px solid var(--line); padding: 6px 8px 12px; overflow-y: auto; }
-#pal p { margin: 10px 4px 3px; font-size: 12px; color: var(--ink-2); }
+#pal { grid-area: pal; background: var(--panel); border-right: 1px solid var(--line); padding: 4px 8px 8px; overflow-y: auto; }
+#pal p { margin: 6px 4px 2px; font-size: 11px; color: var(--ink-2); }
 #pal button {
-  display: flex; align-items: center; gap: 8px; width: 100%;
-  background: none; border: 1px solid transparent; border-radius: 4px; padding: 6px; text-align: left; white-space: nowrap;
+  display: flex; align-items: center; gap: 7px; width: 100%;
+  background: none; border: 1px solid transparent; border-radius: 4px; padding: 4px 6px; font-size: 13.5px; text-align: left; white-space: nowrap;
 }
 #pal button:hover { background: var(--card); border-color: var(--line); }
 svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -251,7 +253,9 @@ table.keys td:first-child { font: 500 13px ui-monospace, Menlo, Consolas, monosp
   font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; color: var(--ink);
 }
 .cli-cmd .copy-cmd { padding: 3px 8px; min-height: 26px; font-size: 12px; flex: none; }
-.case-card .cli-cmd, #dlg-about .cli-cmd { flex-wrap: nowrap; }
+.case-card .cli-cmd { flex-wrap: wrap; }
+.case-card .cli-cmd code { white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
+#dlg-about .cli-cmd { flex-wrap: nowrap; }
 .case-card .variants { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0; }
 .case-card .variants a, .case-card .variants button, .case-card .variants span { padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; text-decoration: none; font: 400 13px/1.3 var(--sans); }
 .case-card .variants a, .case-card .variants button { color: var(--ink); background: var(--card); cursor: pointer; }
@@ -282,24 +286,32 @@ details.adv > .fields { margin-top: 4px; }
 
 /* ——— метрики ——— */
 #met {
-  grid-area: met; display: flex; flex-wrap: wrap; align-items: stretch; gap: 0;
+  grid-area: met; display: flex; flex-wrap: nowrap; align-items: stretch; gap: 0;
   background: var(--panel); border-top: 1.5px solid var(--ink); min-width: 0;
 }
-/* The metrics keep their width; the chart takes the rest of the row. When both do not fit, the chart moves to a row of
-   its own under the metrics, so it never covers one. When the metrics alone are wider than the window, as with a wider
-   system font or a narrow window, they wrap onto another row instead of being cut off. */
-.kpis { display: flex; flex-wrap: wrap; overflow-x: auto; min-width: 0; flex: 0 1 auto; scrollbar-width: none; }
+/* Desktop >= 1121px: all ten KPIs stay on one row beside a readable >= 60px chart. Narrower desktop (1024px) may wrap
+   the chart to its own row so nothing clips. */
+.kpis { display: flex; flex-wrap: nowrap; overflow-x: auto; min-width: 0; flex: 0 1 auto; scrollbar-width: none; }
 .kpis::-webkit-scrollbar { display: none; }
-.kpi { padding: 8px 12px; border-right: 1px solid var(--line); display: flex; flex-direction: column; justify-content: center; white-space: nowrap; }
-.kpi b { font: 700 21px/1.1 var(--cond); font-variant-numeric: tabular-nums; }
-.kpi span { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+.kpi { padding: 7px 10px; border-right: 1px solid var(--line); display: flex; flex-direction: column; justify-content: center; white-space: nowrap; flex: none; }
+.kpi b { font: 700 20px/1.1 var(--cond); font-variant-numeric: tabular-nums; }
+.kpi span { font-size: 11.5px; color: var(--ink-2); margin-top: 2px; }
 .kpi.bad b { color: var(--bad); }
-.kpi.errs b, .kpi.basis b { font-size: 15px; font-weight: 500; line-height: 1.55; }
+.kpi.errs { cursor: pointer; }
+.kpi.errs b, .kpi.basis b { font-size: 14.5px; font-weight: 500; line-height: 1.5; }
 .kpi.basis.b-assumed b { color: var(--warn); font-weight: 700; }
 .kpi.basis.b-validated b { color: var(--ok); font-weight: 700; }
-/* Medium desktop windows: tighter spacing keeps the ten metrics on one row with a wider system font. */
-@media (min-width: 821px) and (max-width: 1365px) { .kpi { padding-inline: 8px; } }
-.chartbox { position: relative; flex: 1 1 200px; min-width: 200px; min-height: 40px; border-left: 1px solid var(--line); }
+/* Medium desktop windows (1121–1365px): tighter padding keeps all ten metrics and >= 200px chart on one row. */
+@media (min-width: 821px) and (max-width: 1365px) {
+  .kpi { padding: 6px 8px; }
+  .kpi b { font-size: 18px; }
+  .kpi span { font-size: 11px; }
+}
+@media (min-width: 821px) and (max-width: 1120px) {
+  #met { flex-wrap: wrap; }
+  .kpis { flex-wrap: wrap; }
+}
+.chartbox { position: relative; flex: 1 1 200px; min-width: 200px; min-height: 60px; border-left: 1px solid var(--line); }
 #chart { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 #ch-label { position: absolute; left: 8px; right: 8px; top: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: var(--ink-2); pointer-events: none; }
 
@@ -327,7 +339,7 @@ dialog .row { margin-top: 10px; }
   #pal p { display: none; }
   #pal button { width: auto; flex: none; background: var(--card); border-color: var(--line); padding: 6px 9px; gap: 6px; }
   #insp {
-    grid-area: stage; align-self: end; z-index: 3; max-height: 44%; display: none; flex-direction: column;
+    grid-area: stage; align-self: end; z-index: 3; max-height: 54%; display: none; flex-direction: column;
     border-left: 0; border-top: 1.5px solid var(--ink); padding: 8px 12px 12px;
   }
   #insp .case-card h3 { margin: 8px 0 4px; }
@@ -344,18 +356,18 @@ dialog .row { margin-top: 10px; }
   #cases-menu { margin-inline-start: auto; }
   .menu { position: static; }
   .menu .pop { right: 8px; top: calc(100% + 2px); flex-direction: column; width: min(320px, calc(100vw - 16px)); }
-  .menu .pop .hist-m { display: block; }
+  .menu .pop .hist-m, .menu .pop .mob-only { display: block; }
   .menu .pop .col + .col { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 4px; }
   #met { flex-direction: column; flex-wrap: nowrap; }
-  .kpis { flex-wrap: wrap; overflow-x: visible; }
-  .chartbox { flex: none; width: auto; min-width: 0; height: 40px; border-left: 0; border-bottom: 1px solid var(--line); order: -1; }
+  .kpis { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-right: 12px; }
+  .chartbox { flex: none; width: auto; min-width: 0; height: 40px; min-height: 40px; border-left: 0; border-bottom: 1px solid var(--line); order: -1; }
   body.has-sel .chartbox { display: none; }
-  .kpi { padding: 4px 8px; border-bottom: 1px solid var(--grid-strong); }
+  .kpi { padding: 4px 8px; border-bottom: 0; }
   .kpi b { font-size: 15px; line-height: 1.1; }
   .kpi span { font-size: 11px; margin-top: 1px; }
   .kpi.errs b, .kpi.basis b { font-size: 13px; line-height: 1.25; }
   .zoom { display: none; }
-  body.has-sel #toast { display: none; }
+  body.has-sel #toast { bottom: auto; top: 52px; z-index: 6; }
 }
 
 #share-ab-row { margin: 0 0 8px; }
@@ -371,9 +383,14 @@ dialog .row { margin-top: 10px; }
 #share-embed-msg { margin: 0; }
 .cases-all { display: block; padding: 6px 8px; border-radius: 4px; text-decoration: none; color: var(--flow); font-weight: 600; font-size: 13px; }
 .cases-all:hover { background: var(--paper); }
-@media (max-width: 390px) {
-  #top { flex-wrap: wrap; gap: 4px; }
-  #top .btn, #top .seg button { padding-inline: 6px; }
+@media (max-width: 480px) {
+  #top { flex-wrap: nowrap; gap: 3px; padding: 5px 6px; }
+  body.embed #top { flex-wrap: wrap; }
+  #github { display: none; }
+  #top .btn { padding: 4px 6px; min-height: 30px; font-size: 12.5px; }
+  #top .btn.primary { min-width: 52px; }
+  #top .seg button { min-width: 26px; min-height: 28px; padding: 0 3px; font-size: 12px; }
+  #about { min-width: 28px; padding-inline: 5px; }
 }
 
 /* ——— встраивание: ?embed=1 ——— */

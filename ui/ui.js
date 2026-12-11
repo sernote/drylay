@@ -13,7 +13,7 @@ const format = require('./format.js');
 const { createEditorSession } = require('./session.js');
 const { withSets } = require('../experiments/variants.js');
 const { getMetric } = require('../metrics/catalog.js');
-const { createGraphView } = require('./graph-view.js');
+const { createGraphView, caseNodeLabel } = require('./graph-view.js');
 const { createInspector } = require('./inspector.js');
 const { createResults } = require('./results.js');
 const edition = require('../edition.js');
@@ -24,7 +24,21 @@ const embedding = require('./embed.js');
 // The address's embedding options apply before the first render: the theme of the first frame and of the chart.
 const embedOpts = embedding.embedOptions(new URL(location.href).searchParams);
 const isEmbed = embedOpts.embed;
-if (embedOpts.theme) document.documentElement.dataset.theme = embedOpts.theme;
+const THEME_KEY = 'drylay.theme';
+let themePref = 'system';
+function applyTheme(pref, { save = false } = {}) {
+  themePref = pref === 'light' || pref === 'dark' ? pref : 'system';
+  if (themePref === 'system') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = themePref;
+  if (save) { try { localStorage.setItem(THEME_KEY, themePref); } catch { /* optional */ } }
+}
+if (embedOpts.theme) applyTheme(embedOpts.theme);
+else if (!isEmbed) {
+  try {
+    const savedTheme = localStorage.getItem(THEME_KEY);
+    if (savedTheme === 'light' || savedTheme === 'dark') applyTheme(savedTheme);
+  } catch { /* optional */ }
+}
 document.body.classList.toggle('embed', isEmbed);
 // The data block build.js writes from cases/; see ui/case-pack.js.
 const cases = createCaseCatalog(JSON.parse(document.querySelector('#case-data').textContent));
@@ -84,6 +98,9 @@ function persistDraft() {
           // Only the card is redrawn, so a field of the run summary keeps its focus.
           const card = $('#insp .case-card');
           if (card) card.outerHTML = caseCard();
+          if (edited && typeof CustomEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('drylay:case-edited', { detail: { case: openCase.slug } }));
+          }
         }
       } else if (sharedAB && !sharedAB.edited) {
         try {
@@ -149,6 +166,7 @@ function load() {
 // template. An unknown case or variant is reported and the draft opens.
 const query = new URL(location.href).searchParams;
 const defaultCase = document.querySelector('meta[name="drylay-case"]')?.content || null;
+const installRoot = defaultCase ? new URL('../../', location.href).href : new URL('./', location.href).href;
 const caseLink = query.has('case') ? { slug: query.get('case'), variant: query.get('variant') || 'a' }
   : defaultCase && !location.hash.startsWith('#s=') ? { slug: defaultCase, variant: query.get('variant') || 'a' } : null;
 let initial = template('platform', narrow() ? 'v' : 'h');
@@ -303,18 +321,17 @@ function loadCaseBase(slug) {
   } catch { /* Storage is optional. */ }
   return null;
 }
-session = createEditorSession(initial, makeSim, { notify: (kind) => results.replayChanged(kind) });
-if (openCase) {
-  const savedBase = loadCaseBase(openCase.slug);
-  if (savedBase) {
-    if (savedBase.graph) {
-      try { savedBase.graph = openDocument(savedBase.graph); } catch { savedBase.graph = null; }
-    }
-    session.restoreBaseline(savedBase, savedBase.variant !== openCase.variant);
+function restoreCaseBase(slug, variant) {
+  const savedBase = loadCaseBase(slug);
+  if (!savedBase) return;
+  if (savedBase.graph) {
+    try { savedBase.graph = openDocument(savedBase.graph); } catch { savedBase.graph = null; }
   }
-} else {
-  clearCaseBase();
+  session.restoreBaseline(savedBase, savedBase.variant !== variant);
 }
+session = createEditorSession(initial, makeSim, { notify: (kind) => results.replayChanged(kind) });
+if (openCase) restoreCaseBase(openCase.slug, openCase.variant);
+else clearCaseBase();
 let sel = null;                 // {kind:'node'|'edge', id} или {kind:'stand'}
 let speed = embedOpts.speed;
 const selected = () => sel;
@@ -326,7 +343,10 @@ const diagram = createGraphView({
   renderInspector: () => inspector.render(), renderLive,
 });
 const results = createResults({
-  session, setRunning, blocked: traceFilesBlock, renderLive, save, caseCard,
+  session, setRunning, blocked: traceFilesBlock, renderLive, save, caseCard, toast,
+  displayName: (name) => caseNodeLabel(name, !!openCase),
+  caseSlug: () => (openCase ? openCase.slug : null),
+  caseRun: () => (openCase && cases.has(openCase.slug) ? { variant: openCase.variant, ...cases.copy(openCase.slug).run } : null),
   basisNote: () => (openCase ? cases.basisNote(openCase.slug, session.graph.basisNote) : session.graph.basisNote),
   renderChaos: () => inspector.renderChaos(), onBaselineChange: saveCaseBase,
   onShareAB: () => openShareDialog({ preferAB: true }),
@@ -364,14 +384,22 @@ function setGraph(g, keepSel) {
 function showHistory(result, held = false) {
   if (!result) return;
   if (result.replaced) {
+    const prevSlug = openCase ? openCase.slug : null;
     openCase = result.origin ? { ...result.origin, edited: false } : null;
-    if (openCase) openCase.edited = !isOriginalCase(exportScenario(session.graph));
-    clearCaseBase();
+    if (openCase) {
+      openCase.edited = !isOriginalCase(exportScenario(session.graph));
+      try {
+        const synced = new URL(caseHref(openCase.slug, openCase.variant), location.href).href;
+        history.replaceState({ ...history.state, drylayCase: { ...openCase } }, '', synced);
+      } catch { /* opaque-origin iframe */ }
+    }
+    if (openCase && openCase.slug === prevSlug) restoreCaseBase(openCase.slug, openCase.variant);
+    else clearCaseBase();
     renderCaseMenu();
   }
   diagram.setLink(null); diagram.forgetLink();
   diagram.renderNodes(); diagram.renderEdges(); inspector.render();
-  if (result.replaced) { renderRunButton(); diagram.fit(); }
+  if (result.replaced) { renderRunButton(); diagram.fit(); if (sel && sel.kind === 'stand' && narrow()) diagram.fitAboveDrawer(); }
   renderLive(true); save(!held);
 }
 function undo(held) { showHistory(session.undo(), held); }
@@ -437,11 +465,13 @@ function noticeTraceFiles() {
 // installation from disk and over HTTP.
 // An embedded page keeps embed=1 and its theme now, set by the address or later by the host page.
 function caseHref(slug, variant = 'a') {
+  const sp = new URL(location.href).searchParams;
+  const carryTheme = isEmbed || sp.has('theme');
   const q = embedding.caseQuery({
-    slug, variant, lang: new URL(location.href).searchParams.has('lang') ? i18n.lang : null,
-    embed: isEmbed, theme: document.documentElement.dataset.theme,
+    slug, variant, lang: sp.has('lang') ? i18n.lang : null,
+    embed: isEmbed, theme: carryTheme ? document.documentElement.dataset.theme : null,
   });
-  return (defaultCase ? '../../?' : '?') + q;
+  return defaultCase ? new URL('?' + q, installRoot).href : '?' + q;
 }
 // The link of an embedded page to the full editor, on the site address the shell gives it.
 const embedLink = $('#embed-link'), embedBase = embedLink.getAttribute('href');
@@ -457,7 +487,7 @@ function renderCaseMenu() {
   $('#cases-pop').innerHTML = html;
   const gal = $('#cases-gallery'), sep = $('#cases-gallery-sep');
   if (gal && sep) {
-    const href = defaultCase ? '../' : (edition.offlineShareBase ? new URL('cases/', edition.offlineShareBase).href : null);
+    const href = defaultCase ? new URL('cases/', installRoot).href : (edition.offlineShareBase ? new URL('cases/', edition.offlineShareBase).href : null);
     gal.hidden = sep.hidden = !href;
     if (href) {
       gal.href = i18n.lang === 'ru' ? href + '?lang=ru' : href;
@@ -539,7 +569,9 @@ function caseCard() {
   const c = cases.copy(openCase.slug), { duration, warmup, seeds } = c.run;
   const variants = Object.entries(c.variants).map(([id, label]) => {
     const text = esc(id.toUpperCase() + ': ' + label);
-    return id === openCase.variant && !openCase.edited ? `<span aria-current="true">${text}</span>` : `<a href="${esc(caseHref(openCase.slug, id))}">${text}</a>`;
+    return id === openCase.variant && !openCase.edited
+      ? `<span aria-current="true">${text}</span>`
+      : `<a href="${esc(caseHref(openCase.slug, id))}" data-case-variant="${esc(id)}">${text}</a>`;
   }).join('');
   const span = warmup ? message('{0} s after a {1} s warmup', '{0} с после прогрева {1} с', format.num(duration), format.num(warmup)) : message('{0} s', '{0} с', format.num(duration));
   const runs = seeds === 1 ? tr('1 seed', 'сидов: 1') : message('{0} seeds', 'сидов: {0}', seeds);
@@ -550,7 +582,7 @@ function caseCard() {
     ${openCase.edited ? `<p class="note">${tr('You changed this case. The variant links open the original.', 'Вы изменили кейс. Ссылки на варианты открывают исходный.')}</p>` : ''}
     ${table}
     ${c.answer ? `<p class="note case-ans">${esc(c.answer)}</p>` : ''}
-    <p class="note">${message('CLI result over {0}, {1}. Press Run to watch one live run.', 'Результат CLI на {0}, {1}. Нажмите «Пуск» для живого прогона.', span, runs)}</p>
+    <p class="note">${message('CLI reference ({0}, {1}).', 'Эталон CLI ({0}, {1}).', span, runs)}</p>
     <div class="cli-cmd"><code>${esc(cmd)}</code><button type="button" class="btn copy-cmd" data-copy-cmd="${esc(cmd)}">${tr('Copy', 'Скопировать')}</button></div></section>`;
 }
 
@@ -572,7 +604,48 @@ function setRunning(v) {
   if (v && !session.graph.nodes.some((n) => kindOf(n.type) === 'source')) toast(tr('Add a Client node to generate traffic.', 'На схеме нет клиента, поэтому запросов не будет. Добавьте узел «Клиент».'));
   renderLive(true);
 }
+function switchCaseVariant(nextVariant, { pushHistory = true, recordHistory = true, clearHistory = false, draft = null, edited = false } = {}) {
+  if (!openCase) return false;
+  let nextDoc;
+  if (draft) {
+    nextDoc = openDocument(draft);
+  } else {
+    const doc = cases.document(openCase.slug, nextVariant);
+    if (!doc) return false;
+    nextDoc = openDocument(doc);
+  }
+  if (!nextDoc.cfg) nextDoc.cfg = { thr: 75 };
+  if (pushHistory && saveT) persistDraft();
+  const wasRunning = session.running;
+  const prevFast = !wasRunning && session.fast.target > 0 && session.fast.target <= 600 ? session.fast.target : 0;
+  const keepStand = sel && sel.kind === 'stand';
+  const left = { slug: openCase.slug, variant: openCase.variant };
+  openCase = { slug: openCase.slug, variant: nextVariant, edited: !!edited };
+  caseText = null;
+  setRunning(false);
+  session.replaceGraph(nextDoc, { before: left, after: { slug: openCase.slug, variant: nextVariant } }, { recordHistory, clearHistory });
+  restoreCaseBase(openCase.slug, openCase.variant);
+  sel = keepStand ? { kind: 'stand' } : null;
+  diagram.setLink(null); diagram.forgetLink();
+  renderCaseMenu();
+  diagram.renderNodes(); diagram.renderEdges(); diagram.markSel(); inspector.render(); diagram.fit();
+  if (keepStand && narrow()) diagram.fitAboveDrawer();
+  if (pushHistory) {
+    const nextUrl = new URL(caseHref(openCase.slug, nextVariant), location.href).href;
+    try { history.pushState({ drylayCase: { ...openCase } }, '', nextUrl); } catch { /* opaque-origin iframe: keep in-place switch */ }
+  }
+  renderHistoryButtons(); renderRunButton(); renderRunHint(); renderLive(true);
+  if (wasRunning) setRunning(true);
+  else if (prevFast > 0 && !draft && !traceFilesBlock()) session.startReplay(prevFast);
+  return true;
+}
 $('#insp').addEventListener('click', (ev) => {
+  const varLink = ev.target.closest('a[data-case-variant]');
+  if (varLink && openCase && ev.button === 0 && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey) {
+    ev.preventDefault();
+    if (!switchCaseVariant(varLink.dataset.caseVariant, { pushHistory: true })) location.href = varLink.href;
+    return;
+  }
   const abBtn = ev.target.closest('[data-shared-ab]');
   if (abBtn && sharedAB) {
     try {
@@ -617,6 +690,23 @@ menu.addEventListener('click', (ev) => {
     if (prev.nodes.length) toast(() => tr('Diagram replaced', 'Схема заменена'), () => tr('Undo', 'Вернуть прежнюю'), () => undoUntil(step));
   } else if (b.id === 'menu-undo') undo();
   else if (b.id === 'menu-redo') redo();
+  else if (b.id === 'menu-fit') { diagram.fit(); if (sel && sel.kind === 'stand' && narrow()) diagram.fitAboveDrawer(); }
+  else if (b.id === 'menu-theme') {
+    const order = ['system', 'light', 'dark'];
+    applyTheme(order[(order.indexOf(themePref) + 1) % order.length], { save: true });
+    if (!isEmbed) {
+      const u = new URL(location.href);
+      if (u.searchParams.has('theme')) {
+        u.searchParams.delete('theme');
+        try { history.replaceState(history.state, '', u.href); } catch { /* ignore */ }
+      }
+    }
+    labelThemeButton();
+    results.drawChart();
+    renderCaseMenu();
+    const card = $('#insp .case-card');
+    if (card) card.outerHTML = caseCard();
+  }
   else if (b.dataset.dlg === 'json') openJSON();
   else if (b.dataset.dlg === 'model') $('#dlg-model').showModal();
   else if (b.dataset.dlg === 'keys') openKeys();
@@ -696,8 +786,29 @@ function toast(text, action, fn) {
   clearTimeout(toastT);
   toastT = setTimeout(hide, action ? 9000 : 4500);
 }
+function labelThemeButton() {
+  const b = $('#menu-theme');
+  if (!b) return;
+  b.textContent = themePref === 'dark' ? tr('Theme: Dark', 'Тема: тёмная')
+    : themePref === 'light' ? tr('Theme: Light', 'Тема: светлая')
+      : tr('Theme: Auto', 'Тема: авто');
+}
+labelThemeButton();
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  if (!isEmbed && themePref === 'system') results.drawChart();
+});
+const errBox = document.querySelector('.kpi.errs');
+if (errBox) {
+  const showErrs = () => { if (errBox.dataset.fullErrs) toast(errBox.dataset.fullErrs); };
+  errBox.addEventListener('click', showErrs);
+  errBox.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); showErrs(); } });
+}
+$('#insp').addEventListener('change', () => { if (saveT) persistDraft(); });
+$('#insp').addEventListener('focusout', () => { if (saveT) persistDraft(); });
+
 function refreshUILocale() {
   format.refresh();
+  labelThemeButton();
   renderCaseMenu();
   inspector.renderPalette();
   renderRunButton();
@@ -720,7 +831,7 @@ document.addEventListener('keydown', (ev) => {
   const action = shortcutOf(ev);
   if (action === 'escape') { if (menu.open || casesMenu.open) { menu.open = false; casesMenu.open = false; } else if (diagram.linking) diagram.setLink(null); else if (sel) select(null); }
   else if (action === 'delete' && sel) { ev.preventDefault(); diagram.removeSel(); }
-  else if (action === 'run' && tag !== 'button' && tag !== 'summary' && tag !== 'a') { ev.preventDefault(); setRunning(!session.running); }
+  else if (action === 'run' && !ev.defaultPrevented && tag !== 'button' && tag !== 'summary' && tag !== 'a' && ev.target.getAttribute?.('role') !== 'button') { ev.preventDefault(); setRunning(!session.running); }
   else if (action === 'duplicate' && sel) { ev.preventDefault(); diagram.duplicate(); }
   else if (action === 'undo' || action === 'redo') { ev.preventDefault(); session.sealEdit(); (action === 'undo' ? undo : redo)(ev.repeat); }
   else if (action === 'help') { ev.preventDefault(); openKeys(); }
@@ -770,7 +881,7 @@ $('#my-diagram').hidden = !sharedSession;
 $('#my-diagram').addEventListener('click', () => {
   if (saveT) persistDraft();
   const current = new URL(location.href);
-  const url = defaultCase ? new URL(current.protocol === 'file:' ? '../../index.html' : '../../', current) : new URL(current.href);
+  const url = defaultCase ? new URL(current.protocol === 'file:' ? 'index.html' : './', installRoot) : new URL(current.href);
   url.hash = '';
   url.searchParams.delete('case'); url.searchParams.delete('variant');
   // From disk a language switch leaves the address as it was; the draft opens in the language chosen last.
@@ -790,13 +901,13 @@ const pickABMetrics = (s) => {
   return Object.keys(out).length ? out : null;
 };
 
-let shareState = { base: null, hash: '', hasBaselineDiff: false, ready: false, seq: 0 };
+let shareState = { base: null, hash: '', hasBaselineDiff: false, isCleanCase: false, ready: false, seq: 0 };
 
 function updateShareEmbed() {
   const details = $('#share-embed'), code = $('#share-embed-code'), copy = $('#share-embed-copy'), msg = $('#share-embed-msg');
   if (!details || !code) return;
   const includeAB = shareState.hasBaselineDiff && $('#share-ab-toggle').checked;
-  const useCase = !!(openCase && !openCase.edited && !includeAB);
+  const useCase = !!(openCase && shareState.isCleanCase && !includeAB);
   const available = !!(shareState.base && shareState.ready && (useCase || shareState.hash));
   details.hidden = !available;
   if (!available) {
@@ -826,10 +937,28 @@ async function refreshShareLink() {
   updateShareEmbed();
   field.value = ''; copy.disabled = true; status.textContent = '';
   try {
+    const includeAB = shareState.hasBaselineDiff && $('#share-ab-toggle').checked;
+    const isCleanCase = !!(openCase && isOriginalCase(exportScenario(session.graph)));
+    shareState.isCleanCase = isCleanCase;
+    if (isCleanCase && !includeAB) {
+      const baseUrl = new URL(shareState.base);
+      const hasStaticCases = Boolean(defaultCase) || (baseUrl.origin === 'https://drylay.tech' && baseUrl.protocol === 'https:'); // rename: keep
+      const url = hasStaticCases && baseUrl.protocol !== 'file:'
+        ? new URL(`cases/${encodeURIComponent(openCase.slug)}/`, shareState.base)
+        : new URL(shareState.base);
+      if (!(hasStaticCases && baseUrl.protocol !== 'file:')) url.searchParams.set('case', openCase.slug);
+      if (openCase.variant === 'b') url.searchParams.set('variant', 'b');
+      if (i18n.lang === 'ru') url.searchParams.set('lang', 'ru');
+      shareState.ready = true;
+      field.value = url.href;
+      copy.disabled = false;
+      updateShareEmbed();
+      field.focus(); field.select();
+      return;
+    }
     const url = new URL(shareState.base);
     // A link made in Russian opens in Russian; English is the default and needs no query.
     if (i18n.lang === 'ru') url.searchParams.set('lang', 'ru');
-    const includeAB = shareState.hasBaselineDiff && $('#share-ab-toggle').checked;
     let payload;
     if (includeAB) {
       const docA = exportScenario(session.baseline.graph);
@@ -870,15 +999,16 @@ async function openShareDialog({ preferAB = false } = {}) {
   const field = $('#share-url'), status = $('#share-msg'), copy = $('#share-copy'), json = $('#share-json');
   const abRow = $('#share-ab-row'), abToggle = $('#share-ab-toggle'), embedBox = $('#share-embed');
   // A page opened from disk links to the address of its edition. An edition without one hands over JSON instead.
-  const base = share.linkBase(defaultCase ? new URL('../../', location.href).href : location.href, edition.offlineShareBase);
+  const base = share.linkBase(installRoot, edition.offlineShareBase);
   const hasBaselineDiff = !!(session.baseline && session.baseline.graph
     && JSON.stringify(exportScenario(session.baseline.graph)) !== JSON.stringify(exportScenario(session.graph)));
-  shareState = { base, hash: '', hasBaselineDiff, ready: false, seq: shareState.seq + 1 };
+  const isCleanCase = !!(openCase && isOriginalCase(exportScenario(session.graph)));
+  shareState = { base, hash: '', hasBaselineDiff, isCleanCase, ready: false, seq: shareState.seq + 1 };
   field.value = ''; copy.disabled = true; status.textContent = '';
   field.hidden = copy.hidden = base == null; json.hidden = base != null;
   if (abRow && abToggle) {
     abRow.hidden = !(base != null && hasBaselineDiff);
-    abToggle.checked = !!(base != null && hasBaselineDiff && (preferAB || true));
+    abToggle.checked = !!(base != null && hasBaselineDiff && (preferAB || !isCleanCase));
   }
   if (embedBox) {
     embedBox.open = false;
@@ -907,6 +1037,7 @@ $('#share-embed-copy')?.addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(code.value);
     msg.textContent = tr('Embed code copied.', 'Код скопирован.');
+    if (typeof CustomEvent === 'function') window.dispatchEvent(new CustomEvent('drylay:share-copied'));
   } catch {
     code.focus(); code.select();
     msg.textContent = tr('Copy the selected code.', 'Скопируйте выделенный код.');
@@ -917,6 +1048,7 @@ $('#share-copy').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(field.value);
     $('#share-msg').textContent = i18n.t('Link copied.', 'Ссылка скопирована.');
+    if (typeof CustomEvent === 'function') window.dispatchEvent(new CustomEvent('drylay:share-copied'));
   } catch {
     field.focus(); field.select();
     $('#share-msg').textContent = i18n.t('Copy the selected link.', 'Скопируйте выделенную ссылку.');
@@ -924,6 +1056,23 @@ $('#share-copy').addEventListener('click', async () => {
 });
 $('#share-json').addEventListener('click', () => { $('#dlg-share').close(); openJSON(); });
 window.addEventListener('hashchange', () => { clearTimeout(saveT); saveT = 0; location.reload(); });
+window.addEventListener('popstate', () => {
+  clearTimeout(saveT); saveT = 0;
+  const q = new URL(location.href).searchParams;
+  const slug = q.has('case') ? q.get('case') : (defaultCase && !location.hash.startsWith('#s=') ? defaultCase : null);
+  const variant = q.get('variant') || 'a';
+  if (openCase && slug === openCase.slug && !location.hash.startsWith('#s=')) {
+    const st = history.state;
+    if (st?.drylaySharedDraft && st?.drylayCase?.slug === slug) {
+      try {
+        if (switchCaseVariant(st.drylayCase.variant || variant, { pushHistory: false, recordHistory: false, clearHistory: true, draft: st.drylaySharedDraft, edited: !!st.drylayCase.edited })) return;
+      } catch { /* fall back to reload */ }
+    } else if (switchCaseVariant(variant, { pushHistory: false, recordHistory: false, clearHistory: true })) {
+      return;
+    }
+  }
+  location.reload();
+});
 
 /* ---------- запуск ---------- */
 renderCaseMenu(); renderHistoryButtons(); renderRunHint();
@@ -934,6 +1083,7 @@ if (openCase && narrow() && !isEmbed) select({ kind: 'stand' });
 if (embedOpts.autorun) setRunning(true);
 // The host page of an embedded copy switches its theme: the colours, the chart and the links that carry the theme.
 window.addEventListener('message', (ev) => {
+  if (!isEmbed || ev.source !== window.parent) return;
   const theme = embedding.themeMessage(ev.data);
   if (!theme) return;
   document.documentElement.dataset.theme = theme;

@@ -543,15 +543,62 @@ export const checks = [
     },
   },
   {
-    name: 'a 390×844 window keeps the chart as a full-width strip above wrapped metrics without horizontal clipping',
+    name: 'a 390×844 window keeps a 1-row header, a 40 px chart strip, and a compact 1-row scrollable KPI strip',
     async run({ open }) {
-      const { page } = await open({ viewport: { width: 390, height: 844 } });
-      const f = await footer(page);
-      assert.equal(Math.round(f.chart.width), 390, 'the chart spans the window');
-      assert.equal(Math.round(f.chart.height), 40, 'the chart keeps its 40 px strip');
-      assert.ok(f.chart.bottom <= f.strip.top + 1.5, 'the chart sits above the metrics');
-      assert.ok(f.strip.scrollWidth <= f.strip.clientWidth + 0.5, `metrics wrap without horizontal clipping (${f.strip.scrollWidth} > ${f.strip.clientWidth})`);
-      for (const k of f.kpis) assert.ok(k.right <= f.viewport.width + 0.5, `“${k.label}” fits inside 390px viewport`);
+      for (const language of ['en', 'ru']) {
+        const { page } = await open({ viewport: { width: 390, height: 844 }, hash: `?lang=${language}` });
+        await page.evaluate(() => document.fonts.ready);
+        await setLanguage(page, language);
+        const f = await footer(page);
+        assert.equal(Math.round(f.chart.width), 390, `the chart spans the window (${language})`);
+        assert.equal(Math.round(f.chart.height), 40, `the chart keeps its 40 px strip (${language})`);
+        assert.ok(f.chart.bottom <= f.strip.top + 1.5, `the chart sits above the metrics (${language})`);
+        const mobile = await page.evaluate(() => {
+          const top = document.querySelector('#top').getBoundingClientRect();
+          const met = document.querySelector('#met').getBoundingClientRect();
+          const kpis = [...document.querySelectorAll('.kpis .kpi')].map((el) => Math.round(el.getBoundingClientRect().top));
+          return { topH: Math.round(top.height), metH: Math.round(met.height), kpiRows: new Set(kpis).size };
+        });
+        assert.ok(mobile.topH <= 46, `mobile header stays on 1 row (${language}, ${mobile.topH}px)`);
+        assert.equal(mobile.kpiRows, 1, `mobile KPIs stay on 1 horizontal row (${language})`);
+        assert.ok(mobile.metH <= 100, `mobile footer stays compact (${language}, ${mobile.metH}px)`);
+        await page.context().close();
+      }
+    },
+  },
+  {
+    name: 'at 1280×800 desktop keeps 1-row KPIs, a >=55px chart on the right, and all 14 palette items visible without scroll',
+    async run({ open }) {
+      for (const language of ['en', 'ru']) {
+        const { page } = await open({ viewport: { width: 1280, height: 800 }, hash: `?lang=${language}` });
+        await page.evaluate(() => document.fonts.ready);
+        await setLanguage(page, language);
+        const f = await footer(page);
+        assertFooter(f, `1280×800, ${language}`);
+        const d = await page.evaluate(() => {
+          const kpis = [...document.querySelectorAll('.kpis .kpi')].map((el) => Math.round(el.getBoundingClientRect().top));
+          const pal = document.querySelector('#pal');
+          const palR = pal.getBoundingClientRect();
+          const btns = [...pal.querySelectorAll('button[data-type]')];
+          const lastBtn = btns[btns.length - 1].getBoundingClientRect();
+          const chart = document.querySelector('.chartbox').getBoundingClientRect();
+          const strip = document.querySelector('.kpis').getBoundingClientRect();
+          return {
+            kpiRows: new Set(kpis).size,
+            chartH: Math.round(chart.height),
+            chartRightOfStrip: chart.left >= strip.right - 2,
+            palCount: btns.length,
+            palOverflowY: pal.scrollHeight - pal.clientHeight,
+            lastVisible: lastBtn.bottom <= palR.bottom + 1,
+          };
+        });
+        assert.equal(d.kpiRows, 1, `1280×800 (${language}) KPIs stay on 1 row`);
+        assert.ok(d.chartRightOfStrip, `1280×800 (${language}) chart sits to the right of KPIs`);
+        assert.ok(d.chartH >= 55, `1280×800 (${language}) chart is >=55px tall (${d.chartH}px)`);
+        assert.equal(d.palCount, 14, `1280×800 (${language}) has 14 palette buttons`);
+        assert.ok(d.palOverflowY <= 2 && d.lastVisible, `1280×800 (${language}) all 14 palette items visible without scroll (overflow=${d.palOverflowY})`);
+        await page.context().close();
+      }
     },
   },
   {

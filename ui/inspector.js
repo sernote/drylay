@@ -44,7 +44,7 @@ function createInspector(ctx) {
         // it is not replaced until the user picks another node.
         const v = n.p[f.k], outs = session.graph.edges.filter((e) => e.from === n.id).map((e) => nodeById(e.to)).filter(Boolean);
         const missing = v !== '' && !outs.some((m) => m.id === v) ? [[v, message('Missing destination: {0}', 'Узел недоступен для выбора: {0}', nodeById(v) ? nodeById(v).name : v)]] : [];
-        const opts = [['', tr('Not selected', 'Не выбран')], ...missing, ...outs.map((m) => [m.id, m.name])];
+        const opts = [['', tr('Not selected', 'Не выбран')], ...missing, ...outs.map((m) => [m.id, diagram.displayName(m)])];
         return `<label class="fld"><span>${esc(f.label)}</span><select data-k="${esc(f.k)}">${opts.map((o) => `<option value="${esc(o[0])}" ${v === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select></label>`;
       }
       if (f.bool) return `<label class="chk"><input type="checkbox" data-k="${esc(f.k)}" ${n.p[f.k] ? 'checked' : ''}><span>${esc(f.label)}</span></label>`;

@@ -33,8 +33,11 @@ const CASE_NODE_RU = {
   'Benchmark requests': 'Запросы бенчмарка',
   'Response cache': 'Кэш ответов',
   'Chat': 'Чат',
+  'Chat (daytime peak)': 'Чат (дневной пик)',
+  'Owned GPU': 'Свой GPU',
   'Synthetic trace': 'Синтетический трафик',
 };
+const caseNodeLabel = (name, isCase) => (isCase && i18n.lang === 'ru' && CASE_NODE_RU[name] ? CASE_NODE_RU[name] : name);
 function ruSlots(n) {
   const a = Math.abs(Math.round(n)) % 100, b = a % 10;
   return a >= 11 && a <= 19 ? 'слотов' : b === 1 ? 'слот' : b >= 2 && b <= 4 ? 'слота' : 'слотов';
@@ -549,4 +552,4 @@ function createGraphView(ctx) {
   };
 }
 
-module.exports = { createGraphView, W, nodeH, icon };
+module.exports = { createGraphView, W, nodeH, icon, caseNodeLabel };

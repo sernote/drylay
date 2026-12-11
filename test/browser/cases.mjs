@@ -78,7 +78,7 @@ export const checks = [
         if (lang === 'ru') await page.locator('#language').click();
         await page.locator('#menu summary').click();
         const want = inLang(lang, () => catalog.list());
-        assert.equal(want.length, 11);
+        assert.equal(want.length, 12);
         assert.deepEqual(await menuCases(page), want.map((c) => ({ slug: c.slug, text: c.title, href: `?case=${c.slug}` })));
         assert.equal(await page.locator('#case-menu a').first().isVisible(), true);
         await page.locator('#menu summary').click();
@@ -243,7 +243,9 @@ export const checks = [
         assert.deepEqual(await menuCases(page), want, `${start} → ${next}: the menu links ask for ${next}`);
         const variant = page.locator('#insp .case-card .variants a');
         assert.equal(await variant.getAttribute('href'), `?lang=${next}&case=timestamp-in-prompt&variant=b`);
-        await navigate(page, () => variant.click());
+        await page.evaluate(() => { window.__noReload = true; });
+        await variant.click();
+        assert.equal(await page.evaluate(() => window.__noReload), true, 'variant B switches in-place without reloading the page');
         assert.deepEqual([await lang(page), await page.evaluate(() => location.search)], [next, `?lang=${next}&case=timestamp-in-prompt&variant=b`], 'variant B opens in the new language');
         await page.locator('#menu summary').click();
         await navigate(page, () => page.locator('#case-menu a[data-case="percentiles-keep-outcomes"]').click());
@@ -408,13 +410,15 @@ export const checks = [
     name: 'saving a baseline on variant A preserves it across the A→B switch, replays variant B events and clears on another case',
     async run({ open }) {
       const { page } = await open({ hash: '?case=timestamp-in-prompt' });
-      await page.locator('#insp [data-fast="600"]').click();
+      await page.locator('#insp [data-fast="600"]').first().click();
       await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
       await page.locator('#insp [data-ab="save"]').click();
       const baseCol = () => page.locator('#st-ab tbody tr').evaluateAll((trs) => trs.map((tr) => tr.children[1].textContent));
       const savedBase = await baseCol();
-      // Navigate via the real variant B link.
-      await navigate(page, () => page.locator('#insp .case-card .variants a').click());
+      // Switch via the real variant B link (in-place, no page reload).
+      await page.evaluate(() => { window.__noReload = true; });
+      await page.locator('#insp .case-card .variants a').click();
+      assert.equal(await page.evaluate(() => window.__noReload), true, 'A→B switch happens without reloading');
       assert.equal(await page.evaluate(() => new URL(location.href).searchParams.get('variant')), 'b');
       assert.deepEqual(await baseCol(), savedBase, 'baseline column survives A→B navigation');
       const staleCells = await page.locator('#st-ab tbody tr').evaluateAll((trs) => trs.map((tr) => [tr.children[2].textContent, tr.children[3].textContent]));
@@ -438,7 +442,7 @@ export const checks = [
       assert.equal(await page.locator('#cases-menu summary').isVisible(), true);
       assert.equal(await page.locator('#cases-menu summary').textContent(), 'Cases');
       await page.locator('#cases-menu summary').click();
-      assert.equal(await page.locator('#cases-pop a').count(), 11);
+      assert.equal(await page.locator('#cases-pop a').count(), 12);
       assert.equal(await page.locator('#cases-pop a').first().isVisible(), true);
       await page.locator('#menu summary').click();
       assert.deepEqual(await page.evaluate(() => [document.querySelector('#cases-menu').open, document.querySelector('#menu').open]), [false, true], 'opening Scenario closes Cases');
@@ -589,12 +593,12 @@ export const checks = [
   {
     name: 'Share dialog builds an A/B link from a saved baseline and an embed iframe snippet for cases and custom diagrams',
     async run({ open }) {
-      // 1. Bundled case embed snippet uses short ?case=...&embed=1 URL and updates live with theme & autorun.
+      // 1. Unmodified bundled case shares canonical /cases/<slug>/ URL and embed snippet uses short ?case=...&embed=1.
       const { page: pCase } = await open({ hash: '?case=timestamp-in-prompt' });
       await pCase.locator('#menu summary').click();
       await pCase.locator('#share').click();
       await pCase.locator('#dlg-share').waitFor({ state: 'visible' });
-      await pCase.waitForFunction(() => document.querySelector('#share-url').value.includes('#s='));
+      await pCase.waitForFunction(() => /\/cases\/timestamp-in-prompt\/|\?case=timestamp-in-prompt/.test(document.querySelector('#share-url').value));
       await pCase.locator('#share-embed summary').click();
       const initialCode = await pCase.locator('#share-embed-code').inputValue();
       assert.match(initialCode, /<iframe src="[^"]*\?case=timestamp-in-prompt&amp;embed=1&amp;theme=(light|dark)"/);
@@ -635,7 +639,7 @@ export const checks = [
       const { page: pCross } = await open({ hash: '?case=timestamp-in-prompt' });
       await pCross.evaluate(() => { for (let i = 0; i < 300; i++) window.__drylay.sim.step(0.01); window.__drylay.select({ kind: 'stand' }); });
       await pCross.locator('#insp [data-ab="save"]').click();
-      await navigate(pCross, () => pCross.locator('#insp .case-card .variants a').click());
+      await pCross.locator('#insp .case-card .variants a').click();
       await pCross.evaluate(() => window.__drylay.select({ kind: 'stand' }));
       assert.equal(await pCross.locator('#insp [data-ab="share"]').isVisible(), true, 'Share A/B is available after A->B case switch');
       await pCross.locator('#insp [data-ab="share"]').click();
@@ -655,6 +659,72 @@ export const checks = [
       assert.equal(await pBig.locator('#share-embed').isHidden(), true, 'embed is hidden when share.encode fails');
       assert.equal(await pBig.locator('#share-embed-code').inputValue(), '', 'embed code is cleared on failure');
       assert.equal(await pBig.locator('#share-embed-copy').isDisabled(), true, 'embed copy button is disabled on failure');
+    },
+  },
+  {
+    name: 'switching case A/B variants happens in-place without reload, keeps live run and speed, and supports Back/Forward and reload',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=timestamp-in-prompt&lang=en' });
+      await page.evaluate(() => { window.__noReload = true; });
+      await page.locator('[data-sp="16"]').click();
+      await page.locator('#run').click();
+      await page.waitForFunction(() => window.__drylay.sim.t > 2, null, { timeout: 15000 });
+      // Click Variant B while running at 16×: stays on same document, keeps running at 16×, runs variant B bust event.
+      await page.locator('#insp .case-card .variants a').click();
+      assert.equal(await page.evaluate(() => window.__noReload), true, 'A→B did not reload');
+      assert.equal(await page.evaluate(() => new URL(location.href).searchParams.get('variant')), 'b');
+      assert.equal(await page.locator('[data-sp="16"]').getAttribute('aria-pressed'), 'true', '16× speed preserved');
+      assert.equal(await page.locator('#run').getAttribute('aria-pressed'), 'true', 'live run continues on variant B');
+      await page.waitForFunction(() => window.__drylay.sim.t > 1 && window.__drylay.sim.R('n1').bust === true, null, { timeout: 15000 });
+      // Browser Back returns to Variant A without reload; Forward returns to Variant B without reload.
+      await page.evaluate(() => window.__drylay.setRunning(false));
+      await page.goBack();
+      await page.waitForFunction(() => !new URL(location.href).searchParams.has('variant'));
+      assert.equal(await page.evaluate(() => window.__noReload), true, 'Back switched to A without reload');
+      assert.equal(await page.locator('#insp .case-card .variants [aria-current]').textContent().then((t) => t.startsWith('A:')), true);
+      await page.goForward();
+      await page.waitForFunction(() => new URL(location.href).searchParams.get('variant') === 'b');
+      assert.equal(await page.evaluate(() => window.__noReload), true, 'Forward switched to B without reload');
+      assert.equal(await page.locator('#insp .case-card .variants [aria-current]').textContent().then((t) => t.startsWith('B:')), true);
+      // Reloading after in-place switch loads Variant B directly.
+      await navigate(page, () => page.reload());
+      assert.equal(await page.evaluate(() => new URL(location.href).searchParams.get('variant')), 'b');
+      assert.equal(await page.locator('#insp .case-card .variants [aria-current]').textContent().then((t) => t.startsWith('B:')), true);
+
+      // Ctrl+Z after A→B syncs ?variant= URL back to A.
+      await page.locator('#insp .case-card .variants a').click();
+      assert.equal(await page.evaluate(() => new URL(location.href).searchParams.has('variant')), false);
+      await page.keyboard.press('Control+z');
+      assert.equal(await page.evaluate(() => new URL(location.href).searchParams.get('variant')), 'b', 'Ctrl+Z restores ?variant=b in URL');
+
+      // gpu-burst-to-api fast-forward shows full-run TTFT p95 & External API spend, and A→B carries fast-forward over.
+      const { page: pBurst } = await open({ hash: '?case=gpu-burst-to-api&lang=en' });
+      await pBurst.evaluate(() => window.__drylay.select({ kind: 'stand' }));
+      await pBurst.locator('#insp [data-fast="120"]').click();
+      await pBurst.waitForFunction(() => /External API spend/.test(document.querySelector('#insp')?.textContent || '') && /TTFT p50 \/ p95/.test(document.querySelector('#st-money')?.textContent || ''), null, { timeout: 15000 });
+      await pBurst.locator('#insp .case-card .variants a').click();
+      await pBurst.waitForFunction(() => Math.round(window.__drylay.sim.t) >= 120, null, { timeout: 15000 });
+      assert.equal(await pBurst.evaluate(() => Math.round(window.__drylay.sim.t)), 120, 'A→B carries completed 120s fast-forward over to variant B');
+
+      // Back + Ctrl+Z after editing variant B does NOT apply B's strategy onto A.
+      await pBurst.evaluate(() => window.__drylay.select({ kind: 'stand' }));
+      await pBurst.locator('#cfg-thr').fill('65');
+      await pBurst.goBack();
+      await pBurst.waitForFunction(() => !new URL(location.href).searchParams.has('variant'));
+      await pBurst.keyboard.press('Control+z');
+      assert.equal(await pBurst.evaluate(() => window.__drylay.G.nodes.find((n) => n.type === 'router').p.strategy), 'standby', 'Back + Ctrl+Z keeps variant A strategy');
+
+      // Theme toggle in menu does NOT leak ?theme= into URL on A→B.
+      await pBurst.locator('#menu summary').click();
+      await pBurst.locator('#menu-theme').click();
+      await pBurst.locator('#insp .case-card .variants a').click();
+      assert.equal(await pBurst.evaluate(() => new URL(location.href).searchParams.has('theme')), false, 'manual theme does not leak into URL');
+
+      // Space on .kpi.errs does NOT start simulation.
+      await pBurst.evaluate(() => window.__drylay.setRunning(false));
+      await pBurst.locator('.kpi.errs').focus();
+      await pBurst.keyboard.press('Space');
+      assert.equal(await pBurst.locator('#run').getAttribute('aria-pressed'), 'false', 'Space on .kpi.errs does not start simulation');
     },
   },
 ];
