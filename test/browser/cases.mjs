@@ -598,7 +598,7 @@ export const checks = [
       await pCase.locator('#menu summary').click();
       await pCase.locator('#share').click();
       await pCase.locator('#dlg-share').waitFor({ state: 'visible' });
-      await pCase.waitForFunction(() => document.querySelector('#share-url').value.includes('/cases/timestamp-in-prompt/'));
+      await pCase.waitForFunction(() => /\/cases\/timestamp-in-prompt\/|\?case=timestamp-in-prompt/.test(document.querySelector('#share-url').value));
       await pCase.locator('#share-embed summary').click();
       const initialCode = await pCase.locator('#share-embed-code').inputValue();
       assert.match(initialCode, /<iframe src="[^"]*\?case=timestamp-in-prompt&amp;embed=1&amp;theme=(light|dark)"/);
@@ -697,13 +697,34 @@ export const checks = [
       await page.keyboard.press('Control+z');
       assert.equal(await page.evaluate(() => new URL(location.href).searchParams.get('variant')), 'b', 'Ctrl+Z restores ?variant=b in URL');
 
-      // gpu-burst-to-api fast-forward shows External API calls & spend, and A→B carries fast-forward over.
+      // gpu-burst-to-api fast-forward shows full-run TTFT p95 & External API spend, and A→B carries fast-forward over.
       const { page: pBurst } = await open({ hash: '?case=gpu-burst-to-api&lang=en' });
       await pBurst.evaluate(() => window.__drylay.select({ kind: 'stand' }));
       await pBurst.locator('#insp [data-fast="120"]').click();
-      await pBurst.waitForFunction(() => /External API spend/.test(document.querySelector('#insp')?.textContent || ''), null, { timeout: 15000 });
+      await pBurst.waitForFunction(() => /External API spend/.test(document.querySelector('#insp')?.textContent || '') && /TTFT p50 \/ p95/.test(document.querySelector('#st-money')?.textContent || ''), null, { timeout: 15000 });
       await pBurst.locator('#insp .case-card .variants a').click();
+      await pBurst.waitForFunction(() => Math.round(window.__drylay.sim.t) >= 120, null, { timeout: 15000 });
       assert.equal(await pBurst.evaluate(() => Math.round(window.__drylay.sim.t)), 120, 'A→B carries completed 120s fast-forward over to variant B');
+
+      // Back + Ctrl+Z after editing variant B does NOT apply B's strategy onto A.
+      await pBurst.evaluate(() => window.__drylay.select({ kind: 'stand' }));
+      await pBurst.locator('#cfg-thr').fill('65');
+      await pBurst.goBack();
+      await pBurst.waitForFunction(() => !new URL(location.href).searchParams.has('variant'));
+      await pBurst.keyboard.press('Control+z');
+      assert.equal(await pBurst.evaluate(() => window.__drylay.G.nodes.find((n) => n.type === 'router').p.strategy), 'standby', 'Back + Ctrl+Z keeps variant A strategy');
+
+      // Theme toggle in menu does NOT leak ?theme= into URL on A→B.
+      await pBurst.locator('#menu summary').click();
+      await pBurst.locator('#menu-theme').click();
+      await pBurst.locator('#insp .case-card .variants a').click();
+      assert.equal(await pBurst.evaluate(() => new URL(location.href).searchParams.has('theme')), false, 'manual theme does not leak into URL');
+
+      // Space on .kpi.errs does NOT start simulation.
+      await pBurst.evaluate(() => window.__drylay.setRunning(false));
+      await pBurst.locator('.kpi.errs').focus();
+      await pBurst.keyboard.press('Space');
+      assert.equal(await pBurst.locator('#run').getAttribute('aria-pressed'), 'false', 'Space on .kpi.errs does not start simulation');
     },
   },
 ];

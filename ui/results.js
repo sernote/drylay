@@ -32,15 +32,16 @@ function createResults(ctx) {
     const G = session.graph;
     const scope = G.basis === 'validated' && G.basisNote ? `<p class="note basis-scope">${esc(ctx.basisNote())}</p>` : '';
     const cr = ctx.caseRun ? ctx.caseRun() : null;
-    const caseAction = cr ? `<div class="row case-run"><button class="btn primary" data-fast="${cr.duration}">${esc(message('Run {0} · {1} s', 'Прогнать {0} · {1} с', cr.variant.toUpperCase(), num(cr.duration)))}</button><span class="note">${tr('1 run, seed 7', 'Один прогон, seed 7')}</span></div>` : '';
+    const caseAction = cr ? `<div class="row case-run"><button class="btn primary" data-fast="${cr.duration}">${esc(message('Run {0} · {1} s', 'Прогнать {0} · {1} с', cr.variant.toUpperCase(), num(cr.duration)))}</button><span class="note">${esc(message('1 run, seed {0}', 'Один прогон, seed {0}', cr.seed ?? 7))}</span></div>` : '';
+    const fast600 = cr && cr.duration === 600 ? '' : `<button class="btn" data-fast="600">${tr('10 minutes', '10 минут')}</button>`;
     $('#insp').innerHTML = `<h2>${tr('Run summary', 'Стенд')}<button class="x" data-act="close" aria-label="${tr('Close', 'Закрыть')}">×</button></h2>${ctx.caseCard()}${caseAction}${scope}
-    <h3>${tr('My run · Cost', 'Мой прогон · Деньги')}</h3><dl class="kv" id="st-money"></dl><p class="note" id="st-perreq"></p><p class="note" id="st-even"></p>
+    <h3>${tr('My run', 'Мой прогон')}</h3><dl class="kv" id="st-money"></dl><p class="note" id="st-perreq"></p><p class="note" id="st-even"></p>
     <h3>${tr('LLM capacity', 'Мощность LLM')}</h3><dl class="kv" id="st-cap"></dl><dl class="kv" id="st-tpot"></dl><p class="note" id="st-need"></p>
     <div class="fields"><label class="fld numf"><span>${tr('Target peak utilization, %', 'Порог закупки, % загрузки в пике')}</span><input type="number" inputmode="decimal" id="cfg-thr" min="10" max="100" value="${session.graph.cfg.thr}"></label></div>
     <div id="st-batch"></div>
     <div id="st-clients"></div>
     <h3>${tr('Before and after', 'До и после')}</h3><div id="st-ab"></div><div class="row" id="st-ab-btn"></div>
-    <h3>${tr('Fast-forward', 'Быстрый прогон')}</h3><div class="row"><button class="btn" data-fast="600">${tr('10 minutes', '10 минут')}</button><button class="btn" data-fast="${DAY}">${tr('One day in 48 simulated minutes', 'Сутки, сжатые в 48 минут')}</button></div>
+    <h3>${tr('Fast-forward', 'Быстрый прогон')}</h3><div class="row">${fast600}<button class="btn" data-fast="${DAY}">${tr('One day in 48 simulated minutes', 'Сутки, сжатые в 48 минут')}</button></div>
     <p class="note" id="st-prog"></p>
     <details class="how"><summary>${tr('Build a diagram', 'Как собрать стенд')}</summary><ol>
       <li>${tr('Select a node type to add it to the canvas.', 'Нажмите узел в списке, и он появится на холсте.')}</li>
@@ -62,7 +63,11 @@ function createResults(ctx) {
     const apiNodes = G.nodes.filter((n) => n.type === 'api');
     const apiCalls = apiNodes.reduce((a, n) => a + (session.reading(n.id)?.received || 0), 0);
     const apiCost = apiNodes.reduce((a, n) => a + (session.reading(n.id)?.cost || 0), 0);
-    setHTML($('#st-money'), !started ? idle : kv([[message('Spent in {0}', 'Потрачено за {0}', clock(s.T)), usd(s.cost)], [tr('Per hour', 'В час'), usd(s.perHour)], [tr('Per year at this load', 'В год при такой нагрузке'), warming ? '—' : usd(s.perYear)],
+    setHTML($('#st-money'), !started ? idle : kv([
+      [tr('TTFT p50 / p95', 'TTFT p50 / p95'), secs(s.ttft50) + ' / ' + secs(s.ttft95) + tr(' s', ' с')],
+      [tr('End-to-end p95', 'Полное время p95'), secs(s.e2e95) + tr(' s', ' с')],
+      [tr('Successful', 'Успешных'), metricPct('okShare', s.okShare)],
+      [message('Spent in {0}', 'Потрачено за {0}', clock(s.T)), usd(s.cost)], [tr('Per hour', 'В час'), usd(s.perHour)], [tr('Per year at this load', 'В год при такой нагрузке'), warming ? '—' : usd(s.perYear)],
       [tr('Per successful request', 'За успешный запрос'), warming ? '—' : usd(s.perReq)], [tr('Per million output tokens', 'За млн токенов ответа'), warming ? '—' : usd(s.perMTok)],
       ...(apiNodes.length ? [[tr('External API calls', 'Вызовов внешнего API'), num(apiCalls)], [tr('External API spend', 'Расход на внешний API'), usd(apiCost)]] : []),
       ...(s.nOwn ? [[tr('Idle time on owned GPUs', 'Своё железо простаивает'), num(s.ownIdleDay) + tr(' GPU-hours/day', ' GPU-ч в сутки')]] : [])]));
@@ -257,7 +262,7 @@ function createResults(ctx) {
     chunks = 0;
     ctx.renderChaos(); ctx.renderLive(true);
     if (kind === 'done' && typeof window !== 'undefined' && typeof CustomEvent === 'function') {
-      window.dispatchEvent(new CustomEvent('drylay:run-complete'));
+      window.dispatchEvent(new CustomEvent('drylay:run-complete', { detail: { case: ctx.caseSlug ? ctx.caseSlug() : null } }));
     }
   }
 

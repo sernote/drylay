@@ -86,7 +86,7 @@ npx @ser_no/drylay capacity gateway.json --find nodes --pool "@llm" --traffic 2 
 
 ## Cases
 
-Nine cases ask platform questions. Seven compare variants A and B on the same requests. [Stream speed](cases/stream-speed-limit) compares two traffic levels instead: half of current traffic in A, current traffic in B. The GLM-5 case runs a single variant fitted to measurements and checks it against a held-out benchmark. CI checks the claims of every case.
+Ten cases ask platform questions. Eight compare variants A and B on the same requests. [Stream speed](cases/stream-speed-limit) compares two traffic levels instead: half of current traffic in A, current traffic in B. The GLM-5 case runs a single variant fitted to measurements and checks it against a held-out benchmark. CI checks the claims of every case.
 
 | Case | Result | Demo |
 | --- | --- | --- |

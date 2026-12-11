@@ -46,22 +46,26 @@ function metrikaSnippet() {
     goal('open_source', p);
   });
   var caseEdited = false;
-  window.addEventListener('drylay:run-complete', function() { goal('case_run_complete'); });
+  window.addEventListener('drylay:run-complete', function(e) {
+    if (e.detail && e.detail.case) goal('case_run_complete', { case: e.detail.case });
+  });
+  window.addEventListener('drylay:share-copied', function() { goal('share_copy_success'); });
+  window.addEventListener('drylay:case-edited', function(e) {
+    if (!caseEdited) { caseEdited = true; goal('case_edit', e.detail && e.detail.case ? { case: e.detail.case } : undefined); }
+  });
   document.addEventListener('click', function(e) {
     var t = e.target && e.target.closest ? e.target : null;
     if (!t) return;
     var el;
     if ((el = t.closest('#run'))) { if (el.getAttribute('aria-pressed') === 'false') goal('sim_run', { mode: 'live' }); return; }
     if (t.closest('[data-fast]')) { goal('sim_run', { mode: 'fast' }); return; }
-    if (t.closest('[data-case-variant], [data-shared-ab]')) { goal('case_variant_switch'); return; }
-    if (t.closest('.case-card .variants a, #cases-pop a, #case-menu a')) { goal('case_switch'); return; }
-    if (t.closest('#pal [data-type], [data-chaos]')) {
-      goal('interact');
-      if (!caseEdited && document.querySelector('#insp .case-card')) { caseEdited = true; goal('case_edit'); }
+    if (t.closest('[data-case-variant], [data-shared-ab]')) {
+      if (!(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) goal('case_variant_switch');
       return;
     }
+    if (t.closest('.case-card .variants a, #cases-pop a, #case-menu a')) { goal('case_switch'); return; }
+    if (t.closest('#pal [data-type], [data-chaos]')) { goal('interact'); return; }
     if (t.closest('button[data-copy-cmd]')) { goal('copy_cli'); return; }
-    if (t.closest('#share-copy, #share-embed-copy')) { goal('share_copy_success'); return; }
     if (t.closest('#share, [data-dlg="json"]')) { goal('share_open'); return; }
   }, true);
 })();
@@ -113,19 +117,20 @@ const GALLERY_CATS = [
   { id: 'failures', en: 'Failures', ru: 'Сбои и отказы' },
 ];
 
+const dec = (s, ru) => (ru ? s.replace('.', ',') : s);
 const GALLERY_METRICS = {
-  ttft95: { en: 'TTFT p95', ru: 'TTFT p95', f: (v, ru) => (v < 1 ? v.toFixed(2) : v < 10 ? v.toFixed(2) : v.toFixed(1)) + (ru ? ' с' : ' s') },
-  ttft50: { en: 'TTFT p50', ru: 'TTFT p50', f: (v, ru) => (v < 1 ? v.toFixed(2) : v.toFixed(1)) + (ru ? ' с' : ' s') },
-  e2e95: { en: 'End-to-end p95', ru: 'Полное время p95', f: (v, ru) => (v < 10 ? v.toFixed(2) : v.toFixed(1)) + (ru ? ' с' : ' s') },
-  tpot95: { en: 'TPOT p95', ru: 'TPOT p95', f: (v, ru) => v.toFixed(1) + (ru ? ' мс' : ' ms') },
-  tpot50: { en: 'TPOT p50', ru: 'TPOT p50', f: (v, ru) => v.toFixed(1) + (ru ? ' мс' : ' ms') },
-  hit: { en: 'Prompt from cache', ru: 'Промпт из кэша', f: (v) => `${(v * 100).toFixed(1)}%` },
-  perHour: { en: '$ per hour', ru: '$ в час', f: (v) => `$${v < 10 ? v.toFixed(2) : v.toFixed(1)}` },
-  perReq: { en: '$ per request', ru: '$ за запрос', f: (v) => `$${v < 0.01 ? v.toFixed(4) : v.toFixed(3)}` },
-  peak: { en: 'Peak pool load', ru: 'Пик загрузки', f: (v) => `${(v * 100).toFixed(1)}%` },
-  util: { en: 'Pool utilization', ru: 'Загрузка пула', f: (v) => `${(v * 100).toFixed(1)}%` },
-  okShare: { en: 'Successful', ru: 'Успешных', f: (v) => `${(v * 100).toFixed(1)}%` },
-  need: { en: 'Nodes needed', ru: 'Нужно нод', f: (v, _ru, side) => (side && side.needAtLeast ? '≥ ' : '') + (v % 1 ? v.toFixed(1) : String(v)) },
+  ttft95: { en: 'TTFT p95', ru: 'TTFT p95', f: (v, ru) => dec(v < 1 ? v.toFixed(2) : v < 10 ? v.toFixed(2) : v.toFixed(1), ru) + (ru ? ' с' : ' s') },
+  ttft50: { en: 'TTFT p50', ru: 'TTFT p50', f: (v, ru) => dec(v < 1 ? v.toFixed(2) : v.toFixed(1), ru) + (ru ? ' с' : ' s') },
+  e2e95: { en: 'End-to-end p95', ru: 'Полное время p95', f: (v, ru) => dec(v < 10 ? v.toFixed(2) : v.toFixed(1), ru) + (ru ? ' с' : ' s') },
+  tpot95: { en: 'TPOT p95', ru: 'TPOT p95', f: (v, ru) => dec(v.toFixed(1), ru) + (ru ? ' мс' : ' ms') },
+  tpot50: { en: 'TPOT p50', ru: 'TPOT p50', f: (v, ru) => dec(v.toFixed(1), ru) + (ru ? ' мс' : ' ms') },
+  hit: { en: 'Prompt from cache', ru: 'Промпт из кэша', f: (v, ru) => `${dec((v * 100).toFixed(1), ru)}%` },
+  perHour: { en: '$ per hour', ru: '$ в час', f: (v, ru) => `$${dec(v < 10 ? v.toFixed(2) : v.toFixed(1), ru)}` },
+  perReq: { en: '$ per request', ru: '$ за запрос', f: (v, ru) => `$${dec(v < 0.01 ? v.toFixed(4) : v.toFixed(3), ru)}` },
+  peak: { en: 'Peak pool load', ru: 'Пик загрузки', f: (v, ru) => `${dec((v * 100).toFixed(1), ru)}%` },
+  util: { en: 'Pool utilization', ru: 'Загрузка пула', f: (v, ru) => `${dec((v * 100).toFixed(1), ru)}%` },
+  okShare: { en: 'Successful', ru: 'Успешных', f: (v, ru) => `${dec((v * 100).toFixed(1), ru)}%` },
+  need: { en: 'Nodes needed', ru: 'Нужно нод', f: (v, ru, side) => (side && side.needAtLeast ? '≥ ' : '') + dec(v % 1 ? v.toFixed(1) : String(v), ru) },
   tokPerSec: { en: 'Output tok/s', ru: 'Выход ток/с', f: (v) => String(Math.round(v)) },
   arr: { en: 'Requests', ru: 'Запросов', f: (v) => String(Math.round(v)) },
 };
@@ -192,7 +197,7 @@ function casesGalleryPage(records, siteBase = 'https://drylay.tech/') { // renam
       ? `<tr><th>${escHtml(r.en)}</th><td>${escHtml(r.aEn)}</td><td>${escHtml(r.bEn)}</td><td class="${escAttr(r.cls)}">${escHtml(r.delta)}</td></tr>`
       : `<tr><th>${escHtml(r.en)}</th><td colspan="3">${escHtml(r.aEn)}</td></tr>`)).join('');
     const tbl = c.rows.length
-      ? `<table class="mini"><thead><tr><th></th><th>A</th>${c.hasB ? '<th>B</th><th>Δ</th>' : '<th colspan="2"></th>'}</tr></thead><tbody>${trs}</tbody></table>`
+      ? `<table class="mini"><thead><tr><th></th>${c.hasB ? '<th>A</th><th>B</th><th>Δ</th>' : '<th colspan="3">A</th>'}</tr></thead><tbody>${trs}</tbody></table>`
       : '';
     const cmd = `npx @ser_no/drylay case run ${c.slug}`;
     return `<article class="card" data-slug="${escAttr(c.slug)}" data-tags="${escAttr(c.tags.join(' '))}">
@@ -380,7 +385,7 @@ ${metrika}
           ? '<tr><th>' + esc(r[lang]) + '</th><td>' + esc(a) + '</td><td>' + esc(b) + '</td><td class="' + esc(r.cls) + '">' + esc(r.delta) + '</td></tr>'
           : '<tr><th>' + esc(r[lang]) + '</th><td colspan="3">' + esc(a) + '</td></tr>';
       }).join('');
-      const tbl = c.rows.length ? '<table class="mini"><thead><tr><th></th><th>A</th>' + (c.hasB ? '<th>B</th><th>Δ</th>' : '<th colspan="2"></th>') + '</tr></thead><tbody>' + trs + '</tbody></table>' : '';
+      const tbl = c.rows.length ? '<table class="mini"><thead><tr><th></th>' + (c.hasB ? '<th>A</th><th>B</th><th>Δ</th>' : '<th colspan="3">A</th>') + '</tr></thead><tbody>' + trs + '</tbody></table>' : '';
       return '<article class="card" data-slug="' + esc(c.slug) + '"' + (show ? '' : ' hidden') + '>'
         + '<div class="meta">' + tagsHtml + '</div>'
         + '<h2><a href="' + esc(href) + '">' + esc(copy.title) + '</a></h2>'
@@ -389,7 +394,7 @@ ${metrika}
         + (copy.answer ? '<p class="ans">' + esc(copy.answer) + '</p>' : '')
         + '<div class="acts">'
         + '<a class="btn primary" href="' + esc(href) + '">' + esc(t('Open in simulator', 'Открыть')) + '</a>'
-        + '<button type="button" class="btn" data-embed="' + esc(c.slug) + '">' + esc(t('Embed <iframe>', 'Embed')) + '</button>'
+        + '<button type="button" class="btn" data-embed="' + esc(c.slug) + '">' + esc(t('Embed <iframe>', 'Встроить')) + '</button>'
         + '<button type="button" class="btn ghost" data-copy-cmd="' + esc(cmd) + '" title="' + esc(cmd) + '">' + esc(t('Copy CLI', 'CLI')) + '</button>'
         + '</div></article>';
     }).join('');
@@ -436,6 +441,8 @@ ${metrika}
       if (!item) return;
       $('g-embed-title').textContent = t('Embed: ', 'Встроить: ') + (item[lang] || item.en).title;
       $('g-lbl-theme').textContent = t('Theme', 'Тема');
+      $('g-e-theme').options[0].textContent = t('Light', 'Светлая');
+      $('g-e-theme').options[1].textContent = t('Dark', 'Тёмная');
       $('g-lbl-var').textContent = t('Variant', 'Вариант');
       $('g-lbl-lang').textContent = t('Language', 'Язык');
       $('g-lbl-auto').textContent = t('Autorun', 'Автозапуск');

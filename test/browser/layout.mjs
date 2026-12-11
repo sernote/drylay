@@ -545,20 +545,25 @@ export const checks = [
   {
     name: 'a 390×844 window keeps a 1-row header, a 40 px chart strip, and a compact 1-row scrollable KPI strip',
     async run({ open }) {
-      const { page } = await open({ viewport: { width: 390, height: 844 } });
-      const f = await footer(page);
-      assert.equal(Math.round(f.chart.width), 390, 'the chart spans the window');
-      assert.equal(Math.round(f.chart.height), 40, 'the chart keeps its 40 px strip');
-      assert.ok(f.chart.bottom <= f.strip.top + 1.5, 'the chart sits above the metrics');
-      const mobile = await page.evaluate(() => {
-        const top = document.querySelector('#top').getBoundingClientRect();
-        const met = document.querySelector('#met').getBoundingClientRect();
-        const kpis = [...document.querySelectorAll('.kpis .kpi')].map((el) => Math.round(el.getBoundingClientRect().top));
-        return { topH: Math.round(top.height), metH: Math.round(met.height), kpiRows: new Set(kpis).size };
-      });
-      assert.ok(mobile.topH <= 46, `mobile header stays on 1 row (${mobile.topH}px)`);
-      assert.equal(mobile.kpiRows, 1, 'mobile KPIs stay on 1 horizontal row');
-      assert.ok(mobile.metH <= 100, `mobile footer stays compact (${mobile.metH}px)`);
+      for (const language of ['en', 'ru']) {
+        const { page } = await open({ viewport: { width: 390, height: 844 }, hash: `?lang=${language}` });
+        await page.evaluate(() => document.fonts.ready);
+        await setLanguage(page, language);
+        const f = await footer(page);
+        assert.equal(Math.round(f.chart.width), 390, `the chart spans the window (${language})`);
+        assert.equal(Math.round(f.chart.height), 40, `the chart keeps its 40 px strip (${language})`);
+        assert.ok(f.chart.bottom <= f.strip.top + 1.5, `the chart sits above the metrics (${language})`);
+        const mobile = await page.evaluate(() => {
+          const top = document.querySelector('#top').getBoundingClientRect();
+          const met = document.querySelector('#met').getBoundingClientRect();
+          const kpis = [...document.querySelectorAll('.kpis .kpi')].map((el) => Math.round(el.getBoundingClientRect().top));
+          return { topH: Math.round(top.height), metH: Math.round(met.height), kpiRows: new Set(kpis).size };
+        });
+        assert.ok(mobile.topH <= 46, `mobile header stays on 1 row (${language}, ${mobile.topH}px)`);
+        assert.equal(mobile.kpiRows, 1, `mobile KPIs stay on 1 horizontal row (${language})`);
+        assert.ok(mobile.metH <= 100, `mobile footer stays compact (${language}, ${mobile.metH}px)`);
+        await page.context().close();
+      }
     },
   },
   {
