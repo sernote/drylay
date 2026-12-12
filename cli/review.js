@@ -10,7 +10,7 @@ const { DEMO, ReviewError, settings, invalid } = require("../experiments/review-
 const { review } = require("../experiments/review.js");
 const { addReplica } = require("../experiments/review-replicas.js");
 const { readPlan, makePlan, linkDocument, validateScenario } = require("../review/portable.js");
-const { markdown, warnings, headline, focus } = require("../review/report.js");
+const { markdown, warnings, headline, focus, shortChanges } = require("../review/report.js");
 
 function readPair(pos, opt, { dur, parseEvents, withSets }) {
   if (opt["add-replica"] && (pos.length !== 1 || opt.demo || opt.spec != null || opt["set-b"]))
@@ -111,7 +111,7 @@ function link(plan, opt, edition) {
 // Every tested point, with a witness for every condition on the candidate. The full sample matrix
 // belongs in --report-file or --json. Leave out large node orders, event scripts and trace data.
 function compact(r) {
-  const changes = r.changes.slice(0, 8).map((c) => (JSON.stringify(c).length > 160 ? { field: c.field, omitted: true } : c));
+  const changes = shortChanges(r).map((c) => (JSON.stringify(c).length > 160 ? { field: c.field, omitted: true } : c));
   const points = r.points.map((p) => ({
     load: p.load,
     required: p.required,

@@ -62,6 +62,16 @@ test('review --add-replica routes the GLM trace once and exports an actual alter
     assert.ok(answer.result.changes.some((c) => c.node === router.id && c.field === field && c.to === to), field);
   }
   assert.equal(answer.result.omittedChanges, 0);
+  const created = answer.result.changes.filter((c) => c.field === 'type').map((c) => c.to);
+  assert.deepEqual(created, ['router', 'llm']);
+  const out = path.join(temp(t), 'review.md');
+  call([...args, '-o', out]);
+  const note = fs.readFileSync(out, 'utf8');
+  assert.equal(call(args), note);
+  assert.ok(note.includes('model\\~2.type  ∅ → llm'));
+  assert.ok(note.includes('model\\~router.calls') && note.includes('model\\~router.failover'));
+  assert.ok(note.indexOf('model\\~2.type') < note.indexOf('model\\~router.spill'));
+  assert.doesNotMatch(note, /more changes/);
   const shared = ask([...args, '--set', '@llm.costHour=12']);
   for (const v of shared.recipe.variants) assert.deepEqual(v.overrides, ['@llm.costHour=12']);
   assert.equal(shared.recipe.variants[1].derive, 'add-replica');
@@ -75,6 +85,18 @@ test('review --add-replica routes the GLM trace once and exports an actual alter
     assert.equal(ask([...flags, '--add-replica', '--slo', 'arr>=1'], 2).error.field, '--add-replica');
   }
   assert.equal(ask([file, '--set', '@router.strategy=standby', '--add-replica', '--slo', 'arr>=1'], 2).error.field, '--add-replica');
+});
+
+test('Markdown and agent-v1 both bound long change lists and account for every omission', () => {
+  const args = ['scenarios/gateway.json', '--set-b', 'pool:@llm=12', '--slo', 'arr>=1', ...fast];
+  const { result } = ask(args);
+  const full = JSON.parse(call([...args, '--json']));
+  const note = call(args);
+  assert.equal(full.changes.length, 10);
+  assert.deepEqual(result.changes, full.changes.slice(0, 8));
+  assert.equal(result.omittedChanges, 2);
+  assert.match(note, /\+2 more changes/);
+  assert.ok(note.includes('n4\\~10.type') && !note.includes('n4\\~11.type'));
 });
 
 test('review keeps literal pool cloning visible as a serial call, including in agent-v1', () => {

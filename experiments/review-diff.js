@@ -38,6 +38,7 @@ function assumptions(g) {
 
 function diff(a, b) {
   const changes = [],
+    newRouterSettings = [],
     traffic = new Set();
   const A = callOrder(a),
     B = callOrder(b);
@@ -51,8 +52,8 @@ function diff(a, b) {
       y = B.byId.get(id);
     if (!x || !y || x.type !== y.type) {
       add(id, 'type', x?.type ?? null, y?.type ?? null);
-      if (y && kindOf(y.type) === 'router')
-        for (const k of fields.router) if (y.p[k] != null) add(id, k, null, y.p[k]);
+      // In bounded reports, show the new nodes and connections before the added router's settings.
+      if (y && kindOf(y.type) === 'router') newRouterSettings.push(y);
       if (client(x) || client(y)) traffic.add('clients');
     } else {
       for (const k of new Set([...Object.keys(x.p), ...Object.keys(y.p)])) {
@@ -84,6 +85,8 @@ function diff(a, b) {
   const inputs = (events, side) => events.filter((e) => client(side.byId.get(e.id)) && !(e.m === 'flag' && e.a[0] === 'bust'));
   if (!equal(inputs(ea, A), inputs(eb, B))) traffic.add('events');
   if (a.cfg.thr !== b.cfg.thr) add(null, 'cfg.thr', a.cfg.thr, b.cfg.thr);
+  for (const router of newRouterSettings)
+    for (const k of fields.router) if (router.p[k] != null) add(router.id, k, null, router.p[k]);
   return { changes, trafficReasons: [...traffic] };
 }
 module.exports = { diff, assumptions };

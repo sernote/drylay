@@ -80,6 +80,8 @@ function target(c) {
   return (c.source ? c.source + ' · ' : '') + label(c.metric) + ' ' + op + ' ' + value(c.metric, c.threshold, { precise: true });
 }
 
+// The short agent answer and the PR note both fit a router, its policy, the connections and the replica.
+const shortChanges = (r) => r.changes.slice(0, 8);
 function changeText(x) {
   const val = (v) => (v == null ? '∅' : typeof v === 'object' ? JSON.stringify(v) : String(v));
   const id = x.node == null ? '' : x.node + '.';
@@ -272,8 +274,10 @@ function markdown(r, { attachPlan = false } = {}) {
   const important = cautions(r);
   for (const text of important) out.push('> ' + safe(text), '');
   if (r.changes.length) {
-    for (const x of r.changes.slice(0, 6)) out.push('- ' + brief(changeText(x)));
-    if (r.changes.length > 6) out.push('- +' + (r.changes.length - 6) + t(' more changes', ' других изменений'));
+    const shown = shortChanges(r);
+    for (const x of shown) out.push('- ' + brief(changeText(x)));
+    const omitted = r.changes.length - shown.length;
+    if (omitted) out.push('- +' + omitted + t(' more changes', ' других изменений'));
   } else out.push(t('No effective differences detected.', 'Различий в параметрах и вызовах нет.'));
   out.push(
     '',
@@ -394,6 +398,7 @@ module.exports = {
   value,
   target,
   changeText,
+  shortChanges,
   focus,
   witness,
   headline,

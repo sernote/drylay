@@ -59,7 +59,10 @@ export const checks = [
   {
     name: 'a direct LLM gets a router and one call per request when adding a replica',
     async run({ open, repo }) {
-      const { page } = await open({ hash: '?case=inferencex-glm5-decode&lang=ru' });
+      const { page } = await open({
+        hash: '?case=inferencex-glm5-decode&lang=ru',
+        init: () => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (s) => { window.note = s; } } }),
+      });
       const before = await board(page);
       await begin(page);
       const plan = await planOf(page);
@@ -77,6 +80,10 @@ export const checks = [
       assert.deepEqual(report.points, fromCLI.points);
       assert.deepEqual(report.changes, fromCLI.changes);
       assert.deepEqual(report.assumptions, fromCLI.assumptions);
+      await page.locator('#rv-markdown').click();
+      const note = await page.evaluate(() => window.note);
+      assert.ok(note.includes('model\\~2.type  ∅ → llm'));
+      assert.ok(note.includes('model\\~router.calls') && note.includes('model\\~router.failover'));
       assert.equal(report.trafficMatched, true);
       assert.equal(report.basis.b, 'assumed');
       await close(page);
