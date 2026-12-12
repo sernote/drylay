@@ -4,8 +4,8 @@ These are the maintainer steps for publishing a version. CI tests every change, 
 
 ## This release
 
-- **Version:** 0.2.2, tag `v0.2.2`. Versions 0.1.0, 0.2.0 and 0.2.1 are on npm and cannot be published again.
-- **Release notes:** `docs/releases/v0.2.2.md`, with the Russian translation in `docs/releases/v0.2.2.ru.md`
+- **Version:** 0.2.3, tag `v0.2.3`. Versions 0.1.0, 0.2.0, 0.2.1 and 0.2.2 are on npm and cannot be published again.
+- **Release notes:** `docs/releases/v0.2.3.md`, with the Russian translation in `docs/releases/v0.2.3.ru.md`
 - **Description:** Runnable platform model: test changes in browser or CLI on the same JSON before prod.
 - **Website:** https://drylay.tech/
 - **Topics:** `capacity-planning`, `discrete-event-simulation`, `inference`, `llm`, `llmops`, `prefix-caching`, `simulation`
@@ -23,10 +23,10 @@ node build.js --check
 node cli.js schema | diff -u docs/SCHEMA.md -
 DRYLAY_LANG=ru node cli.js schema | diff -u docs/SCHEMA.ru.md -
 node test/browser.mjs
-node scripts/release-assets.js v0.2.2 "$(mktemp -d)/downloads"
+node scripts/release-assets.js v0.2.3 "$(mktemp -d)/downloads"
 ```
 
-The last command refuses any tag other than `v` plus the version in `package.json`. It writes the downloads the GitHub release will get, `drylay.html` and `ser_no-drylay-0.2.2.tgz`, and prints their sizes and SHA-256 digests.
+The last command refuses any tag other than `v` plus the version in `package.json`. It writes the downloads the GitHub release will get, `drylay.html` and `ser_no-drylay-0.2.3.tgz`, and prints their sizes and SHA-256 digests.
 
 ## 2. Merge to main
 
@@ -39,19 +39,19 @@ Tag the merged commit and publish from it. The `prepare` step builds the page in
 ```sh
 git switch --detach <merged commit>
 git status --short
-git tag -a v0.2.2 -m "Drylay 0.2.2"
+git tag -a v0.2.3 -m "Drylay 0.2.3"
 npm publish --access public --dry-run
 npm publish --access public
-git push origin v0.2.2
-npm view @ser_no/drylay@0.2.2 version homepage
+git push origin v0.2.3
+npm view @ser_no/drylay@0.2.3 version homepage
 ```
 
-`git status --short` must print nothing. `npm view` should print 0.2.2 and https://drylay.tech/.
+`git status --short` must print nothing. `npm view` should print 0.2.3 and https://drylay.tech/.
 
 ## 4. Publish the GitHub release
 
 ```sh
-gh release create v0.2.2 --verify-tag --title "Drylay 0.2.2" --notes-file docs/releases/v0.2.2.md
+gh release create v0.2.3 --verify-tag --title "Drylay 0.2.3" --notes-file docs/releases/v0.2.3.md
 ```
 
 The `release` workflow run checks the tag with `scripts/release-assets.js` and attaches `drylay.html` and the npm archive. If the tag and the version differ, the run fails and attaches nothing.

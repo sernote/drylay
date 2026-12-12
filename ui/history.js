@@ -51,6 +51,7 @@ function createHistory(limit = 100) {
       return step;
     },
     seal() { open = null; },
+    clear() { done = []; undone = []; open = null; },
     undo() { open = null; const s = done.pop() || null; if (s) undone.push(s); return s; },
     redo() { open = null; const s = undone.pop() || null; if (s) done.push(s); return s; },
     has: (step) => done.includes(step),

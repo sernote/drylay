@@ -83,8 +83,11 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
       <button id="share" data-ru="Поделиться схемой">Share scenario</button>
       <button data-stand data-ru="Итоги стенда: деньги и мощность">Run summary and capacity</button>
       <button data-dlg="json" data-ru="Экспорт и импорт JSON">Export or import JSON</button>
+      <button id="menu-fit" class="mob-only" data-ru="Вписать схему">Fit diagram</button>
+      <button id="menu-theme" data-ru="Тема: авто">Theme: Auto</button>
       <button data-dlg="model" data-ru="Как считает модель">How the model works</button>
       <button data-dlg="keys" data-ru="Горячие клавиши">Keyboard shortcuts</button>
+      <a id="menu-github" class="mob-only" target="_blank" rel="noopener noreferrer" href="https://github.com/sernote/drylay" data-ru="Исходный код на GitHub">GitHub</a><!-- rename: keep: the upstream repository -->
       </div>
       <div class="col">
       <p data-ru="Кейсы, проверенные в CLI">Cases checked by the CLI</p>
@@ -117,16 +120,16 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
 
 <footer id="met">
   <div class="kpis">
-    <div class="kpi basis b-assumed"><b id="k-basis" data-ru="условно">Assumed</b><span data-ru="Основание чисел">Evidence</span></div>
-    <div class="kpi"><b id="k-rps">—</b><span data-ru="Вход, rps">Incoming req/s</span></div>
-    <div class="kpi"><b id="k-ok">—</b><span data-ru="Успешных, 10 с">Success rate (10 s)</span></div>
-    <div class="kpi errs"><b id="k-err">—</b><span data-ru="Ошибки за 10 с">Errors in 10 s</span></div>
-    <div class="kpi"><b id="k-ttft">—</b><span data-ru="TTFT p50 / p95, с (10 с)">TTFT p50 / p95, s (10 s)</span></div>
-    <div class="kpi"><b id="k-e2e">—</b><span data-ru="Полный ответ p95, с (10 с)">End-to-end p95, s (10 s)</span></div>
-    <div class="kpi" title="Run cost divided by successful completions during the same period" data-ru-title="Расходы за прогон, делённые на успешные завершения за то же время"><b id="k-cost">—</b><span data-ru="$ за успешный (прогон)">$ per successful req (run)</span></div>
-    <div class="kpi"><b id="k-util">—</b><span data-ru="Загрузка LLM (прогон)">LLM utilization (run)</span></div>
-    <div class="kpi"><b id="k-hit">—</b><span data-ru="Промпт из кэша, 10 с">Cached prompt (10 s)</span></div>
-    <div class="kpi"><b id="k-tok">—</b><span data-ru="Генерация, ток/с">Output tokens/s</span></div>
+    <div class="kpi basis b-assumed" title="Evidence basis of the model parameters" data-ru-title="Основание чисел модели"><b id="k-basis" data-ru="условно">Assumed</b><span data-ru="Основание">Evidence</span></div>
+    <div class="kpi" title="Incoming request rate (req/s)" data-ru-title="Входящий поток запросов (rps)"><b id="k-rps">—</b><span data-ru="Вход, rps">In, req/s</span></div>
+    <div class="kpi" title="Success rate over the last 10 s" data-ru-title="Доля успешных за последние 10 с"><b id="k-ok">—</b><span data-ru="Усп., 10 с">OK, 10 s</span></div>
+    <div class="kpi errs" role="button" tabindex="0" title="Errors in the last 10 s" data-ru-title="Ошибки за последние 10 с"><b id="k-err">—</b><span data-ru="Ошибки, 10 с">Errors, 10 s</span></div>
+    <div class="kpi" title="TTFT p50 / p95 in seconds (10 s window)" data-ru-title="TTFT p50 / p95 в секундах (окно 10 с)"><b id="k-ttft">—</b><span data-ru="TTFT p50/95">TTFT p50/95</span></div>
+    <div class="kpi" title="End-to-end p95 latency in seconds (10 s window)" data-ru-title="Полное время ответа p95, с (окно 10 с)"><b id="k-e2e">—</b><span data-ru="Ответ p95">E2E p95</span></div>
+    <div class="kpi" title="Run cost divided by successful completions during the same period" data-ru-title="Расходы за прогон, делённые на успешные завершения за то же время"><b id="k-cost">—</b><span data-ru="$/запр.">$/req (run)</span></div>
+    <div class="kpi" title="LLM utilization across the run" data-ru-title="Загрузка LLM за прогон"><b id="k-util">—</b><span data-ru="LLM загр.">LLM util</span></div>
+    <div class="kpi" title="Prompt tokens served from cache (10 s window)" data-ru-title="Доля промпта из кэша (окно 10 с)"><b id="k-hit">—</b><span data-ru="Кэш, 10 с">Cached, 10 s</span></div>
+    <div class="kpi" title="Output tokens per second" data-ru-title="Генерация, токенов в секунду"><b id="k-tok">—</b><span data-ru="Ток/с">Out tok/s</span></div>
   </div>
   <div class="chartbox"><canvas id="chart"></canvas><span id="ch-label">TTFT p95</span></div>
 </footer>

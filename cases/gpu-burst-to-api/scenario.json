@@ -1,0 +1,110 @@
+{
+  "dir": "h",
+  "basis": "assumed",
+  "cfg": { "thr": 75 },
+  "events": [
+    { "t": 30, "do": "spike", "node": "c1", "sec": 20 }
+  ],
+  "nodes": [
+    {
+      "id": "c1",
+      "type": "source",
+      "name": "Chat",
+      "x": 40,
+      "y": 130,
+      "p": {
+        "rps": 2,
+        "prompt": 3000,
+        "sharedPct": 60,
+        "prefixes": 4,
+        "out": 300,
+        "profile": "flat",
+        "nightPct": 15,
+        "klass": "interactive",
+        "timeout": 60,
+        "deadline": 300
+      }
+    },
+    {
+      "id": "g1",
+      "type": "gateway",
+      "name": "LLM gateway",
+      "x": 270,
+      "y": 130,
+      "p": {
+        "ms": 5,
+        "limit": 0,
+        "retries": 0,
+        "attemptTimeout": 0,
+        "retryBudget": 20,
+        "retryBackoffMs": 200
+      }
+    },
+    {
+      "id": "r1",
+      "type": "router",
+      "name": "Router",
+      "x": 500,
+      "y": 130,
+      "p": {
+        "strategy": "standby",
+        "primary": "l1",
+        "standby": "a1",
+        "easyPct": 70,
+        "escalatePct": 15,
+        "spill": false,
+        "spillGap": 30,
+        "spillRatio": 2,
+        "burst": true,
+        "failover": true
+      }
+    },
+    {
+      "id": "l1",
+      "type": "llm",
+      "name": "Owned GPU",
+      "x": 750,
+      "y": 40,
+      "p": {
+        "maxSeqs": 32,
+        "prefillTps": 18000,
+        "decodeTps": 55,
+        "cacheK": 400,
+        "costHour": 5,
+        "billing": "own",
+        "queueMax": 8,
+        "batchPenalty": 1.2,
+        "maxBatchedTokens": 2048,
+        "warmup": 20,
+        "sleepAfter": 0,
+        "batchCap": 50
+      }
+    },
+    {
+      "id": "a1",
+      "type": "api",
+      "name": "External API",
+      "x": 750,
+      "y": 210,
+      "p": {
+        "ttftMs": 400,
+        "tps": 80,
+        "limit": 0,
+        "priceIn": 3,
+        "priceCached": 0.3,
+        "priceOut": 15,
+        "cacheTtl": 300,
+        "prefillTps": 0,
+        "itpm": 0,
+        "otpm": 0,
+        "priceCacheWrite": 0
+      }
+    }
+  ],
+  "edges": [
+    { "from": "c1", "to": "g1" },
+    { "from": "g1", "to": "r1" },
+    { "from": "r1", "to": "l1" },
+    { "from": "r1", "to": "a1" }
+  ]
+}

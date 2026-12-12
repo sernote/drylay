@@ -135,16 +135,25 @@ export const checks = [
       const { page } = await open({ hash: '?embed=1&theme=dark&lang=en&case=agent-tight-cache' });
       const links = await variantLinks(page);
       assert.deepEqual(links, ['?lang=en&case=agent-tight-cache&variant=b&embed=1&theme=dark']);
-      await navigate(page, () => page.locator('#insp .case-card .variants a').first().click());
+      await page.evaluate(() => { window.__noReload = true; });
+      await page.locator('#insp .case-card .variants a').first().click();
+      assert.equal(await page.evaluate(() => window.__noReload), true, 'A→B inside embed switches in-place without reloading');
       assert.deepEqual(await query(page), { lang: 'en', case: 'agent-tight-cache', variant: 'b', embed: '1', theme: 'dark' });
       assert.equal(await page.evaluate(() => document.body.classList.contains('embed')), true);
       assert.deepEqual(await theme(page), { data: 'dark', paper: THEME.dark.paper });
       assert.equal(await page.locator('#insp .case-card .variants [aria-current]').textContent().then((t) => t.startsWith('B:')), true);
       assert.equal(await page.locator('#embed-link').getAttribute('href'), `${SITE}?case=agent-tight-cache&variant=b&lang=en`);
       assert.deepEqual(await variantLinks(page), ['?lang=en&case=agent-tight-cache&embed=1&theme=dark']);
-      await navigate(page, () => page.locator('#insp .case-card .variants a').first().click());
+      await page.locator('#insp .case-card .variants a').first().click();
+      assert.equal(await page.evaluate(() => window.__noReload), true, 'B→A inside embed switches in-place without reloading');
       assert.deepEqual(await query(page), { lang: 'en', case: 'agent-tight-cache', embed: '1', theme: 'dark' });
       assert.equal(await page.evaluate(() => document.body.classList.contains('embed')), true);
+      // Reloading after an in-place switch to B still opens B embedded in dark theme.
+      await page.locator('#insp .case-card .variants a').first().click();
+      await navigate(page, () => page.reload());
+      assert.deepEqual(await query(page), { lang: 'en', case: 'agent-tight-cache', variant: 'b', embed: '1', theme: 'dark' });
+      assert.equal(await page.evaluate(() => document.body.classList.contains('embed')), true);
+      assert.deepEqual(await theme(page), { data: 'dark', paper: THEME.dark.paper });
     },
   },
   {
@@ -167,6 +176,15 @@ export const checks = [
         assert.equal(await page.evaluate(() => window.__drylay.sim.t), 0, `${hash}: no run starts`);
         assert.equal(await page.locator('#run').getAttribute('aria-pressed'), 'false');
       }
+      // Switching variant B during autorun=1&speed=4 keeps running at 4× without reloading.
+      const auto = (await open({ hash: '?embed=1&lang=en&case=timestamp-in-prompt&autorun=1&speed=4' })).page;
+      await auto.evaluate(() => { window.__noReload = true; });
+      await auto.waitForFunction(() => window.__drylay.sim.t > 1, null, { timeout: 15000 });
+      await auto.locator('#insp .case-card .variants a').first().click();
+      assert.equal(await auto.evaluate(() => window.__noReload), true, 'autorun embed switches in-place');
+      assert.deepEqual(await pressed(auto), ['4']);
+      assert.equal(await auto.locator('#run').getAttribute('aria-pressed'), 'true');
+      await auto.waitForFunction(() => window.__drylay.sim.t > 1 && window.__drylay.sim.R('n1').bust === true, null, { timeout: 15000 });
       // The speed works outside an embed too; the first-visit hint stays out of an autorun.
       const { page } = await open({ hash: '?speed=16&autorun=true' });
       assert.deepEqual(await pressed(page), ['16']);
@@ -195,7 +213,12 @@ export const checks = [
       assert.deepEqual(await theme(page), { data: 'light', paper: THEME.light.paper });
       assert.ok(await chartHas(page, THEME.light.flow) > 20);
       await post({ type: 'drylay:theme', theme: 'dark' });
-      await navigate(page, () => page.locator('#insp .case-card .variants a').first().click());
+      await page.evaluate(() => { window.__noReload = true; });
+      await page.locator('#insp .case-card .variants a').first().click();
+      assert.equal(await page.evaluate(() => window.__noReload), true, 'switching variant after postMessage theme keeps same document');
+      assert.deepEqual(await query(page), { lang: 'en', case: 'timestamp-in-prompt', variant: 'b', embed: '1', theme: 'dark' });
+      assert.deepEqual(await theme(page), { data: 'dark', paper: THEME.dark.paper });
+      await navigate(page, () => page.reload());
       assert.deepEqual(await query(page), { lang: 'en', case: 'timestamp-in-prompt', variant: 'b', embed: '1', theme: 'dark' });
       assert.deepEqual(await theme(page), { data: 'dark', paper: THEME.dark.paper });
     },
