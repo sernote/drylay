@@ -204,6 +204,10 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 .edge .ord { fill: var(--ink-2); font-weight: 500; }
 .edge.live .flow { display: block; animation: march var(--d, 1.2s) linear infinite; }
 .edge.live .wire { stroke: var(--flow); opacity: .35; }
+/* On a crowded overview keep every rate and arrow, but only animate the path being inspected.
+   Zooming in restores the moving flows and card shadows. */
+.overview.dense { --node-shadow: none; }
+.overview.dense .edge:not(.sel):not(:hover) .flow { animation: none; }
 .edge[data-neighbor] .wire, .edge:hover .wire { stroke: var(--flow); stroke-width: 2.4; opacity: 1; }
 .edge[data-neighbor].live .wire { opacity: .55; }
 .edge[data-neighbor] .arrow, .edge:hover .arrow { fill: var(--flow); }

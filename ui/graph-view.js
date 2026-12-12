@@ -296,6 +296,7 @@ function createGraphView(ctx) {
   }
   function renderEdges() {
     const G = graph(), sim = session.sim, order = new Map(), roles = cascadeRoles();
+    world.classList.toggle('dense', G.edges.length >= 32);
     for (const n of G.nodes) {
       if (n.type === 'router') continue;
       const ks = sim.kids(n.id); if (ks.length > 1) ks.forEach((e, i) => order.set(e.id, i + 1));

@@ -209,6 +209,35 @@ const roleLabels = (page) => page.evaluate(() => {
 
 export const checks = [
   {
+    name: 'large overviews reserve motion for the inspected flow and restore it on zoom',
+    async run({ open }) {
+      const { graph } = require('../scale.js');
+      const { page } = await open({ viewport: { width: 1280, height: 800 } });
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      const motion = () => page.locator('.edge.live .flow').evaluateAll((lines) =>
+        lines.filter((line) => getComputedStyle(line).animationName !== 'none').length);
+      async function load(size) {
+        await importJSON(page, graph(size));
+        await page.locator('[data-z="fit"]').click();
+        await page.locator('#run').click();
+        await page.waitForFunction(() => document.querySelectorAll('.edge.live').length >= 2);
+        await page.locator('#run').click();
+      }
+      await load(48);
+      assert.equal(await motion(), 0);
+      assert.ok(await page.locator('.edge.live .lbl').first().textContent(), 'rates remain on the overview');
+      await page.evaluate(() => window.__drylay.select({ kind: 'edge', id: document.querySelector('.edge.live').dataset.id }));
+      assert.equal(await motion(), 1, 'only the selected edge has an animation');
+      for (let i = 0; i < 5; i++) await page.locator('[data-z="in"]').click();
+      assert.ok(await motion() >= 2, 'the detail view keeps every live path');
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      assert.equal(await motion(), 0);
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await load(24);
+      assert.ok(await motion() >= 2, 'a smaller board still shows motion at overview zoom');
+    },
+  },
+  {
     name: 'primary / standby demo: exact requests per cache router at 60, 120 and 180 s, roles on the calls, distinct roles and a stale role kept',
     async run({ open }) {
       const { page } = await open();

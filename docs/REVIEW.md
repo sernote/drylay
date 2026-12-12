@@ -36,7 +36,7 @@ Latency counts successful interactive requests. Rejecting most requests can make
 
 ## Inspect a live run
 
-Press **Run** and select a node to highlight its incoming and outgoing calls. A shortcut beneath the diagram takes you to a down node, a queue or a node with errors. The summary separates arrivals, successes, failures and work still in flight. The success rate uses finished requests. Zoom in on a small screen for detailed labels.
+Press **Run** and select a node to highlight its incoming and outgoing calls. A shortcut beneath the diagram takes you to a down node, a queue or a node with errors. The summary separates arrivals, successes, failures and work still in flight. The success rate uses finished requests. Zoom in on a small screen for detailed labels. In the overview of a diagram with 32 or more connections, hover over or select a connection to see the flow move. Zoom in to see all active flows.
 
 ## What a green result means in a case
 
