@@ -100,6 +100,7 @@ const dumpScenario = (g) => JSON.stringify(T.exportScenario(g), null, 1);
 /* ---------- выбор узлов и правки ---------- */
 // Выбор узлов и правки живут в experiments/variants.js. Ошибку правки он отдаёт кодом, текст на языке вывода — здесь.
 const find = V.selectNodes;
+const { serialCallers } = require('./experiments/review-replicas.js');
 const quote = (text) => locale.t(`"${text}"`, `«${text}»`);
 const names = (g) => g.nodes.map((n) => quote(n.name)).join(', ');
 const nameList = (list) => list.map(quote).join(', ');
@@ -219,12 +220,22 @@ function testedEvents(base, events, sel, tested) {
 }
 const quoted = (warn) => warn.map((w) => '> ' + w);
 const unique = (...lists) => [...new Set(lists.flat())];
+function serialWarning(g, side = '') {
+  const callers = serialCallers(g);
+  if (!callers.length) return [];
+  const message = side + msg("Multiple LLMs are called in sequence. To split traffic, use a router.");
+  return [{ callers, message }];
+}
 // capacity --find nodes grows a pool with copies of its first node and shrinks it to its first nodes in scenario order.
 // Nodes of the pool that differ from the first in type or parameters, names and positions aside → a warning, or none
 const canonical = (p) => JSON.stringify(Object.keys(p).sort().map((k) => [k, p[k]]));
 function mixedPool(g, sel) {
   const [first, ...rest] = find(g, sel), differ = rest.filter((n) => n.type !== first.type || canonical(n.p) !== canonical(first.p));
-  return differ.length ? [msg("Pool {0} mixes nodes with different types or parameters. Differing from {2}: {1}. Growing the pool adds copies of {2}; shrinking it keeps the first nodes in scenario order.", sel, nameList(differ.map((n) => n.name)), quote(first.name))] : [];
+  const warn = [];
+  if (first && serialCallers(g, first).length)
+    warn.push(msg("Growing pool {0} copies connections. The caller will invoke LLMs in sequence. Use a router to split traffic.", sel));
+  if (differ.length) warn.push(msg("Pool {0} mixes nodes with different types or parameters. Differing from {2}: {1}. Growing the pool adds copies of {2}; shrinking it keeps the first nodes in scenario order.", sel, nameList(differ.map((n) => n.name)), quote(first.name)));
+  return warn;
 }
 function parseEvents(list, { strict = false } = {}) {                  // --event "120:kill:LLM-2" или "60:spike:Клиент:30"
   return (list || []).map((s) => {
@@ -407,7 +418,7 @@ const searched = (base, events, traffic, values, cur) => withEvents({ ...base, l
 function cmdRun(pos, opt, agent) {
   if (!pos[0]) die(msg("Supply a scenario file, e.g. node cli.js run scenarios/gateway.json"), missing('scenario'));
   const { g: g0, warn } = loadMeasured(pos[0]), o = common(opt), g = withEvents(withSets(g0, opt.set), o.events);
-  warn.push(...inspectEvents([g], o.events), ...standbyProblems(g).map((x) => x.message));
+  warn.push(...inspectEvents([g], o.events), ...standbyProblems(g).map((x) => x.message), ...serialWarning(g).map((x) => x.message));
   const r = runSeeds(g, o), nodes = nodeMeans(r.runs), standby = standbyMeans(r.runs), even = evenMeans(r.runs);
   const bySrc = bySourceDoc(g, r), agentBySrc = agentBySource(g, r), runs = r.runs.map((x) => summaryOut(x.s, g));
   const doc = () => ({ command: 'run', scenario: pos[0], set: opt.set || [], duration: r.duration, warmup: r.warmup, seeds: o.seeds, basis: basisOf(g), warnings: warn, needAtLeast: r.needAtLeast, ...(r.kvUnfit ? { kvUnfit: true } : {}), mean: r.mean, min: r.min, max: r.max, errors: r.errs, ...(bySrc ? { bySource: bySrc } : {}), nodes, ...(standby ? { standby } : {}), runs });
@@ -449,6 +460,7 @@ function cmdCompare(pos, opt, agent) {
   const gA = withEvents(withSets(A0.g, opt.set), o.events), gB = withEvents(withSets(B0.g, setsB, () => { try { V.withSets(B0.g, opt.set); return '--set-b'; } catch (e) { return '--set'; } }), o.events);
   const sideless = (e, lacking) => { const [no, yes] = lacking[0] === 0 ? ['A', 'B'] : ['B', 'A']; return msg("Variant {0} has no node \"{1}\", so the event at {2} s applies only to variant {3}.", no, e.node, e.t, yes); };
   const evWarn = unique(A0.warn, B0.warn, inspectEvents([gA, gB], o.events, { partial: sideless }));
+  evWarn.push(...[...serialWarning(gA, 'A · '), ...serialWarning(gB, 'B · ')].map((x) => x.message));
   const rawSlo = parseSlo(opt.slo);
   const slo = local(() => resolveSlo(rawSlo, gA), '--slo'); local(() => resolveSlo(rawSlo, gB), '--slo');
   const res = local(() => X.compare.compare(gA, gB, o, rawSlo), '--slo'), { a, b } = res;
@@ -1149,6 +1161,7 @@ function cmdCheck(pos, opt, agent) {
     note('cascade-middle', msg("Cascade \"{0}\" has {1} outputs. The small model is \"{2}\" and the large model is \"{3}\" in diagram order ({4}). The middle outputs ({5}) only receive traffic when an endpoint goes down. Keep two outputs or attach the middle nodes to another router.", n.name, ks.length, ks[0].name, ks[ks.length - 1].name, g.dir === 'v' ? msg("left to right") : msg("top to bottom"), mid), [n]);
   }
   for (const x of standbyProblems(g)) note('standby-roles', x.message, [x.node]);
+  for (const x of serialWarning(g)) note('serial-llm', x.message, x.callers);
   for (const n of src) if (Array.isArray(n.trace)) {
     const label = n.traceFile || msg("embedded trace");
     if (n.trace.length) out.push(msg("Client \"{0}\": {1}, requests: {2}, last arrival: {3} s.", n.name, label, n.trace.length, n.trace[n.trace.length - 1].t));

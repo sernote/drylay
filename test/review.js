@@ -14,6 +14,91 @@ const pair = (g = example()) => [g, withSets(g, ['@router.strategy=least'])];
 const opts = { loads: [1], duration: 120, warmup: 0, seed: 7, seeds: 5, slo: 'ttft95<=1,perHour<=20' };
 const short = { ...opts, duration: 30, seeds: 1, slo: 'arr>=1' };
 
+test('replica routing splits every recorded request exactly once and preserves the original graph and evidence', () => {
+  const { Sim, STEP } = require('../sim.js');
+  const { addReplica } = require('../experiments/review-replicas.js');
+  const a = loadMeasured('cases/inferencex-glm5-decode/scenario.json').g;
+  const before = JSON.stringify(a);
+  const counts = (g) => {
+    const s = new Sim(g, 7);
+    for (let i = 0; i < 102 / STEP; i++) s.step(STEP);
+    return g.nodes.filter((n) => n.type === 'llm').map((n) => s.R(n.id).nIn);
+  };
+  const b = addReplica(a);
+  assert.deepEqual(counts(a), [160]);
+  assert.deepEqual(counts(withSets(a, ['pool:@llm=2'])), [160, 160]);
+  assert.deepEqual(counts(b), [80, 80]);
+  assert.throws(() => makePlan(a, b, short), (e) => e.code === 'trace_unavailable');
+  // A user can choose to embed rows. A private file is never transferred automatically.
+  const embedded = withSets(a, []);
+  delete embedded.nodes[0].traceFile;
+  assert.deepEqual(counts(readPlan(makePlan(embedded, addReplica(embedded), short)).b), [80, 80]);
+  assert.equal(JSON.stringify(a), before);
+  assert.equal(b.lowered, true);
+  assert.deepEqual(addReplica(a), b);
+  const third = addReplica(b);
+  assert.equal(third.nodes.filter((n) => n.type === 'router').length, 1);
+  assert.deepEqual(counts(third), [54, 53, 53]);
+  const vertical = addReplica({ ...a, dir: 'v' });
+  const models = vertical.nodes.filter((n) => n.type === 'llm');
+  assert.ok(Math.abs(models[0].x - models[1].x) >= 180);
+  assert.deepEqual(counts(vertical), [80, 80]);
+});
+
+test('automatic replication respects router strategies, mixed paths, graph limits and occupied IDs', () => {
+  const { addReplica, replicaOptions } = require('../experiments/review-replicas.js');
+  const bare = loadMeasured('cases/inferencex-glm5-decode/scenario.json').g;
+  const routed = loadMeasured('scenarios/gateway.json').g;
+  for (const strategy of ['least', 'affinity', 'rr']) {
+    const a = withSets(routed, ['@router.strategy=' + strategy]);
+    assert.equal(replicaOptions(a).shrink, true);
+    assert.equal(addReplica(a).nodes.filter((n) => n.type === 'router').length, 1);
+  }
+  const mixed = withSets(routed, []);
+  mixed.edges.at(-1).from = mixed.nodes[0].id;
+  for (const g of [mixed, withSets(bare, ['pool:@llm=2']), withSets(routed, ['@router.strategy=standby']), withSets(routed, ['@router.strategy=cascade'])]) {
+    assert.equal(replicaOptions(g).grow, false);
+    assert.equal(replicaOptions(g).shrink, false);
+    assert.throws(() => addReplica(g), (e) => e.field === '--add-replica');
+  }
+  const occupied = withSets(bare, []);
+  occupied.nodes[0].id = occupied.edges[0].from = 'model~2';
+  const result = addReplica(occupied);
+  assert.equal(new Set(result.nodes.map((n) => n.id)).size, result.nodes.length);
+  assert.equal(new Set(result.edges.map((e) => e.id)).size, result.edges.length);
+  const big = withSets(bare, []);
+  for (let i = 2; i < 1023; i++) big.nodes.push({ ...bare.nodes[0], id: 'client' + i });
+  assert.equal(replicaOptions(big).grow, false);
+  assert.throws(() => addReplica(big), (e) => e.field === '--add-replica');
+});
+
+test('direct routing preserves call order, cache affinity and support for shared pools', () => {
+  const { callOrder } = require('../sim.js');
+  const { addReplica, replicaOptions, serialCallers } = require('../experiments/review-replicas.js');
+  const bare = loadMeasured('cases/inferencex-glm5-decode/scenario.json').g;
+  const cached = withSets(bare, ['@llm.cacheK=50']);
+  cached.nodes[0].trace = [{ t: 0, prompt: 100, out: 20, session: 'same' }];
+  const affinity = addReplica(cached).nodes.find((n) => n.type === 'router');
+  assert.equal(affinity.p.strategy, 'affinity');
+  assert.equal(affinity.p.spill, true);
+  assert.equal(replicaOptions(withSets(bare, ['@llm.sleepAfter=90'])).grow, false);
+  const third = { id: 'nearby', name: 'Other', x: 560, y: 200, type: 'api', p: {} };
+  const g = { ...bare, nodes: [...bare.nodes, third], edges: [...bare.edges, { id: 'extra', from: 'source', to: third.id }] };
+  const b = addReplica(g);
+  assert.equal(callOrder(b).kids.get('source')[1].to, third.id);
+  assert.equal(new Set(b.nodes.map((n) => [n.x, n.y].join())).size, b.nodes.length);
+  const shared = withSets(loadMeasured('scenarios/gateway.json').g, ['pool:@router=2']);
+  const more = addReplica(shared);
+  for (const router of shared.nodes.filter((n) => n.type === 'router')) {
+    assert.equal(more.edges.filter((e) => e.from === router.id).length, 4);
+  }
+  for (const type of ['source', 'gateway', 'agent', 'classifier', 'cache', 'tools', 'guardrails', 'embedder']) {
+    const serial = withSets(bare, ['pool:@llm=2']);
+    serial.nodes[0].type = type;
+    assert.deepEqual(serialCallers(serial), [serial.nodes[0]], type);
+  }
+});
+
 test('the cheaper-looking mean hides two budget misses and the exact seed is reproducible', () => {
   const [a, b] = pair();
   const x = review(a, b, opts);

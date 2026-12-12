@@ -4,6 +4,7 @@
 const { callOrder, kindOf } = require('../sim.js');
 const { planOf } = require('../types.js');
 const { sources, basis } = require('./review-plan.js');
+const { serialCallers } = require('./review-replicas.js');
 
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const traceKeys = ['t', 'prompt', 'out', 'shared', 'prefix', 'session'];
@@ -17,7 +18,7 @@ const fields = {
   llm: ['maxSeqs', 'cacheK', 'prefillTps', 'decodeTps', 'costHour', 'billing'],
   api: ['priceIn', 'priceCached', 'priceOut', 'tps', 'limit'],
   agent: ['steps', 'stepOut', 'toolTokens'],
-  router: ['strategy', 'spill', 'burst'],
+  router: ['strategy', 'spill', 'burst', 'failover'],
   gateway: ['limit', 'retries', 'retryBudget'],
 };
 function assumptions(g) {
@@ -31,7 +32,8 @@ function assumptions(g) {
       : Object.fromEntries(keys.filter((k) => n.p[k] != null).map((k) => [k, n.p[k]]));
     nodes.push({ id: n.id, type: n.type, values });
   }
-  return { basis: basis(g), nodes, events: planOf(g) };
+  const serialCalls = serialCallers(g).length > 0;
+  return { basis: basis(g), nodes, events: planOf(g), ...(serialCalls ? { serialCalls } : {}) };
 }
 
 function diff(a, b) {
@@ -49,6 +51,7 @@ function diff(a, b) {
       y = B.byId.get(id);
     if (!x || !y || x.type !== y.type) {
       add(id, 'type', x?.type ?? null, y?.type ?? null);
+      if (y && kindOf(y.type) === 'router') add(id, 'strategy', null, y.p.strategy);
       if (client(x) || client(y)) traffic.add('clients');
     } else {
       for (const k of new Set([...Object.keys(x.p), ...Object.keys(y.p)])) {

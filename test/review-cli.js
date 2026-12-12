@@ -30,6 +30,54 @@ function temp(t) {
   return dir;
 }
 
+test('review --add-replica routes the GLM trace once and exports an actual alternative to the original', (t) => {
+  const bare = 'cases/inferencex-glm5-decode/scenario.json';
+  const args = [bare, '--add-replica', '--slo', 'e2e95<=19,okShare>=99.5'];
+  assert.equal(ask([...args, '--link'], 2).error.code, 'trace_unavailable');
+  const doc = JSON.parse(fs.readFileSync(bare));
+  doc.nodes[0].trace = fs.readFileSync(path.join(path.dirname(bare), 'requests.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  const inline = path.join(temp(t), 'embedded.json');
+  fs.writeFileSync(inline, JSON.stringify(doc));
+  const plan = JSON.parse(call([inline, ...args.slice(1), '--export-plan']));
+  const forward = (graph, id) => graph.edges.filter((e) => e.from === id).map((e) => e.to);
+  assert.deepEqual(forward(plan.a, 'source'), ['model']);
+  const router = plan.b.nodes.find((n) => n.type === 'router');
+  assert.equal(router.p.strategy, 'rr');
+  assert.equal(router.p.failover, false);
+  assert.deepEqual(forward(plan.b, 'source'), [router.id]);
+  assert.deepEqual(forward(plan.b, router.id), plan.b.nodes.filter((n) => n.type === 'llm').map((n) => n.id));
+  assert.equal(plan.b.basis, 'assumed');
+  assert.deepEqual(plan.b.nodes[0].trace, plan.a.nodes[0].trace);
+  const r = JSON.parse(call([...args, '--json']));
+  const { a, b } = r.points[0];
+  assert.ok(b.mean.e2e95 < a.mean.e2e95 * 1.1);
+  assert.equal(b.mean.perHour, 2 * a.mean.perHour);
+  assert.equal(b.mean.arr, a.mean.arr);
+  const answer = ask(args);
+  assert.ok(answer.recipe.argv.includes('--add-replica'));
+  assert.ok(answer.result.changes.some((c) => c.node === router.id && c.field === 'strategy' && c.to === 'rr'));
+  assert.deepEqual(answer.warnings, []);
+  assert.equal(answer.result.points[0].checks[0].mean, b.mean.e2e95);
+  const routed = JSON.parse(call(['scenarios/gateway.json', '--add-replica', '--slo', 'arr>=1', '--export-plan']));
+  assert.equal(routed.b.nodes.filter((n) => n.type === 'router').length, 1);
+  assert.equal(routed.b.nodes.filter((n) => n.type === 'llm').length, 4);
+  for (const flags of [[], ['--demo'], [bare, file], [bare, '--set-b', 'traffic=2']]) {
+    assert.equal(ask([...flags, '--add-replica', '--slo', 'arr>=1'], 2).error.field, '--add-replica');
+  }
+  assert.equal(ask([file, '--set', '@router.strategy=standby', '--add-replica', '--slo', 'arr>=1'], 2).error.field, '--add-replica');
+});
+
+test('review keeps literal pool cloning visible as a serial call, including in agent-v1', () => {
+  const args = ['cases/inferencex-glm5-decode/scenario.json', '--set-b', 'pool:@llm=2', '--slo', 'arr>=1'];
+  const result = ask(args);
+  assert.match(result.warnings.join(' '), /B.+in sequence/);
+  assert.match(call(args, 0, root, 'ru'), /B.+последовательно/);
+  const literal = JSON.parse(call([...args, '--json']));
+  const { a, b } = literal.points[0];
+  assert.ok(b.mean.e2e95 > a.mean.e2e95 * 1.9);
+  assert.deepEqual(literal.warnings, result.warnings);
+});
+
 test('the bundled example produces a short actionable failure, a full record only when asked', (t) => {
   const dir = temp(t),
     report = path.join(dir, 'detail.json');

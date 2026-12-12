@@ -57,6 +57,47 @@ const fast = async (page) => {
 
 export const checks = [
   {
+    name: 'a direct LLM gets a router and one call per request when adding a replica',
+    async run({ open, repo }) {
+      const { page } = await open({ hash: '?case=inferencex-glm5-decode&lang=ru' });
+      const before = await board(page);
+      await begin(page);
+      const plan = await planOf(page);
+      const router = plan.b.nodes.find((n) => n.type === 'router');
+      assert.ok(router, 'Without a router the client calls both models in sequence');
+      assert.equal(router.p.strategy, 'rr');
+      assert.match(await page.locator('#rv-variant option:checked').textContent(), /роутер/i);
+      const args = ['cases/inferencex-glm5-decode/scenario.json', '--add-replica', '--slo', plan.run.slo];
+      assert.equal(plan.a.nodes[0].trace.length, 160);
+      assert.deepEqual(plan.a.nodes[0].trace, plan.b.nodes[0].trace);
+      const fromCLI = cli(repo, [...args, '--json'], 0);
+      await page.locator('#rv-run').click();
+      await verdict(page, 'pass');
+      const report = await reportOf(page);
+      assert.deepEqual(report.points, fromCLI.points);
+      assert.deepEqual(report.changes, fromCLI.changes);
+      assert.deepEqual(report.assumptions, fromCLI.assumptions);
+      assert.equal(report.trafficMatched, true);
+      assert.equal(report.basis.b, 'assumed');
+      await close(page);
+      assert.deepEqual((await board(page)).graph, before.graph);
+    },
+  },
+  {
+    name: 'a standby route cannot silently turn a replica test into a routing change',
+    async run({ open, repo }) {
+      const { a } = cli(repo, ['--demo', '--export-plan'], 0);
+      const { page } = await open({ hash: '#s=1g.' + gzipSync(JSON.stringify(a)).toString('base64url') });
+      const entry = page.locator('[data-review-open]');
+      assert.match(await entry.textContent(), /Check A\/B under load/);
+      await entry.click();
+      assert.equal(await page.locator('#rv-variant').inputValue(), 'route');
+      assert.equal(await page.locator('#rv-variant option[value=grow],#rv-variant option[value=shrink]').count(), 0);
+      assert.equal(await page.locator('#rv-progress,[data-verdict]').count(), 0);
+      assert.ok(await page.locator('#rv-run').isVisible());
+    },
+  },
+  {
     name: 'case reviews protect service quality even when the lesson predicts a failure',
     async run({ open }) {
       const { page } = await open({ hash: '?case=agent-api-cache' });

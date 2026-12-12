@@ -54,7 +54,7 @@ The starter board offers a shortcut that adds a copy of the first LLM node with 
 
 ```sh
 drylay init platform -o platform.json
-drylay review platform.json --set-b "pool:@llm=3" \
+drylay review platform.json --add-replica \
   --loads 1 --stress 0.5,1.5,2 --seed 7 --seeds 3 --duration 120 --warmup 30 \
   --slo "e2e95<=19,okShare>=99.5"
 ```
@@ -62,6 +62,12 @@ drylay review platform.json --set-b "pool:@llm=3" \
 At 1×, mean E2E p95 falls from 19.18 to 14.28 s while hourly spend rises from $10 to $15. At 2× the third replica is cheaper because it avoids some external API use. Both variants miss the latency target there. Choose a load row and expand **Runs** to inspect the individual seeds. The bars show each side’s worst observation for the selected target. They can come from different seeds. The numbers below are means. The pass count includes every target, regardless of which one you are plotting.
 
 Choose **Edit plan** and check **2×** under **Required loads**. Run it again. The same three misses at 2× now fail B. **Custom multipliers** lets you enter your own lists. The editor requires at least one checked load.
+
+`--add-replica` builds B after common `--set` overrides. For one always-on LLM with one direct caller it inserts a router with failover off. The default is round-robin. When the KV cache is enabled and the path uses sessions, shared prefixes or an agent, the router prefers the same replica for related requests. It may spill to another replica under load.
+
+When all LLMs share the same `rr`, `least` or `affinity` routers, B adds a copy of the first LLM to those routers. For a cascade, standby or separate pools, supply a second file. Choose `--set-b` instead of `--add-replica` for a custom change.
+
+`pool:@llm=2` and `capacity --find nodes` copy edges literally. A client connected directly to an LLM will call both models in sequence. Inspect the diagram first with `drylay check platform.json`.
 
 For two files, use `drylay review before.json after.json --slo "ttft95<=1"`. The review rejects an empty numeric override or an out-of-range value. One `--set` changes both inputs, then `--set-b` applies to B. Repeat either flag for more changes. `--event "30:kill:n7"` adds an event to both scenarios after their own events. Both must support it. Use `source:c1.okShare>=99.5%` to check a client by ID or unique name. The browser accepts the same text under **Edit SLO**.
 

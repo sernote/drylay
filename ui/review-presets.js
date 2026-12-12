@@ -3,7 +3,8 @@
 // mutates the board, its history or the live run. The demonstration is the real bundled case.
 const { tr, message, esc } = require('./format.js');
 const { kindOf } = require('../sim.js');
-const { cloneGraph, withSets, maxPoolSize, InputError } = require('../experiments/variants.js');
+const { cloneGraph, withSets, InputError } = require('../experiments/variants.js');
+const { addReplica, replicaOptions } = require('../experiments/review-replicas.js');
 const { DEMO, ReviewError } = require('../experiments/review-plan.js');
 const { fromLink, makePlan, linkDocument, diagramsOnly, restore } = require('../review/portable.js');
 
@@ -105,9 +106,9 @@ function choices(ctx, pin, imported) {
     );
   };
   if (caseInfo) demo(caseInfo.slug, caseInfo.edited);
-  const source = nodes(board, 'source'),
-    llms = nodes(board, 'llm'),
-    n = llms.length;
+  const source = nodes(board, 'source');
+  const { models: llms, grow, shrink, direct } = replicaOptions(board);
+  const n = llms.length;
   if (source.length) {
     const run = source.some((s) => s.trace || s.p.profile === 'day')
       ? { ...standard, duration: null, warmup: null, stress: [] }
@@ -115,14 +116,19 @@ function choices(ctx, pin, imported) {
     function preset(id, name, desc, spec) {
       add(id, name, desc, () => ({ a: board, b: withSets(board, [spec]) }), run);
     }
-    if (n && n < maxPoolSize(board, '@llm'))
-      preset(
+    if (grow)
+      add(
         'grow',
-        message('LLM pool · {0} → {1} nodes', 'Ноды LLM · {0} → {1}', n, n + 1),
-        tr('Is one more LLM replica worth its cost?', 'Окупится ли ещё одна реплика LLM?'),
-        'pool:@llm=' + (n + 1)
+        direct
+          ? tr('Router + second LLM', 'Роутер и вторая LLM')
+          : message('LLM pool · {0} → {1} nodes', 'Ноды LLM · {0} → {1}', n, n + 1),
+        direct
+          ? tr('In B a router sends each call to one of two replicas.', 'В B роутер направляет каждый вызов на одну из двух реплик.')
+          : tr('Is one more LLM replica worth its cost?', 'Окупится ли ещё одна реплика LLM?'),
+        () => ({ a: board, b: addReplica(board) }),
+        run
       );
-    if (n > 1)
+    if (shrink)
       preset(
         'shrink',
         message('LLM pool · {0} → {1} nodes', 'Ноды LLM · {0} → {1}', n, n - 1),
@@ -181,21 +187,23 @@ function choices(ctx, pin, imported) {
 
 function entryCard(ctx, pin) {
   const { pair, caseInfo, session } = ctx;
-  const n = nodes(session.graph, 'llm').length;
+  const { grow, direct, models } = replicaOptions(session.graph);
+  const n = models.length;
   const quick =
     !pin &&
     !session.baseline &&
     !pair &&
     !caseInfo &&
-    n &&
-    n < maxPoolSize(session.graph, '@llm') &&
+    grow &&
     nodes(session.graph, 'source').length;
   const title = pin
     ? tr('Compare with pinned A', 'Сравнить с закреплённой A')
     : pair?.review
       ? tr('Run shared plan', 'Запустить план из ссылки')
       : quick
-        ? message('Test {0} vs {1} LLM nodes', 'Ноды LLM · сравнить {0} и {1}', n, n + 1)
+        ? direct
+          ? tr('Test a router + second LLM', 'Проверить роутер и вторую LLM')
+          : message('Test {0} vs {1} LLM nodes', 'Ноды LLM · сравнить {0} и {1}', n, n + 1)
         : tr('Check A/B under load', 'Проверить A/B под нагрузкой');
   return `<button type="button" class="review-entry" data-review-open aria-haspopup="dialog"><strong>${esc(title)}<span aria-hidden="true">↗</span></strong><span>${tr('Latency, success and hourly cost', 'Задержка, успех и расходы за час')}</span></button>`;
 }

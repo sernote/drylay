@@ -166,6 +166,14 @@ function cautions(r) {
         (guarded ? '' : successHint(client))
     );
   }
+  const serial = ['a', 'b'].filter((k) => r.assumptions[k].serialCalls);
+  if (serial.length)
+    list.push(
+      serial.join(' / ').toUpperCase() + t(
+        ' · Multiple LLMs are called in sequence. To split traffic, use a router.',
+        ' · Несколько LLM вызываются последовательно. Для распределения трафика добавьте роутер.'
+      )
+    );
   if (!r.trafficMatched)
     list.push(
       t(

@@ -517,7 +517,9 @@ function createReview(ctx) {
     menu(undefined, quick ? null : last);
     dlg.showModal();
     $(result ? '#rv-metric' : '#rv-variant').focus({ preventScroll: true });
-    if (quick && run && !(item.id === 'shared' && ctx.pair?.reviewIssue)) start();
+    // A generic entry on a custom graph must not silently run an unrelated fallback.
+    const ready = ['pin', 'baseline', 'case', 'demo', 'grow'].includes(item.id) || (item.id === 'shared' && !ctx.pair?.reviewIssue);
+    if (quick && run && ready) start();
   }
   nav.addEventListener('click', () => open(nav));
   document.querySelector('#insp').addEventListener('click', (ev) => {

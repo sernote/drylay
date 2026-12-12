@@ -721,6 +721,31 @@ test('case run claims say they check the mean of each variant over its seeds: th
 });
 
 // ---------- check ----------
+test('serial LLM calls stay visible in check, run, compare and node capacity regardless of output mode', () => {
+  const dir = temp();
+  const direct = path.join(dir, 'direct.json');
+  const serial = path.join(dir, 'serial.json');
+  const doc = { nodes: [
+    { id: 'a', name: 'Client', type: 'source', p: { rps: 1 } },
+    { id: 'b', name: 'First', type: 'llm' },
+  ], edges: [{ from: 'a', to: 'b' }] };
+  fs.writeFileSync(direct, JSON.stringify(doc));
+  doc.nodes.push({ id: 'c', name: 'Second', type: 'llm' });
+  doc.edges.push({ from: 'a', to: 'c' });
+  fs.writeFileSync(serial, JSON.stringify(doc));
+  const checked = answer(cli(['check', serial, ...AGENT]));
+  assert.deepEqual(checked.result.diagnostics.find((x) => x.code === 'serial-llm')?.nodeIds, ['a']);
+  assert.match(cli(['check', serial], { lang: 'ru' }).stdout, /последовательно/);
+  assert.deepEqual(answer(cli(['check', direct, ...AGENT])).warnings, []);
+  const literal = ['pool:@llm=2', '--seeds', '1', '--duration', '30', '--warmup', '0'];
+  const capacity = ['capacity', direct, '--find', 'nodes', '--node-range', '1:2', '--slo', 'arr>=1', '--seeds', '1'];
+  for (const args of [['run', direct, '--set', ...literal], ['compare', direct, '--set-b', ...literal], capacity]) {
+    assert.match(answer(cli([...args, ...AGENT])).warnings.join(' '), /in sequence/);
+    assert.match(answer(cli([...args, '--json'])).warnings.join(' '), /in sequence/);
+    assert.match(cli(args, { lang: 'ru' }).stdout, /последовательно/);
+  }
+});
+
 
 test('check answers with the document diagnostics and its own findings, and no run applies to its recipe', () => {
   const dir = temp(), g = JSON.parse(fs.readFileSync(GATEWAY, 'utf8'));

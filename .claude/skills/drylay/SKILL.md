@@ -32,11 +32,12 @@ npx --no-install drylay init platform -o platform.json
 4. **Review a proposed change.** Confirm the catalog advertises `review` in `agent-v1` and ask for `schema --json --topic command.review`. If absent, report the installed version. A `compare` on means cannot substitute for a per-seed check. Use the user's real targets and required traffic levels. Label the following as an example if those are unknown.
 
 ```sh
-npx --no-install drylay review platform.json --set-b "pool:@llm=3" \
+npx --no-install drylay review platform.json --add-replica \
   --loads 1 --stress 0.5,1.5,2 --seed 7 --seeds 3 --duration 120 --warmup 30 \
   --slo "e2e95<=19,okShare>=99.5" --format agent-v1
 ```
 
+   - `--add-replica` grows a shared pool or adds a router for one always-on LLM with a single direct caller. Read `result.changes` to identify the routing policy. For standby, cascades or multiple pools, supply B explicitly. `pool:` and `capacity --find nodes` copy edges literally. A caller without a router can call every LLM in sequence. Check the topology and warnings before claiming extra capacity.
    - Two files work as `review before.json after.json --slo "ttft95<=1"`. For a received plan, run `review --spec review.json --format agent-v1`. Recompute the result locally.
    - Parse stdout on nonzero exits too. For `review`, 0 = B passes every target on every required seed, 1 = measured miss, 2 = input error, 3 = missing observations. Stress points are informational. Report `result.verdict` and the exact load, condition, worst value, margin, units and seed. Check `result.trafficMatched`, `successDrop` at each point and saturation before attributing a difference. Rejecting traffic can make latency look better. Ask for a success target if the user only supplied latency. When `successDrop.client` is present, check for a lower bound on that client’s `source:ID.okShare`. An overall success floor can hide a small client's losses. Never invent the threshold.
    - On error, use `error.code`, `error.field` and `error.hint` to fix the input. For a miss use `error.replay` to replace the load and seed flags, removing `--stress`. Recheck the original full plan after a fix. Never relax a target just to get a pass. Use `recipe.inputs` and the build ID to verify replay. Pass the argv array directly without shell evaluation.

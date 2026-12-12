@@ -8,10 +8,13 @@ const { loadMeasured, readJSON, track } = require("./load-scenario.js");
 const share = require("./share.js");
 const { DEMO, ReviewError, settings, invalid } = require("../experiments/review-plan.js");
 const { review } = require("../experiments/review.js");
+const { addReplica } = require("../experiments/review-replicas.js");
 const { readPlan, makePlan, linkDocument, validateScenario } = require("../review/portable.js");
 const { markdown, warnings, headline, focus } = require("../review/report.js");
 
 function readPair(pos, opt, { dur, parseEvents, withSets }) {
+  if (opt["add-replica"] && (pos.length !== 1 || opt.demo || opt.spec != null || opt["set-b"]))
+    invalid("--add-replica", msg("Use --add-replica with A only. Omit B, --set-b, --demo and --spec."), "flag_not_applicable");
   if (pos.length > 2 || (opt.demo && opt.spec != null) || (pos.length && (opt.demo || opt.spec != null))) {
     invalid("scenario", msg("Choose one input for review. Use A [B], --demo or --spec file."));
   }
@@ -56,8 +59,8 @@ function readPair(pos, opt, { dur, parseEvents, withSets }) {
     a = variant(plan.a, "a");
     b = variant(plan.b, "b");
   } else {
-    if (!pos.length || (!pos[1] && !opt["set-b"]))
-      invalid("scenario", msg("Give two scenarios or change B with --set-b. Try node cli.js review --demo."), "missing_argument");
+    if (!pos.length || (!pos[1] && !opt["set-b"] && !opt["add-replica"]))
+      invalid("scenario", msg("Give two scenarios or change B with --set-b or --add-replica. Try node cli.js review --demo."), "missing_argument");
     const read = (f, id) => {
       const { g, warn } = loadMeasured(f, { input: pos[1] ? { variant: id } : {}, validate: (doc) => validateScenario(doc, id) });
       if (warn.length) invalid(id, warn.join("\n"), "invalid_scenario");
@@ -66,6 +69,7 @@ function readPair(pos, opt, { dur, parseEvents, withSets }) {
     const first = read(pos[0], "a");
     a = variant(first, "a");
     b = variant(pos[1] ? read(pos[1], "b") : first, "b");
+    if (opt["add-replica"]) b = addReplica(b);
     scenario.a = path.resolve(pos[0]);
     scenario.b = path.resolve(pos[1] || pos[0]);
   }
