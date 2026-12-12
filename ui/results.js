@@ -7,6 +7,12 @@ const { DAY } = require('../sim.js');
 const { getMetric } = require('../metrics/catalog.js');
 const { tr, message, esc, fixed, num, rate, secs, percent, pct, metric, metricPct, usd, dot, clock, setText, setHTML } = require('./format.js');
 
+// The same columns describe a saved run, a shared comparison and a reference with only A.
+function comparisonHead(a, b) {
+  const change = b == null ? '' : `<th>${esc(b)}</th><th aria-label="${tr('Change, %', 'Изменение, %')}">Δ</th>`;
+  return `<thead><tr><th>${tr('Metric', 'Метрика')}</th><th>${esc(a)}</th>${change}</tr></thead>`;
+}
+
 function errorLabel(k) {
   switch (k) {
     case '429': return tr('gateway limit', 'лимит шлюза');
@@ -210,7 +216,7 @@ function createResults(ctx) {
         }
         return `<tr><th>${label}</th><td>${show(a)}</td><td>${stale ? '—' : show(c)}</td><td class="${cls}">${d}</td></tr>`;
       };
-      h = `<table class="ab"><thead><tr><th>${tr('Metric', 'Метрика')}</th><th>${tr('Saved', 'Было')}</th><th>${tr('Current', 'Сейчас')}</th><th aria-label="${tr('Change, %', 'Изменение, %')}">Δ</th></tr></thead><tbody>${
+      h = `<table class="ab">${comparisonHead(tr('Saved', 'Было'), tr('Current', 'Сейчас'))}<tbody>${
         row(tr('Requests', 'Запросов'), num, 'arr') + row(tr('Successful', 'Успешных'), percent, 'okShare') + row(tr('$ per successful request', '$ за успешный запрос'), usd, 'perReq') + row(tr('$ per hour', '$ в час'), usd, 'perHour')
         + row('TTFT p95', secs, 'ttft95') + row(tr('End-to-end p95', 'Ответ p95'), secs, 'e2e95') + row(tr('TPOT p95, ms/token', 'TPOT p95, мс на токен'), (v) => fixed(v, 2), 'tpot95') + row(tr('Utilization', 'Загрузка'), percent, 'util') + row(tr('Cached prompt share', 'Из кэша'), percent, 'hit')}</tbody></table>`;
       if (stale) {
@@ -385,4 +391,4 @@ function createResults(ctx) {
   return { renderStand, renderStandLive, renderFastProgress, replayChanged, renderLive, drawChart };
 }
 
-module.exports = { createResults };
+module.exports = { createResults, comparisonHead };

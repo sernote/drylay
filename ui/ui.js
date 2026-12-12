@@ -17,7 +17,7 @@ const { createGraphView, caseNodeLabel } = require('./graph-view.js');
 const { createInspector } = require('./inspector.js');
 const { createReview } = require('./review.js');
 const { sharedReview, sharedGraph } = require('./review-presets.js');
-const { createResults } = require('./results.js');
+const { createResults, comparisonHead } = require('./results.js');
 const edition = require('../edition.js');
 const { draftStore } = require('./storage.js');
 const { createCaseCatalog } = require('./cases.js');
@@ -556,10 +556,8 @@ function renderABTable(a, b, { claimMetrics = [], labelA = 'A', labelB = 'B' } =
     }
     return `<tr><th>${esc(tr(m.en, m.ru))}</th><td>${esc(m.f(va, a))}</td><td>${esc(vb == null ? '—' : m.f(vb, b))}</td><td${cls ? ` class="${cls}"` : ''}>${esc(abDelta(va, vb))}</td></tr>`;
   }).join('');
-  const head = b
-    ? `<tr><th></th><th>${esc(labelA)}</th><th>${esc(labelB)}</th><th>Δ</th></tr>`
-    : `<tr><th></th><th>${esc(labelA)}</th></tr>`;
-  return `<table class="ab case-ab"><thead>${head}</thead><tbody>${rows}</tbody></table>`;
+  const head = comparisonHead(labelA, b ? labelB : null);
+  return `<table class="ab case-ab">${head}<tbody>${rows}</tbody></table>`;
 }
 // The open case (or shared A/B link) at the top of the run summary.
 function caseCard() {

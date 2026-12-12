@@ -464,10 +464,30 @@ export const checks = [
       const { page } = await open({ hash: `?case=${slug}&lang=ru` });
       await page.evaluate(() => window.__drylay.select({ kind: 'stand' }));
       assert.equal(await page.locator('#insp .basis-scope').textContent(), ru);
+      const columns = page.locator('.case-ab').getByRole('columnheader');
+      assert.deepEqual(await columns.allTextContents(), ['Метрика', 'A']);
       assert.match(await page.locator('#k-basis').evaluate((b) => b.parentNode.title), new RegExp(ru.slice(0, 40).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
       await page.locator('#language').click();
       await page.evaluate(() => window.__drylay.select({ kind: 'stand' }));
       assert.equal(await page.locator('#insp .basis-scope').textContent(), note);
+      assert.deepEqual(await columns.allTextContents(), ['Metric', 'A']);
+    },
+  },
+  {
+    name: 'in the compact desktop inspector both reference and saved results keep the change column in view',
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 980, height: 800 }, hash: '?case=retry-storm&lang=en' });
+      const fits = (selector) => page.locator(selector).evaluate((t) => {
+        const r = t.getBoundingClientRect();
+        return r.width > 0 && r.right <= t.parentElement.getBoundingClientRect().right + 1;
+      });
+      assert.ok(await fits('.case-ab'), 'case reference');
+      await page.locator('.case-run [data-fast]').click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      await page.locator('#insp [data-ab="save"]').click();
+      assert.ok(await fits('#st-ab table'), 'saved run');
+      await page.locator('#language').click();
+      assert.ok(await fits('#st-ab table'), 'saved run in Russian');
     },
   },
   {
@@ -476,12 +496,17 @@ export const checks = [
       const { page } = await open({ hash: '?case=timestamp-in-prompt' });
       const table = page.locator('#insp .case-card table.case-ab');
       assert.equal(await table.isVisible(), true, '5-seed A/B table is visible at t=0:00');
+      const columns = table.getByRole('columnheader');
+      assert.deepEqual(await columns.allTextContents(), ['Metric', 'A', 'B', 'Δ']);
+      assert.equal(await columns.last().getAttribute('aria-label'), 'Change, %');
       assert.ok((await table.locator('tbody tr').count()) >= 4);
       assert.equal(await page.locator('#clock').textContent(), '0:00');
       assert.equal(await page.locator('#insp .case-card .case-ans').isVisible(), true);
       await page.locator('#language').click();
       assert.equal(await page.locator('#insp .case-card table.case-ab').isVisible(), true);
       assert.match(await page.locator('#insp .case-card table.case-ab').textContent(), /кэша|TTFT/);
+      assert.deepEqual(await columns.allTextContents(), ['Метрика', 'A', 'B', 'Δ']);
+      assert.equal(await columns.last().getAttribute('aria-label'), 'Изменение, %');
     },
   },
   {
