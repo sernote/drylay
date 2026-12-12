@@ -1,0 +1,281 @@
+// The artifact, never a test-only entry point to the runner. A plan crosses browser, disk, CLI
+// and another tab. Compare the numeric report, not just the text rounded for display.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
+import path from 'node:path';
+
+async function save(page, selector, name) {
+  const [file] = await Promise.all([page.waitForEvent('download'), page.locator(selector).click()]);
+  assert.equal(file.suggestedFilename(), name);
+  return JSON.parse(readFileSync(await file.path(), 'utf8'));
+}
+const planOf = (page) => save(page, '#rv-export', 'review.json');
+const reportOf = (page) => save(page, '#rv-report', 'review-report.json');
+const loadPlan = (page, doc) =>
+  page
+    .locator('#rv-file')
+    .setInputFiles({ name: 'review.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(doc)) });
+const verdict = (page, v) => page.locator('[data-verdict="' + v + '"]').waitFor({ timeout: 60000 });
+async function begin(page) {
+  await page.locator('#review').click();
+  await page.locator('#dlg-review').waitFor();
+}
+async function close(page) {
+  await page.keyboard.press('Escape');
+  await page.locator('#dlg-review').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => !document.querySelector('#rv-form'));
+}
+const board = (page) => page.evaluate(() => ({ graph: window.__drylay.G, t: window.__drylay.sim.t }));
+function cli(repo, args, status) {
+  const r = spawnSync(process.execPath, [path.join(repo, 'cli.js'), 'review', ...args], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: { ...process.env, DRYLAY_LANG: 'en' },
+  });
+  assert.equal(r.status, status, r.stderr + String(r.stdout).slice(0, 300));
+  return JSON.parse(r.stdout);
+}
+const fast = async (page) => {
+  await page.locator('#rv-stress').fill('');
+  await page.locator('#rv-window summary').click();
+  await page.locator('#rv-seeds').fill('1');
+  await page.locator('#rv-duration').fill('30');
+};
+
+export const checks = [
+  {
+    name: 'GPU to API checks all forty simulations against the CLI and exposes the two budget misses',
+    targets: ['file', 'http'],
+    async run({ open, repo }) {
+      const { page } = await open({
+        init: () => {
+          Object.defineProperty(navigator, 'clipboard', {
+            value: {
+              writeText: async (s) => {
+                window.note = s;
+              },
+            },
+          });
+        },
+      });
+      const initial = await board(page);
+      await begin(page);
+      await page.locator('#rv-example').click();
+      await verdict(page, 'fail');
+      assert.equal(await page.locator('[data-point]').count(), 4);
+      assert.match(await page.locator('.rv-lead').textContent(), /seed 10.*24\.32/);
+      assert.equal(await page.locator('.rv-worst').getAttribute('data-seed'), '10');
+      const record = await reportOf(page),
+        expected = cli(repo, ['--demo', '--json'], 1);
+      assert.equal(record.buildId, expected.buildId);
+      assert.deepEqual(record, expected);
+      await page.locator('#rv-markdown').click();
+      assert.match(await page.evaluate(() => window.note), /3\/5.*2\.58.*0\.45/);
+      await page.locator('[data-point="3"]').click();
+      assert.match(await page.locator('.rv-detail h4').textContent(), /^2×/);
+      await page.locator('#rv-metric').selectOption('0');
+      assert.match(await page.locator('.rv-samples summary').textContent(), /TTFT p95/);
+      await page.locator('#rv-rules input').nth(1).fill('25');
+      assert.equal(await page.locator('[data-verdict]').count(), 0, 'an edit removes the old result');
+      assert.equal(await page.locator('#rv-markdown').isVisible(), false);
+      await page.locator('#rv-run').click();
+      await verdict(page, 'pass');
+      assert.equal(await page.locator('[data-point="3"] .rv-fail').count(), 1, 'stress alone does not block B');
+      await close(page);
+      assert.deepEqual(await board(page), initial);
+    },
+  },
+  {
+    name: 'checking the starter third replica is one click, with a change of economics at 2×',
+    async run({ open }) {
+      const { page } = await open();
+      await page.locator('[data-review-open]').click();
+      await verdict(page, 'pass');
+      const doc = await reportOf(page);
+      const low = doc.points.find((p) => p.load === 1),
+        high = doc.points.find((p) => p.load === 2);
+      assert.equal(low.transition, 'fixed');
+      assert.equal(high.transition, 'both_fail');
+      assert.ok(low.b.mean.perHour > low.a.mean.perHour && high.b.mean.perHour < high.a.mean.perHour);
+      assert.equal(low.b.passed, 3);
+      assert.equal(high.b.passed, 0);
+      assert.equal(low.b.mean.e2e95.toFixed(2), '14.28');
+      await close(page);
+      await begin(page);
+      assert.equal(await page.locator('[data-verdict]').count(), 1, 'reopen the unchanged result');
+      await page.locator('#rv-loads').fill('1,2');
+      await page.locator('#rv-stress').fill('0.5,1.5');
+      await page.locator('#rv-run').click();
+      await verdict(page, 'fail');
+      assert.match(await page.locator('.rv-lead p').textContent(), /^2×/);
+    },
+  },
+  {
+    name: 'export, import, link and history restore a plan with no automatic run or change to the recipient draft',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=gpu-burst-to-api&variant=b' });
+      await begin(page);
+      assert.equal(await page.locator('#rv-variant').inputValue(), 'demo');
+      await fast(page);
+      await page.locator('#rv-seed').fill('10');
+      const spec = await planOf(page);
+      assert.equal(spec.a.nodes.find((n) => n.id === 'r1').p.strategy, 'standby');
+      assert.equal(spec.b.nodes.find((n) => n.id === 'r1').p.strategy, 'least');
+      assert.equal(spec.run.seed, 10);
+      assert.ok(!('verdict' in spec));
+      await page.locator('#rv-cli').click();
+      assert.match(await page.locator('#rv-copy-value').inputValue(), /review --spec review\.json --format agent-v1/);
+      await page.locator('#rv-link').click();
+      await page.waitForFunction(() => document.querySelector('#rv-copy-value').value.includes('#s=1'));
+      const hash = new URL(await page.locator('#rv-copy-value').inputValue()).hash;
+      const { page: viewer } = await open({ hash });
+      assert.equal(await viewer.locator('#dlg-review').isVisible(), false);
+      assert.equal(await viewer.locator('#rv-progress').count(), 0);
+      await begin(viewer);
+      assert.equal(await viewer.locator('#rv-variant').inputValue(), 'shared');
+      assert.deepEqual(await planOf(viewer), spec);
+      await close(viewer);
+      await viewer.locator('[data-shared-ab="b"]').click();
+      await viewer.reload();
+      await viewer.waitForFunction(() => window.__drylay && !document.body.inert);
+      await begin(viewer);
+      assert.deepEqual(await planOf(viewer), spec);
+      const { page: recipient } = await open();
+      const original = await board(recipient);
+      await begin(recipient);
+      await loadPlan(recipient, { ...spec, verdict: 'fail' });
+      await recipient.waitForFunction(() => document.querySelector('#rv-variant').value === 'import');
+      assert.equal(await recipient.locator('[data-verdict]').count(), 0);
+      assert.deepEqual(await planOf(recipient), spec);
+      await recipient.locator('#rv-run').click();
+      await verdict(recipient, 'pass');
+      await close(recipient);
+      assert.deepEqual(await board(recipient), original);
+    },
+  },
+  {
+    name: 'invalid settings, malformed plans and a cancelled job leave no partial verdict or live effects',
+    async run({ open }) {
+      const { page } = await open();
+      await page.locator('#run').click();
+      await page.waitForFunction(() => window.__drylay.sim.t > 0);
+      await page.locator('#run').click();
+      const before = await board(page);
+      await begin(page);
+      await page.locator('#rv-loads').fill('1.5,1');
+      assert.equal(await page.locator('#rv-run').isDisabled(), true);
+      assert.equal(await page.locator('#rv-export').isDisabled(), true);
+      await page.locator('#rv-loads').fill('1');
+      await loadPlan(page, { kind: 'drylay-review', v: 12, run: {} });
+      await page.locator('#rv-error').waitFor();
+      assert.match(await page.locator('#rv-error').textContent(), /drylay-review/);
+      await page.locator('#rv-window summary').click();
+      await page.locator('#rv-seeds').fill('15');
+      await page.locator('#rv-run').click();
+      await page.waitForFunction(() => document.querySelector('#rv-progress')?.value > 0);
+      await page.locator('#rv-cancel').click();
+      assert.equal(await page.locator('#rv-progress').count(), 0);
+      assert.equal(await page.locator('#rv-markdown').isVisible(), false);
+      await page.locator('#rv-run').click();
+      await page.locator('#rv-cancel').waitFor();
+      await close(page);
+      await begin(page);
+      assert.equal(await page.locator('[data-verdict]').count(), 0);
+      await page.locator('#rv-window summary').click();
+      await page.locator('#rv-seeds').fill('1');
+      await page.locator('#rv-duration').fill('0.01');
+      await page.locator('#rv-warmup').fill('0');
+      await page.locator('#rv-run').click();
+      await verdict(page, 'missing');
+      await close(page);
+      assert.deepEqual(await board(page), before);
+    },
+  },
+  {
+    name: 'pin at time zero, edit the board and review the actual before/after pair with scoped targets',
+    async run({ open }) {
+      const { page } = await open();
+      await begin(page);
+      await page.locator('#rv-pin').click();
+      await page.locator('#dlg-review').waitFor({ state: 'hidden' });
+      await page.locator('#cfg-thr').fill('70');
+      await page.locator('#cfg-thr').blur();
+      await begin(page);
+      assert.equal(await page.locator('#rv-variant').inputValue(), 'pin');
+      const plan = await planOf(page);
+      assert.equal(plan.a.cfg.thr, 75);
+      assert.equal(plan.b.cfg.thr, 70);
+      await fast(page);
+      await page.locator('#rv-mode').click();
+      await page.locator('#rv-slo').fill('source:bad-id.ttft95<=1');
+      assert.equal(await page.locator('#rv-run').isDisabled(), true);
+      await page.locator('#rv-slo').fill('source:n1.ttft95<=20');
+      await page.locator('#rv-run').click();
+      await verdict(page, 'pass');
+      assert.match(await page.locator('.rv-lead').textContent(), /n1/);
+      await page.locator('#rv-pin').click();
+      assert.equal(await page.locator('#rv-variant').inputValue(), 'grow');
+      assert.equal(await page.locator('[data-verdict]').count(), 0);
+      await close(page);
+      assert.equal((await board(page)).t, 0);
+    },
+  },
+  {
+    name: 'a forged summary is inert, as is markup in a client ID',
+    async run({ open }) {
+      const { page } = await open();
+      await begin(page);
+      await fast(page);
+      const spec = await planOf(page);
+      const id = '<b id="xx">client</b>';
+      for (const g of [spec.a, spec.b]) {
+        const n = g.nodes.find((x) => x.id === 'n1');
+        for (const e of g.edges) if (e.from === n.id) e.from = id;
+        n.id = id;
+      }
+      spec.run.slo = 'source:' + id + '.okShare>=50%';
+      const payload = {
+        ...spec.a,
+        ab: { graphB: spec.b, review: { v: 1, run: spec.run }, summary: { a: { arr: 9999999 }, b: { arr: 12345678 } } },
+      };
+      const { page: other } = await open({ hash: '#s=1g.' + gzipSync(JSON.stringify(payload)).toString('base64url') });
+      assert.equal(await other.locator('.case-card table').count(), 0);
+      await begin(other);
+      await other.locator('#rv-run').click();
+      await verdict(other, 'pass');
+      assert.equal(await other.locator('#xx').count(), 0);
+      assert.match(await other.locator('.rv-lead').textContent(), /<b id="xx">client/);
+    },
+  },
+  {
+    name: 'the mobile toolbar and report fit narrow screens, in Russian with the dark palette',
+    async run({ open }) {
+      const { page } = await open({ hash: '?lang=ru&theme=dark', viewport: { width: 390, height: 844 } });
+      const overflow = (selector) => page.locator(selector).evaluate((el) => el.scrollWidth - el.clientWidth);
+      for (const width of [320, 360, 375, 390, 430, 540, 680, 820, 900, 1024, 1280]) {
+        await page.setViewportSize({ width, height: 844 });
+        assert.ok((await overflow('#top')) <= 1, 'toolbar ' + width);
+        if (width === 390) assert.ok((await page.locator('#top').boundingBox()).height <= 46);
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      await begin(page);
+      assert.match(await page.locator('#review-heading').textContent(), /под нагрузкой/);
+      assert.ok((await overflow('#rv-form')) <= 1);
+      await page.locator('#rv-example').click();
+      await verdict(page, 'fail');
+      for (const width of [320, 360, 390, 430, 768, 800, 900, 1280]) {
+        await page.setViewportSize({ width, height: 844 });
+        for (const name of ['#dlg-review', '.rv-body', '#rv-view', '.rv-chart'])
+          assert.ok((await overflow(name)) <= 1, name + ' ' + width);
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.equal(await page.locator('#rv-options').isVisible(), false);
+      await page.locator('#rv-expand').click();
+      assert.equal(await page.locator('#rv-run').isVisible(), true);
+      await close(page);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'review');
+    },
+  },
+];

@@ -14,7 +14,7 @@ const label = (k) =>
     e2e95: 'E2E p95',
     e2e50: 'E2E p50',
     okShare: t('Success', 'Успех'),
-    perHour: t('Cost/h', 'Цена/ч'),
+    perHour: t('Cost', 'Расходы'),
     perReq: t('Cost/request', 'Цена запроса'),
     peak: t('Peak', 'Пик'),
     arr: t('Requests', 'Запросы'),
@@ -24,7 +24,7 @@ const label = (k) =>
 const transitionLabel = (x) =>
   ({
     different_workloads: t('Different traffic', 'Разный трафик'),
-    fixed: t('Fixed in B', 'B исправил'),
+    fixed: t('Only B passes', 'Прошёл только B'),
     regression: t('Regression', 'Регрессия'),
     both_pass: t('Both pass', 'Оба прошли'),
     both_fail: t('Both miss', 'Оба не прошли'),
@@ -111,7 +111,19 @@ function warnings(r) {
         'Различаются входные данные, окна или число запросов. Разницу нельзя объяснить только изменением схемы.'
       )
     );
-  if (r.points.some((p) => p.a.saturated || p.b.saturated))
+  const both = r.points
+    .filter((p) => p.bothSaturated)
+    .map((p) => p.load + '×')
+    .join(', ');
+  if (both)
+    list.push(
+      both +
+        t(
+          ' · Both pools saturated on a paired seed. Compare completions and rejections before interpreting latency.',
+          ' · Оба пула перегружены на одном и том же seed. Прежде чем сравнивать задержку, сверьте число завершённых и отклонённых запросов.'
+        )
+    );
+  else if (r.points.some((p) => p.a.saturated || p.b.saturated))
     list.push(
       t(
         'A GPU pool saturated in at least one run. The estimated size there is a lower bound.',
@@ -136,7 +148,12 @@ function warnings(r) {
 }
 
 function windowText(p) {
-  const window = (side) => number(side.duration) + t(' s + warmup ', ' с + прогрев ') + number(side.warmup) + t(' s', ' с');
+  const window = (side) =>
+    number(side.duration) +
+    t(' s', ' с') +
+    (side.warmup
+      ? t(' after ', ' после ') + number(side.warmup) + t(' s warmup', ' с прогрева')
+      : t(' · no warmup', ' · без прогрева'));
   return window(p.a) === window(p.b) ? window(p.a) : 'A ' + window(p.a) + ' / B ' + window(p.b);
 }
 function seedText(run) {
@@ -170,7 +187,7 @@ const safe = (v) =>
     .replace(/([\\|\x60*_[\]~])/g, '\\$1')
     .replace(/@/g, '&#64;');
 const brief = (s) => safe(s.length <= 220 ? s : s.slice(0, 217) + '…');
-function markdown(r) {
+function markdown(r, { attachPlan = false } = {}) {
   const out = ['## Drylay · ' + verdictLabel(r.verdict), '', '**' + safe(headline(r)) + '**', ''];
   if (r.changes.length) {
     for (const x of r.changes.slice(0, 6)) out.push('- ' + brief(changeText(x)));
@@ -257,7 +274,26 @@ function markdown(r) {
   if (b && a !== b) out.push('', 'B ' + brief(b));
   if (r.link)
     out.push('', '[' + t('Open this plan', 'Открыть план') + '](' + r.link.replace(/\(/g, '%28').replace(/\)/g, '%29') + ')');
-  if (r.replay) out.push('', r.replay);
+  if (attachPlan)
+    out.push(
+      '',
+      t('Attach the saved plan and run', 'Приложите сохранённый план и выполните') + ' `drylay review --spec review.json`.'
+    );
+  if (r.verdict !== 'pass') {
+    const { point, check } = focus(r);
+    out.push(
+      '',
+      t(
+        'To isolate this observation, replace load and seed options with',
+        'Для повтора одного замера замените параметры нагрузок и прогонов на'
+      ) +
+        ' `--loads ' +
+        point.load +
+        ' --seed ' +
+        check.seed +
+        ' --seeds 1`.'
+    );
+  }
   out.push(
     '',
     t(

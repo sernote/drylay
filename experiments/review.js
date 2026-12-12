@@ -63,6 +63,7 @@ function summarize(graph, window, raw, seed, goals, keys) {
       errors: s.errs,
       needAtLeast: s.needAtLeast,
       kvUnfit: !!s.kvUnfit,
+      saturated: !!(s.kvUnfit ? s.saturated : s.needAtLeast),
     };
   });
   const checks = goals.map((_, i) => summarizeCheck(runs, i));
@@ -102,6 +103,7 @@ function pointOf(slot, a, b, structural) {
     b,
     trafficMatched,
     trafficReasons: [...reasons],
+    bothSaturated: a.runs.some((sample, i) => sample.saturated && b.runs[i].saturated),
     transition: transition(a.status, b.status, trafficMatched),
     checks: b.checks.map((c, i) => transition(a.checks[i].status, c.status, trafficMatched)),
   };

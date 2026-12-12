@@ -266,7 +266,7 @@ function generate(root, opt = {}) {
   const html = shell
     .replace(SHARE_PREVIEW, (_, preview) => (official ? preview : ''))
     .replace(WEB_FONT, (_, font) => (official ? font : ''))
-    .replace('/*CSS*/', () => read('ui/style.css'))
+    .replace('/*CSS*/', () => read('ui/style.css') + '\n' + read('ui/review.css'))
     // The bundled cases, read from cases/ by this build: the page opens them without reading files.
     .replace('/*CASES*/', () => caseJSON(root))
     .replace('/*JS*/', () => bundle('ui/ui.js', root, { 'edition.js': edition }));

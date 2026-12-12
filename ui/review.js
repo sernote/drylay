@@ -1,0 +1,493 @@
+'use strict';
+// One dialog, isolated from the live session. No plan runs on arrival. A generation owns its queued
+// work, so close, cancel and input changes cannot publish a stale verdict, link or file read.
+const { tr, esc, message } = require('./format.js');
+const i18n = require('../i18n.js');
+const { shell } = require('./review-shell.js');
+const view = require('./review-view.js');
+const { choices, entryCard } = require('./review-presets.js');
+const { goalsEditor } = require('./review-goals.js');
+const { cloneGraph } = require('../experiments/variants.js');
+const { prepare, ReviewError } = require('../experiments/review-plan.js');
+const { reviewSteps } = require('../experiments/review.js');
+const { readPlan, makePlan, linkDocument } = require('../review/portable.js');
+const { markdown, warnings, focus, headline, verdictLabel, statusLabel, seedText } = require('../review/report.js');
+const { exportScenario } = require('../types.js');
+const share = require('./share.js');
+const edition = require('../edition.js');
+
+function reason(e) {
+  if (e instanceof ReviewError) return tr(e.message, e.ru);
+  if (e?.code === 'unknown_source')
+    return (
+      tr('No client with this ID or name in both graphs. Check ', 'В обеих схемах должен быть клиент с ID или именем ') +
+      e.details.source
+    );
+  if (e?.code === 'ambiguous_source') return tr('Use a unique client ID.', 'Укажите уникальный ID клиента.');
+  if (e instanceof SyntaxError)
+    return tr('Could not read JSON. Open a review plan, not a result file.', 'Не удалось прочесть JSON. Укажите файл плана проверки.');
+  return e?.message || String(e);
+}
+const fingerprint = (g) => JSON.stringify([exportScenario(g), g.lowered, g.nodes.map((n) => n.traceRate)]);
+const mobile = () => matchMedia('(max-width: 780px)').matches;
+function download(name, doc) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(doc, null, 1) + '\n'], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+function createReview(ctx) {
+  const dlg = document.querySelector('#dlg-review'),
+    nav = document.querySelector('#review');
+  const $ = (s) => dlg.querySelector(s);
+  const base = share.linkBase(ctx.installRoot, edition.offlineShareBase);
+  let pin = null,
+    imported = null,
+    items = [],
+    item = null,
+    pair = null,
+    run = null,
+    result = null;
+  let index = 0,
+    selected = 0,
+    generation = 0,
+    timer = null,
+    rules,
+    opener = null,
+    last = null;
+  const card = () => (ctx.embed ? '' : entryCard(ctx, pin));
+  function error(e) {
+    const field = $('#rv-error');
+    field.textContent = e ? reason(e) : '';
+    field.hidden = !e;
+  }
+  function announce(text) {
+    $('#rv-announcement').textContent = text;
+  }
+  function status(text) {
+    $('#rv-status').textContent = text;
+  }
+  function clearCopy() {
+    $('#rv-copy').hidden = true;
+    $('#rv-copy-value').value = '';
+    status('');
+  }
+  function showCopy(text, label) {
+    $('#rv-copy').hidden = false;
+    $('#rv-copy-label').textContent = label;
+    const f = $('#rv-copy-value');
+    f.value = text;
+    f.focus();
+    f.select();
+    f.scrollIntoView({ block: 'nearest' });
+  }
+  async function copy(text, title) {
+    const id = generation;
+    try {
+      await navigator.clipboard.writeText(text);
+      if (id === generation) status(tr('Copied', 'Скопировано'));
+    } catch {
+      if (id === generation) showCopy(text, title || tr('Copy selection', 'Скопируйте выделенный текст'));
+    }
+  }
+  function read() {
+    const get = (k) => $('#rv-' + k).value.trim();
+    const count = (k) => (/^\d+$/.test(get(k)) ? Number(get(k)) : NaN);
+    const time = (k) => (get(k) === '' ? null : /^\d+([.,]\d+)?$/.test(get(k)) ? Number(get(k).replace(',', '.')) : NaN);
+    const options = {
+      loads: get('loads'),
+      stress: get('stress') || [],
+      slo: rules.read(),
+      seed: count('seed'),
+      seeds: count('seeds'),
+      duration: time('duration'),
+      warmup: time('warmup'),
+    };
+    return prepare(pair.a, pair.b, options);
+  }
+  function write(o) {
+    for (const key of ['loads', 'stress', 'seed', 'seeds', 'duration', 'warmup']) $('#rv-' + key).value = o[key] ?? '';
+    rules.write(o.slo);
+  }
+  function expand(on) {
+    $('#rv-expand').setAttribute('aria-expanded', String(on));
+    $('#rv-options').classList.toggle('rv-folded', !on);
+  }
+  function footer() {
+    for (const k of ['markdown', 'report']) $('#rv-' + k).hidden = !result;
+    for (const k of ['export', 'link', 'cli']) $('#rv-' + k).disabled = !run;
+    $('#rv-link').hidden = !base;
+    const trace = pair && [pair.a, pair.b].some((g) => g.nodes.some((n) => n.trace));
+    $('#rv-privacy').textContent = trace
+      ? tr(
+          'The plan and link include embedded traffic rows. Share with care.',
+          'В план и ссылку попадут встроенные записи трафика. Учитывайте это при передаче.'
+        )
+      : tr(
+          'The plan and link contain both diagrams and settings. No data is uploaded.',
+          'План и ссылка содержат обе схемы и настройки. Данные остаются в браузере.'
+        );
+  }
+  function validate() {
+    run = null;
+    error(null);
+    $('#rv-window-summary').textContent = '';
+    $('#rv-cost').textContent = '';
+    try {
+      if (pair) {
+        const schedule = read();
+        run = schedule.run;
+        $('#rv-window-summary').textContent =
+          seedText(run) + ' · ' + (run.duration == null ? tr('auto', 'авто') : run.duration + tr(' s', ' с'));
+        $('#rv-cost').textContent = message(
+          '{0} runs · {1} loads · A + B',
+          'Прогонов {0} · Нагрузок {1} · A + B',
+          schedule.budget.runs,
+          schedule.slots.length
+        );
+      }
+    } catch (e) {
+      error(e);
+    }
+    $('#rv-run').disabled = !run;
+    footer();
+  }
+  function preflight() {
+    $('#rv-view').innerHTML = pair ? view.preview(pair, item.description) : '';
+    $('#rv-view').scrollTop = 0;
+    if (pair?.buildId && pair.buildId !== edition.buildId)
+      $('#rv-view').insertAdjacentHTML(
+        'afterbegin',
+        `<p class="rv-note">${tr('Plan from another build. This build will recompute it.', 'План из другой сборки. Результат пересчитается в текущей.')}</p>`
+      );
+  }
+  function invalidate() {
+    generation++;
+    clearCopy();
+    if (result) {
+      result = null;
+      preflight();
+    }
+    last = null;
+    validate();
+  }
+  function setup(id, restore = null) {
+    generation++;
+    result = null;
+    pair = null;
+    clearCopy();
+    expand(true);
+    item = items.find((x) => x.id === id) || items[0];
+    $('#rv-variant').value = item.id;
+    $('#rv-example').hidden = item.id === 'demo' || !items.some((x) => x.id === 'demo');
+    $('#rv-pin').textContent = pin ? tr('Unpin A', 'Открепить A') : tr('Pin board as A', 'Закрепить схему как A');
+    try {
+      pair = item.get();
+      const same = restore && restore.id === item.id && restore.a === fingerprint(pair.a) && restore.b === fingerprint(pair.b);
+      write(same ? restore.run : item.run);
+      validate();
+      if (same && restore.result && run) {
+        result = restore.result;
+        index = restore.index;
+        selected = restore.selected;
+        ready();
+        return;
+      }
+      preflight();
+    } catch (e) {
+      pair = null;
+      validate();
+      error(e);
+      preflight();
+    }
+  }
+  function menu(id, restore) {
+    items = choices(ctx, pin, imported);
+    $('#rv-variant').innerHTML = items.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+    const saved = restore?.first === items[0].id ? restore : null;
+    setup(id || saved?.id, saved);
+  }
+  function draw() {
+    $('#rv-plot').innerHTML = view.chart(result, selected, index);
+    $('#rv-drill').innerHTML = view.detail(result, selected, index);
+  }
+  function ready() {
+    result.warnings = warnings(result);
+    if (pair.buildId && pair.buildId !== edition.buildId)
+      result.warnings.push(
+        tr(
+          'The plan was created on a different build. These numbers come from this build.',
+          'План создан в другой сборке. Числа пересчитаны в текущей.'
+        )
+      );
+    $('#rv-view').innerHTML = view.lead(result) + '<div id="rv-plot"></div><div id="rv-drill"></div>';
+    draw();
+    $('#rv-view').scrollTop = 0;
+    $('.rv-body').scrollTop = 0;
+    footer();
+    expand(false);
+    announce(verdictLabel(result.verdict) + ' · ' + headline(result));
+  }
+  function busy(on) {
+    $('#rv-inputs').disabled = on;
+    $('#rv-import').disabled = on;
+    $('#rv-footer').hidden = on;
+    $('#rv-run').hidden = on;
+    $('#rv-form').classList.toggle('rv-busy', on);
+    $('#rv-view').setAttribute('aria-busy', String(on));
+  }
+  function stop() {
+    generation++;
+    clearTimeout(timer);
+    timer = null;
+    busy(false);
+  }
+  function cancel() {
+    stop();
+    expand(true);
+    preflight();
+    validate();
+    status(tr('Stopped. No verdict was issued.', 'Расчёт остановлен. Итог не выставлен.'));
+    $('#rv-run').focus();
+  }
+  function start() {
+    if (timer !== null) return;
+    validate();
+    if (!run) return;
+    const id = ++generation;
+    const job = reviewSteps(pair.a, pair.b, run);
+    const total = (run.loads.length + run.stress.length) * run.seeds * 2;
+    result = null;
+    last = null;
+    clearCopy();
+    busy(true);
+    expand(false);
+    $('#rv-view').innerHTML = `<div class="rv-working">
+      <span class="rv-overline">${tr('Running locally', 'Считаем локально')}</span>
+      <h3>${tr('Comparing A and B', 'Сравниваем A и B')}</h3>
+      <progress id="rv-progress" max="${total}" value="0" aria-label="${tr('Simulations', 'Прогоны')}"></progress>
+      <p id="rv-current">0 / ${total}</p><div id="rv-complete"></div>
+      <button type="button" class="btn" id="rv-cancel">${tr('Cancel', 'Остановить')}</button>
+    </div>`;
+    $('#rv-cancel').focus({ preventScroll: true });
+    $('#rv-view').scrollTop = 0;
+    $('.rv-body').scrollTop = 0;
+    const step = () => {
+      if (id !== generation || !dlg.open) return;
+      const deadline = performance.now() + 12;
+      try {
+        do {
+          const next = job.next(),
+            p = next.value;
+          if (next.done) {
+            result = p;
+            result.buildId = edition.buildId;
+            const first = focus(result);
+            selected = result.points.indexOf(first.point);
+            index = first.index;
+            stop();
+            ready();
+            $('#rv-metric').focus({ preventScroll: true });
+            return;
+          }
+          if (p?.point) {
+            const line = document.createElement('p');
+            line.textContent =
+              p.point.load +
+              '× · ' +
+              view.loadRole(p.point.required) +
+              ' · B ' +
+              p.point.b.passed +
+              '/' +
+              run.seeds +
+              ' · ' +
+              statusLabel(p.point.b.status);
+            $('#rv-complete').append(line);
+          } else if (p) {
+            $('#rv-current').textContent = `${p.done} / ${total}   ·   ${p.load}×   ·   ${p.side.toUpperCase()}   ·   seed ${p.seed}`;
+            $('#rv-progress').value = p.done;
+          }
+        } while (performance.now() < deadline);
+        timer = setTimeout(step, 0);
+      } catch (e) {
+        stop();
+        expand(true);
+        preflight();
+        error(e);
+      }
+    };
+    timer = setTimeout(step, 0);
+  }
+
+  const plan = () => makePlan(pair.a, pair.b, run, edition.buildId);
+  async function act(k) {
+    const id = generation;
+    switch (k) {
+      case 'close':
+        dlg.close();
+        return;
+      case 'import':
+        $('#rv-file').click();
+        return;
+      case 'expand':
+        expand($('#rv-options').classList.contains('rv-folded'));
+        return;
+      case 'cancel':
+        cancel();
+        return;
+      case 'example':
+        setup('demo');
+        start();
+        return;
+      case 'pin': {
+        if (pin) {
+          pin = null;
+          nav.classList.remove('pinned');
+          menu();
+          ctx.refresh();
+          return;
+        }
+        pin = cloneGraph(ctx.session.graph);
+        nav.classList.add('pinned');
+        last = null;
+        item = null;
+        ctx.refresh();
+        dlg.close();
+        ctx.toast(() =>
+          tr('A pinned in this tab. Edit B, then open A/B.', 'A закреплена в этой вкладке. Измените схему и откройте A/B.')
+        );
+        return;
+      }
+      case 'markdown':
+        clearCopy();
+        await copy(markdown(result, { attachPlan: true }), tr('Markdown report', 'Отчёт Markdown'));
+        return;
+      case 'report':
+        download('review-report.json', result);
+        return;
+      case 'export':
+        download('review.json', plan());
+        status(tr('Plan saved as review.json', 'План сохранён как review.json'));
+        return;
+      case 'cli':
+        showCopy(
+          'drylay review --spec review.json --format agent-v1',
+          tr(
+            'Save the plan first. Run beside review.json with this build of the CLI.',
+            'Сохраните план. Выполните рядом с review.json в CLI этой сборки.'
+          )
+        );
+        return;
+      case 'link': {
+        clearCopy();
+        status(tr('Preparing link…', 'Готовим ссылку…'));
+        const url = new URL(base);
+        if (i18n.lang === 'ru') url.searchParams.set('lang', 'ru');
+        url.hash = await share.encode(linkDocument(plan()));
+        if (id !== generation) return;
+        status('');
+        showCopy(
+          url.href,
+          tr(
+            'The recipient will see both diagrams and can rerun the plan.',
+            'Получатель увидит обе схемы и сможет повторить проверку.'
+          )
+        );
+        return;
+      }
+      case 'copy-button':
+        await copy($('#rv-copy-value').value);
+        return;
+    }
+  }
+
+  function bind() {
+    rules = goalsEditor($('#rv-inputs'), invalidate, error);
+    $('#rv-form').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      start();
+    });
+    $('#rv-form').addEventListener('input', (ev) => {
+      if (ev.target.id === 'rv-variant') {
+        setup(ev.target.value);
+        return;
+      }
+      invalidate();
+    });
+    $('#rv-file').addEventListener('change', async (ev) => {
+      const file = ev.target.files[0];
+      if (!file) return;
+      const id = ++generation;
+      ev.target.value = '';
+      try {
+        if (file.size > 32 * 1024 * 1024)
+          throw Error(
+            tr(
+              'Plans up to 32 MiB can be opened here. Use the CLI for larger files.',
+              'Здесь можно открыть план до 32 МиБ. Для больших файлов используйте CLI.'
+            )
+          );
+        const text = await file.text();
+        if (id !== generation) return;
+        imported = readPlan(JSON.parse(text));
+        menu('import');
+        $('.rv-body').scrollTop = 0;
+      } catch (e) {
+        if (id === generation) {
+          expand(true);
+          error(e);
+        }
+      }
+    });
+    $('#rv-view').addEventListener('change', (ev) => {
+      if (ev.target.id !== 'rv-metric') return;
+      index = Number(ev.target.value);
+      draw();
+      $('#rv-metric').focus({ preventScroll: true });
+    });
+  }
+  dlg.addEventListener('click', (ev) => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    if (b.dataset.point != null) {
+      selected = Number(b.dataset.point);
+      draw();
+      $('[data-point="' + selected + '"]').focus({ preventScroll: true });
+      announce(result.points[selected].load + '× · ' + statusLabel(result.points[selected].b.status));
+      return;
+    }
+    if (b.id)
+      act(b.id.slice(3)).catch((e) => {
+        status(reason(e));
+      });
+  });
+  dlg.addEventListener('close', () => {
+    stop();
+    if (item && pair && run)
+      last = { id: item.id, first: items[0].id, run, result, index, selected, a: fingerprint(pair.a), b: fingerprint(pair.b) };
+    else last = null;
+    dlg.replaceChildren();
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+  });
+  function open(quick = false) {
+    if (ctx.embed || dlg.open) return;
+    opener = document.activeElement;
+    ctx.beforeOpen();
+    dlg.innerHTML = shell();
+    bind();
+    menu(undefined, quick ? null : last);
+    dlg.showModal();
+    $('#rv-variant').focus({ preventScroll: true });
+    if (quick && run) start();
+  }
+  nav.addEventListener('click', () => open());
+  document.querySelector('#insp').addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-review-open]')) open(true);
+  });
+  return { card };
+}
+module.exports = { createReview };

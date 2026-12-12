@@ -112,6 +112,7 @@ function compact(r) {
     passed: [p.a.passed, p.b.passed],
     checks: p.b.checks.map((c, i) => ({ ...c, aMean: p.a.checks[i].mean, aWorst: p.a.checks[i].worst, transition: p.checks[i] })),
     ...(p.a.saturated || p.b.saturated ? { saturated: [p.a.saturated, p.b.saturated] } : {}),
+    ...(p.bothSaturated ? { bothSaturated: true } : {}),
     ...(p.a.kvUnfit || p.b.kvUnfit ? { kvUnfit: [p.a.kvUnfit, p.b.kvUnfit] } : {}),
   }));
   return {
@@ -154,6 +155,7 @@ function agentResult(r, input) {
             load: point.load,
             seed: check.seed,
             condition: index,
+            replay: { loads: [point.load], stress: [], seed: check.seed, seeds: 1 },
           },
         }
       : {}),
@@ -184,8 +186,18 @@ function execute(pos, opt, agent, tools) {
     const doc = makePlan(a, b, run, edition.buildId);
     if (opt["export-plan"]) return { exit: 0, out: JSON.stringify(doc, null, 1) };
     href = link(doc, opt, edition);
+    if (require('../i18n.js').lang === 'ru') {
+      const url = new URL(href);
+      url.searchParams.set('lang', 'ru');
+      href = url.href;
+    }
   }
-  const result = review(a, b, run);
+  const interactive = !agent && !opt.json && process.stderr.isTTY;
+  const progress = interactive ? (p) => {
+    if (p.side) process.stderr.write('\r' + p.done + '/' + p.total + '  ·  ' + p.load + '× ' + p.side.toUpperCase() + '  ·  seed ' + p.seed + '     ');
+  } : null;
+  const result = review(a, b, run, progress);
+  if (interactive) process.stderr.write('\r\x1b[K');
   result.buildId = edition.buildId;
   result.warnings = warnings(result);
   if (input.buildId && input.buildId !== edition.buildId)

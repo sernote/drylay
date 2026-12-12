@@ -15,6 +15,8 @@ const { withSets } = require('../experiments/variants.js');
 const { getMetric } = require('../metrics/catalog.js');
 const { createGraphView, caseNodeLabel } = require('./graph-view.js');
 const { createInspector } = require('./inspector.js');
+const { createReview } = require('./review.js');
+const { sharedReview, sharedGraph } = require('./review-presets.js');
 const { createResults } = require('./results.js');
 const edition = require('../edition.js');
 const { draftStore } = require('./storage.js');
@@ -106,7 +108,7 @@ function persistDraft() {
         try {
           let orig;
           if (sharedAB.docB) {
-            orig = JSON.stringify(sharedAB.variant === 'b' ? sharedAB.docB : sharedAB.baseDoc);
+            orig = JSON.stringify(exportScenario(sharedGraph(sharedAB, sharedAB.variant, openDocument)));
           } else {
             const baseG = openDocument(JSON.parse(JSON.stringify(sharedAB.baseDoc)));
             const sets = sharedAB.variant === 'b' ? sharedAB.setA.concat(sharedAB.setB) : sharedAB.setA;
@@ -232,7 +234,10 @@ try {
       }
     }
     const rawAB = link && link.graph && link.graph.ab && typeof link.graph.ab === 'object' ? link.graph.ab : (!link ? history.state?.drylaySharedAB : null);
-    if (rawAB) {
+    if (rawAB?.review && link) {
+      sharedAB = sharedReview(link.graph);
+      g = sharedGraph(sharedAB, 'a', openDocument);
+    } else if (rawAB) {
       const setA = cleanSets(rawAB.setA), setB = cleanSets(rawAB.setB);
       let docB = null;
       const rawB = link ? rawAB.graphB : (rawAB.docB || rawAB.graphB);
@@ -250,6 +255,7 @@ try {
         if (setB.length || docB) {
           sharedAB = {
             baseDoc, setA, setB, ...(docB ? { docB } : {}),
+            ...(!link && rawAB.review ? { review: rawAB.review, docB: rawB } : {}),
             summary: cleanSummary(rawAB.summary),
             variant: rawAB.variant === 'b' ? 'b' : 'a',
             edited: !!rawAB.edited,
@@ -342,7 +348,15 @@ const diagram = createGraphView({
   session, selected, forget, select, save: () => save(true), toast, undoUntil, isCase: () => !!openCase,
   renderInspector: () => inspector.render(), renderLive,
 });
+const reviews = createReview({
+  session, cases, installRoot, toast, open: openDocument, embed: isEmbed,
+  get caseInfo() { return openCase && { ...openCase, edited: !isOriginalCase(exportScenario(session.graph)) }; },
+  get pair() { return sharedAB; },
+  beforeOpen() { menu.open = false; casesMenu.open = false; if (saveT) persistDraft(); },
+  refresh() { if ($('#insp .review-entry')) inspector.render(); },
+});
 const results = createResults({
+  reviewCard: reviews.card,
   session, setRunning, blocked: traceFilesBlock, renderLive, save, caseCard, toast,
   displayName: (name) => caseNodeLabel(name, !!openCase),
   caseSlug: () => (openCase ? openCase.slug : null),
@@ -650,14 +664,7 @@ $('#insp').addEventListener('click', (ev) => {
   if (abBtn && sharedAB) {
     try {
       const next = abBtn.dataset.sharedAb === 'b' ? 'b' : 'a';
-      let nextG;
-      if (sharedAB.docB) {
-        nextG = openDocument(JSON.parse(JSON.stringify(next === 'b' ? sharedAB.docB : sharedAB.baseDoc)));
-      } else {
-        const baseG = openDocument(JSON.parse(JSON.stringify(sharedAB.baseDoc)));
-        const sets = next === 'b' ? sharedAB.setA.concat(sharedAB.setB) : sharedAB.setA;
-        nextG = sets.length ? withSets(baseG, sets) : baseG;
-      }
+      const nextG = sharedGraph(sharedAB, next, openDocument);
       sharedAB = { ...sharedAB, variant: next, edited: false };
       setRunning(false);
       session.replaceGraph(nextG, { before: null, after: null });
@@ -1084,7 +1091,7 @@ renderCaseMenu(); renderHistoryButtons(); renderRunHint();
 diagram.renderNodes(); diagram.renderEdges(); inspector.render(); diagram.fit(); renderLive(true);
 // On a narrow screen the run summary is a drawer shown for a selection: a case link opens it with the case card. An
 // embedded page shows the diagram first: a tap on a node opens the drawer.
-if (openCase && narrow() && !isEmbed) select({ kind: 'stand' });
+if ((openCase || sharedAB?.review) && narrow() && !isEmbed) select({ kind: 'stand' });
 if (embedOpts.autorun) setRunning(true);
 // The host page of an embedded copy switches its theme: the colours, the chart and the links that carry the theme.
 window.addEventListener('message', (ev) => {

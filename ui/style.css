@@ -422,3 +422,64 @@ body.embed .embed-link:hover { color: var(--flow); background: var(--card); text
   body.embed #top .btn.primary { min-width: 64px; }
   body.embed .clock { font-size: 14px; }
 }
+
+/* The A/B entry is available from the canvas as well as from the run summary. */
+.brand { display: inline-flex; align-items: center; gap: 7px; }
+.brand svg { width: 24px; height: 24px; stroke: var(--flow); stroke-width: 2.1; fill: none; }
+.brand svg circle { fill: var(--flow); stroke: none; }
+.brand svg circle:last-child { fill: var(--cache); }
+#review { display: inline-flex; align-items: center; gap: 4px; color: var(--flow); font-weight: 600; margin-right: 6px;
+  border-color: color-mix(in srgb, var(--flow) 60%, var(--line)); background: color-mix(in srgb, var(--flow) 6%, var(--card)); }
+#review svg { margin-right: 2px; stroke-width: 1.9; }
+#review.pinned::before { content: ""; display: block; width: 6px; height: 6px; border-radius: 50%; background: var(--cache); }
+#review:hover { border-color: var(--flow); background: var(--card); }
+#reset svg, #top summary svg, body.embed #review { display: none; }
+#insp .review-entry {
+  display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 10px 12px; margin-top: 12px;
+  font-size: 13px; text-align: left; border-radius: 7px; border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--flow) 5%, var(--card)); color: var(--ink-2);
+}
+#insp .review-entry strong { display: flex; width: 100%; justify-content: space-between; gap: 4px; font-size: 14px; color: var(--flow); }
+#insp .review-entry:hover { border-color: var(--flow); background: var(--card); }
+#insp .review-entry strong span { font-size: 16px; line-height: 1; }
+#run-hint { border-color: var(--line); border-left: 3px solid var(--flow); box-shadow: 0 3px 12px #0b244011; border-radius: 6px; }
+@media (max-width: 1120px) {
+  #review span, #about .lbl { display:none; }
+  #review { margin-right: 0; }
+}
+@media (min-width: 821px) and (max-width: 980px) {
+  #top { gap: 5px; padding-inline: 8px; }
+  #top .brand svg { display: none; }
+  #top .btn { padding-inline: 8px; }
+  #top .brand { margin-right: 0; }
+}
+@media (max-width: 820px) {
+  .brand { display: none; }
+}
+@media (max-width: 650px) {
+  #top { gap: 4px; }
+  #top .btn { padding-inline: 7px; }
+  body:not(.embed) #reset span, #review svg.i, #github { display: none; }
+  body:not(.embed) #reset svg.i { display: block; }
+  #review.pinned::before { display: none; }
+}
+@media (max-width: 550px) {
+  body:not(.embed) #top { gap: 3px; padding: 5px; flex-wrap: nowrap; }
+  #top .btn { min-height: 30px; padding: 4px 6px; font-size: 12.5px; }
+  #top .btn.primary { min-width: 52px; }
+  #top .seg button { min-height: 28px; min-width: 26px; padding-inline: 3px; font-size: 12px; }
+  #top .ibtn { min-width: 29px; }
+  #top .grow { display: none; }
+  #top #menu summary svg { display: block; }
+  #top #menu summary span { display: none; }
+}
+@media (max-width: 379px) {
+  #top #cases-menu summary svg { display: block; }
+  #top #cases-menu summary span { display: none; }
+  body:not(.embed) #top .btn { padding-inline: 4px; }
+  #top .btn.primary { min-width: 47px; }
+}
+@media (max-width: 340px) {
+  body:not(.embed) #top { gap: 2px; padding-inline: 3px; }
+  #top .seg button { min-width: 23px; }
+}

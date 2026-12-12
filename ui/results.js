@@ -34,7 +34,7 @@ function createResults(ctx) {
     const cr = ctx.caseRun ? ctx.caseRun() : null;
     const caseAction = cr ? `<div class="row case-run"><button class="btn primary" data-fast="${cr.duration}">${esc(message('Run {0} · {1} s', 'Прогнать {0} · {1} с', cr.variant.toUpperCase(), num(cr.duration)))}</button><span class="note">${esc(message('1 run, seed {0}', 'Один прогон, seed {0}', cr.seed ?? 7))}</span></div>` : '';
     const fast600 = cr && cr.duration === 600 ? '' : `<button class="btn" data-fast="600">${tr('10 minutes', '10 минут')}</button>`;
-    $('#insp').innerHTML = `<h2>${tr('Run summary', 'Стенд')}<button class="x" data-act="close" aria-label="${tr('Close', 'Закрыть')}">×</button></h2>${ctx.caseCard()}${caseAction}${scope}
+    $('#insp').innerHTML = `<h2>${tr('Run summary', 'Стенд')}<button class="x" data-act="close" aria-label="${tr('Close', 'Закрыть')}">×</button></h2>${ctx.caseCard()}${ctx.reviewCard()}${caseAction}${scope}
     <h3>${tr('My run', 'Мой прогон')}</h3><dl class="kv" id="st-money"></dl><p class="note" id="st-perreq"></p><p class="note" id="st-even"></p>
     <h3>${tr('LLM capacity', 'Мощность LLM')}</h3><dl class="kv" id="st-cap"></dl><dl class="kv" id="st-tpot"></dl><p class="note" id="st-need"></p>
     <div class="fields"><label class="fld numf"><span>${tr('Target peak utilization, %', 'Порог закупки, % загрузки в пике')}</span><input type="number" inputmode="decimal" id="cfg-thr" min="10" max="100" value="${session.graph.cfg.thr}"></label></div>

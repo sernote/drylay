@@ -107,7 +107,7 @@ function readCase(dir, slug) {
   };
   const copy = { en: copyIn(null) };
   for (const [lang, dictionary] of Object.entries(c.translations || {}).sort(([a], [b]) => (a < b ? -1 : 1))) copy[lang] = copyIn(dictionary);
-  return { slug, copy, run: { ...window, seeds: run.seeds != null ? Math.max(1, +run.seeds) : 5 }, ...(golden ? { golden } : {}), scenario: doc, variants };
+  return { slug, copy, run: { ...window, ...(run.seed != null ? { seed: +run.seed } : {}), seeds: run.seeds != null ? Math.max(1, +run.seeds) : 5 }, ...(golden ? { golden } : {}), scenario: doc, variants };
 }
 
 // Every case directory under root/cases, in directory order.
