@@ -119,13 +119,14 @@ test('the bundled example produces a short actionable failure, a full record onl
   assert.ok(Buffer.byteLength(text) < 6000, Buffer.byteLength(text));
   assert.equal(answer.operation, 'review');
   assert.equal(answer.status, 'failed');
-  assert.deepEqual([answer.error.code, answer.error.seed, answer.error.load, answer.error.condition], ['slo_violated', 10, 1, 1]);
+  assert.deepEqual([answer.error.code, answer.error.seed, answer.error.load, answer.error.condition], ['slo_violated', 10, 1.5, 1]);
   assert.deepEqual(
     answer.result.points.map((p) => p.required),
-    [false, true, false, false]
+    [false, true, true, false]
   );
-  assert.deepEqual(answer.result.points[1].passed, [0, 3]);
-  assert.deepEqual(answer.recipe.schedule, { loads: [1], stress: [0.5, 1.5, 2] });
+  assert.deepEqual(answer.result.points[1].passed, [0, 5]);
+  assert.deepEqual(answer.result.points[2].passed, [0, 0]);
+  assert.deepEqual(answer.recipe.schedule, { loads: [1, 1.5], stress: [0.5, 2] });
   assert.ok(answer.recipe.variants.every((v) => !Object.hasOwn(v, 'derive')));
   assert.deepEqual(
     answer.recipe.inputs.map((x) => x.role),
@@ -136,8 +137,19 @@ test('the bundled example produces a short actionable failure, a full record onl
   assert.ok(!('link' in answer.result));
   assert.deepEqual(full.result, answer.result);
   assert.equal(full.detail.points[1].b.runs[3].metrics.perHour.toFixed(2), '24.32');
+  assert.equal(full.detail.points[2].b.runs[3].metrics.perHour.toFixed(2), '46.75');
+  assert.ok(full.detail.points[2].b.runs.every((r) => r.metrics.perHour > 25));
   assert.equal(full.detail.buildId, answer.recipe.build.buildId);
   assert.deepEqual(fs.readdirSync(dir), ['detail.json']);
+});
+
+test('the CLI takes the demo targets from the bundled case. The current load alone fits the budget', () => {
+  const { reviewSlo } = require('../cases/gpu-burst-to-api/case.json');
+  assert.equal(reviewSlo, 'ttft95<=1,perHour<=25,okShare>=99');
+  assert.equal(JSON.parse(call(['--demo', '--export-plan'])).run.slo, reviewSlo);
+  const current = ask(['--demo', '--loads', '1']);
+  assert.equal(current.result.verdict, 'pass');
+  assert.deepEqual(current.result.points.map((p) => p.passed), [[0, 5]]);
 });
 
 test('a plan replays as portable input. The verdict, if forged, is ignored', (t) => {
@@ -145,7 +157,7 @@ test('a plan replays as portable input. The verdict, if forged, is ignored', (t)
     pathA = path.join(dir, 'a.json'),
     other = path.join(dir, 'other');
   fs.mkdirSync(other);
-  call(['--demo', '--export-plan', '--loads', '1', '-o', pathA]);
+  call(['--demo', '--export-plan', '--loads', '1', '--slo', 'ttft95<=1,perHour<=20,okShare>=99', '-o', pathA]);
   const plan = JSON.parse(fs.readFileSync(pathA));
   assert.equal(plan.kind, 'drylay-review');
   assert.ok(!('verdict' in plan));
@@ -236,7 +248,7 @@ test('plain and agent outputs protect trace bytes, specs and scenarios even via 
 });
 
 test('the Markdown describes B, preserves units and shows the worst seed in either language', () => {
-  const args = ['--demo', '--loads', '1'];
+  const args = ['--demo', '--loads', '1', '--slo', 'ttft95<=1,perHour<=20,okShare>=99'];
   const en = call(args, 1),
     ru = call(args, 1, root, 'ru');
   for (const s of [en, ru]) {
@@ -334,7 +346,7 @@ test('agent reports a success collapse even if only successful latency is gated'
 
 test('an interactive review fits the terminal while pipes, files and agents keep their formats', (t) => {
   const dir = temp(t);
-  const args = ['--demo', '--seed', '10', '--seeds', '1', '--loads', '1'];
+  const args = ['--demo', '--seed', '10', '--seeds', '1', '--loads', '1.5'];
   const terminal = (cols, lang, other = [], color = false) => {
     const r = spawnSync(
       process.execPath,
@@ -365,8 +377,8 @@ test('an interactive review fits the terminal while pipes, files and agents keep
   ]) {
     const screen = terminal(width, lang);
     assert.doesNotMatch(screen, /##|\x1b/);
-    assert.match(screen, /24[.,]32/);
-    assert.match(screen, /--loads 1 --seed 10 --seeds 1/);
+    assert.match(screen, /46[.,]75/);
+    assert.match(screen, /--loads 1\.5 --seed 10 --seeds 1/);
     assert.match(screen, /TTFT p95/);
     assert.match(screen, /0\/1/);
     for (const row of screen.split('\n')) assert.ok(row.length <= width, JSON.stringify(row));

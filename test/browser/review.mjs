@@ -54,6 +54,7 @@ const customLoads = async (page) => {
 const fast = async (page) => {
   await customLoads(page);
   await page.locator('#rv-stress').fill('');
+  await page.locator('#rv-loads').fill('1');
   await page.locator('#rv-window summary').click();
   await page.locator('#rv-seeds').fill('1');
   await page.locator('#rv-duration').fill('30');
@@ -265,7 +266,7 @@ export const checks = [
     },
   },
   {
-    name: 'GPU to API checks all forty simulations against the CLI and exposes the two budget misses',
+    name: 'GPU to API checks all forty simulations against the CLI and shows how much load B can afford',
     targets: ['file', 'http'],
     async run({ open, repo }) {
       const { page } = await open({
@@ -285,15 +286,17 @@ export const checks = [
       await page.locator('#rv-example').click();
       await verdict(page, 'fail');
       assert.equal(await page.locator('[data-point]').count(), 4);
-      const row = page.locator('[data-point="1"]');
+      const current = page.locator('[data-point="1"]');
+      assert.match(await current.ariaSnapshot(), /1×.*Required.*A.*22\.87.*B.*24\.32.*5\/5/);
+      const row = page.locator('[data-point="2"]');
       const name = await row.ariaSnapshot();
-      assert.match(name, /1×.*Required.*A.*22\.87.*B.*24\.32.*3\/5.*Both miss/);
+      assert.match(name, /1\.5×.*Required.*A.*43\.76.*B.*46\.75.*0\/5.*Both miss/);
       assert.match((await row.getAttribute('aria-description')) || '', /A.*seed.*B.*seed 10/);
       assert.equal(await page.locator('#rv-options').isVisible(), false);
       assert.equal(await page.locator('#rv-metric').inputValue(), '1');
-      assert.match(await page.locator('.rv-lead h3').textContent(), /\$4\.32/);
+      assert.match(await page.locator('.rv-lead h3').textContent(), /\$21\.75/);
       assert.match(await page.locator('#rv-summary').textContent(), /TTFT p95/);
-      // Saturation at 2× belongs to the experiment. It should never look like a result for the selected 1× row.
+      // Saturation at 2× belongs to the experiment. It should never look like a result for the selected 1.5× row.
       assert.doesNotMatch(await page.locator('.rv-detail').textContent(), /Both pools saturated/);
       await page.setViewportSize({ width: 1344, height: 852 });
       const wide = page.locator('#rv-form .rv-notes');
@@ -306,21 +309,21 @@ export const checks = [
       await page.setViewportSize({ width: 1344, height: 852 });
       await wide.waitFor();
       assert.equal(await page.locator('.rv-samples').evaluate((n) => n.open), false);
-      assert.match(await page.locator('.rv-lead').textContent(), /seed 10.*24\.32/);
+      assert.match(await page.locator('.rv-lead').textContent(), /seed 10.*46\.75/);
       assert.equal(await page.locator('.rv-worst').getAttribute('data-seed'), '10');
       const record = await reportOf(page),
         expected = cli(repo, ['--demo', '--json'], 1);
       assert.equal(record.buildId, expected.buildId);
       assert.deepEqual(record, expected);
       await page.locator('#rv-markdown').click();
-      assert.match(await page.evaluate(() => window.note), /3\/5.*2\.58.*0\.45/);
+      assert.match(await page.evaluate(() => window.note), /5\/5.*2\.58.*0\.45/);
       await page.locator('[data-point="3"]').click();
       assert.match(await page.locator('.rv-detail h4').textContent(), /^2×/);
       await page.locator('#rv-metric').selectOption('0');
       assert.match(await page.locator('.rv-samples summary').textContent(), /TTFT p95/);
       assert.equal(await page.locator('#rv-options').isVisible(), false);
       await page.locator('#rv-expand').click();
-      await page.locator('#rv-rules input').nth(1).fill('25');
+      await page.locator('[data-multiplier="1.5"]').click();
       assert.equal(await page.locator('[data-verdict]').count(), 0, 'an edit removes the old result');
       assert.equal(await page.locator('.rv-notes').count(), 0);
       assert.equal(await page.locator('#rv-markdown').isVisible(), false);
@@ -597,7 +600,7 @@ export const checks = [
       assert.ok((await overflow('#rv-form')) <= 1);
       await page.locator('#rv-example').click();
       await verdict(page, 'fail');
-      assert.match(await page.locator('.rv-lead').textContent(), /24,32/);
+      assert.match(await page.locator('.rv-lead').textContent(), /46,75/);
       await page.locator('.rv-samples summary').click();
       for (const width of [320, 360, 390, 430, 768, 800, 900, 1280]) {
         await page.setViewportSize({ width, height: 844 });

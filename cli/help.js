@@ -97,7 +97,7 @@ function renderReviewHelp(op, globals) {
   const cmd = program() + ' ' + op.name;
   const samples = [
     '--demo',
-    'A.json B.json --slo "ttft95<=1,perHour<=20,okShare>=99"',
+    'A.json B.json --slo "ttft95<=1,perHour<=25,okShare>=99"',
     'A.json --add-replica --slo "e2e95<=19,okShare>=99" --stress 2',
     '--demo -o review.md',
     '--demo --export-plan -o review.json',
@@ -122,7 +122,7 @@ function renderReviewHelp(op, globals) {
     msg("In --loads and --stress, 1.5 is one load. A comma in 1,5 separates 1× and 5×."), '',
     msg("Exit codes"),
     msg("  0  B met all required targets. A is a reference. Stress points are advisory."),
-    msg("  1  B missed a target. The demo misses its $20/h budget on seeds 10 and 11."),
+    msg("  1  B missed a target. In the demo B stays under $25/h at 1x and goes over at 1.5x."),
     msg("  2  Invalid inputs. Check error.field and error.hint in agent-v1."),
     msg("  3  Required samples are missing and no measured target failed."), '',
     msg("Options"), ...options, '',

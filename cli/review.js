@@ -47,7 +47,7 @@ function readPair(pos, opt, { dur, parseEvents, withSets }) {
   if (opt.demo) {
     const dir = path.join(__dirname, "..", "cases", DEMO.slug);
     const c = loadCase(dir, { duration: dur, events: parseEvents });
-    defaults = { ...DEMO, ...c.o };
+    defaults = { ...DEMO, ...c.o, slo: c.c.reviewSlo };
     a = variant(c.g, "a", c.a);
     b = variant(c.g, "b", c.b);
     scenario.a = scenario.b = path.join(dir, c.c.scenario || "scenario.json");

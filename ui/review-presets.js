@@ -96,7 +96,7 @@ function choices(ctx, pin, imported) {
         ? tr('GPU → API · example', 'GPU → API · пример')
         : c.title;
     // Case claims describe the lesson (sometimes a failure). Review checks editable service targets.
-    const run = { ...standard, slo: c.reviewSlo || 'okShare>=99', ...(example ? DEMO : {}), ...c.run };
+    const run = { ...standard, ...(example ? DEMO : {}), ...c.run, slo: c.reviewSlo || 'okShare>=99' };
     add(
       example ? 'demo' : 'case',
       name,

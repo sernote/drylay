@@ -11,7 +11,7 @@ const { parseTrace, alignTraceClock } = require('../scenario/trace.js');
 const { registry } = require('../nodes/index.js');
 const { parseDuration, plan, resolveSlo } = require('../experiments/run.js');
 const { withSets } = require('../experiments/variants.js');
-const { parseGoals } = require('../experiments/review-plan.js');
+const { DEMO, parseGoals } = require('../experiments/review-plan.js');
 
 const fail = (file, text) => { throw new Error(`${file}: ${text}`); };
 const inside = (root, file) => {
@@ -90,6 +90,7 @@ function readCase(dir, slug) {
   const gA = withSets(graph, variants.a.set);
   const gB = variants.b && withSets(graph, variants.b.set);
   // A claim can predict a regression. Only an explicit review target can set the quality bar for B.
+  if (slug === DEMO.slug && !c.reviewSlo) fail(file, 'The demo needs reviewSlo for the editor and CLI.');
   if (Object.hasOwn(c, 'reviewSlo')) {
     try {
       const goals = parseGoals(c.reviewSlo);

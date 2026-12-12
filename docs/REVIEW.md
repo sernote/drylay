@@ -4,7 +4,7 @@
 
 Use `review` when a change has to meet specific targets. A is the reference. B is the proposed change. The same engine powers the browser, terminal, CI and agent output. Everything runs locally, including the example.
 
-## A budget the average hides
+## Will the budget cover 50% more traffic?
 
 Open **A/B under load → GPU → API demo** on the starter board, or run the following with the installed CLI.
 
@@ -14,23 +14,38 @@ drylay review --demo
 
 The terminal shows the verdict, the binding target, and how to replay the observation. A filled circle marks a required load. Redirect standard output or use `-o review.md` for a Markdown note with every target. Use `--format agent-v1` for a single JSON record.
 
-A waits for the GPU queue to fail before sending a request to the external API. B sends overflow to the API as soon as GPU slots fill. With a baseline of two requests per second, traffic triples from second 30 to 50. Prices and service speeds are assumptions. The targets are TTFT p95 up to one second, total hourly spend up to $20 and at least 99% success among completed requests.
+A waits for the GPU queue to reject a request before sending it to the external API. B sends overflow to the API as soon as all GPU slots fill. We require at most one second p95 time to first token, spending at most $25/h and at least 99% success among completed requests.
 
-| 1× load · seeds 7–11 | A | B |
-|---|---:|---:|
-| Mean of the five TTFT p95 values | 2.58 s | 0.45 s |
-| Mean hourly cost | $17.27 | $19.28 |
-| Worst hourly cost | $22.87 | $24.32 |
-| Runs meeting all three targets | 0/5 | 3/5 |
+| Load | TTFT p95, A → B¹ | B cost/h¹ | B cost/h range | A passes | B passes |
+|---|---:|---:|---:|---:|---:|
+| 1× required | 2.58 → 0.45 s | $19.28 | $15.31–24.32 | 0/5 | **5/5** |
+| 1.5× required | 2.73 → 0.55 s | $40.56 | $36.28–46.75 | 0/5 | **0/5** |
+| 2× advisory | 2.97 → 0.56 s | $74.62 | $70.07–83.23 | 0/5 | 0/5 |
 
-The demo **exits 1**. Seeds 10 and 11 exceed the budget in B. Replay just the worst one, then try a different budget in a separate experiment.
+¹ Mean over five runs with seeds 7–11. TTFT p95 is computed within each run first. Prices and service speeds are assumptions.
+
+At 1× B has at least $0.68/h to spare. At 1.5× even its cheapest run exceeds the budget by $11.28/h. Both designs miss and the command **exits 1**. The 0.5× and 2× stress points do not affect that decision. These samples cannot locate the exact limit between 1× and 1.5×.
+
+Check today’s load alone, then replay the most expensive run at the required 1.5× load.
 
 ```sh
-drylay review --demo --loads 1 --seed 10 --seeds 1
-drylay review --demo --slo "ttft95<=1,perHour<=25,okShare>=99"
+drylay review --demo --loads 1
+drylay review --demo --loads 1.5 --seed 10 --seeds 1
 ```
 
-At $25 B passes all five required runs. It still exceeds the budget at 1.5× and 2×. Those are extra stress points. Moving 2× into `--loads 1,2` makes it required and changes the verdict. Giving `--loads` replaces the whole schedule unless you also give `--stress`.
+An explicit `--loads` replaces the entire schedule. Add exploratory loads with `--stress`. To check more arrival patterns, run `drylay review --demo --loads 1,1.5 --seed 1 --seeds 20`. B passes 20/20 at 1× and 0/20 at 1.5× in this example.
+
+### Why costs vary across runs
+
+Each run lasts 120 s. At 1× the average arrival rate is two requests per second, rising to six from second 30 to 50. Arrivals follow a Poisson process. A few more requests spilling to the API during the peak can move the total. Drylay multiplies the two-minute cost by 30 to estimate an hourly rate. That assumes the pattern repeats. A real service may see peaks less or more often.
+
+With a $20/h target at 1× the $19.28 mean fits, but only three of five runs pass. Seed 10 reaches $24.32/h and seed 11 reaches $21.57/h. Reproduce the spread with the same seeds and build.
+
+```sh
+drylay review --demo --loads 1 --slo "ttft95<=1,perHour<=20,okShare>=99"
+```
+
+For CI, choose a window that captures a representative peak. Fix the starting seed, run count and limits. If one burst can flip the decision, check a longer traffic trace.
 
 Latency counts successful interactive requests. Rejecting most requests can make a system look faster and cheaper. Pair latency with an `okShare` target. When success falls at a required load, the report highlights the largest drop on a shared seed. It checks both the overall rate and every client whose ID exists in both diagrams, including clients without a target. To protect an individual client, add a condition such as `source:n3.okShare>=99`. An overall rate can hide losses on a small client. A custom `--slo` replaces all targets. A warning alone never changes the exit code.
 
@@ -48,7 +63,11 @@ Bundled A/B cases use editable example targets. A case can supply `reviewSlo` in
 
 Select a load to make it required. Keep at least one checked. For custom loads, enter a comma-separated list such as `0.5,1,1.5` in the English UI and CLI.
 
-In the browser, choose **Pin board as A** before editing. You can pin at time zero. Change the diagram, reopen **A/B under load** and choose your targets. The pin is local to this page until you unpin it or reload. A saved run baseline, a two-variant case or a shared comparison can also supply a pair. A changed case uses the original A and your current board. Reviews start fresh from the diagrams and their scheduled events. Live counters, warmed caches and manual fault buttons stay with the live run.
+Before editing, choose **A/B under load → Pin board as A**. You can pin at time zero. Change the diagram, reopen **A/B under load** and choose your targets. The pin stays on this page until you unpin it or reload.
+
+If the simulation has already started, choose **Save this run** in the run summary. After editing, **Run for the same duration** replays one interval with its recorded events. **Test under load** opens the saved run’s diagram as A and the current board as B. Both start from zero with their scheduled events. Live counters, warmed caches and manual faults stay with the live run.
+
+A shared comparison or a case can also supply both diagrams. An edited case compares the original A with your current board.
 
 On the starter board the shortcut adds a copy of the first LLM to the existing router. Here is the equivalent experiment.
 

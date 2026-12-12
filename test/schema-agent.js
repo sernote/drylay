@@ -82,7 +82,7 @@ test('an installed agent discovers the review contract and replays its example w
   assert.equal(c.agent.replay.derive['--add-replica'], 'add-replica');
   assert.equal(c.agent.replay.from, 'error.replay');
   assert.deepEqual(c.agent.points.passed, ['a', 'b']);
-  const args = ['review', '--demo', '--seed', '10', '--seeds', '1', '--loads', '1', '--format', 'agent-v1'];
+  const args = ['review', '--demo', '--seed', '10', '--seeds', '1', '--loads', '1.5', '--format', 'agent-v1'];
   const result = ask(official.bin, args);
   assert.equal(result.status, 1, result.stderr);
   const answer = JSON.parse(result.stdout);
@@ -90,7 +90,7 @@ test('an installed agent discovers the review contract and replays its example w
   assert.deepEqual(answer.recipe.argv, args);
   assert.equal(answer.error.replay.seed, 10);
   assert.deepEqual(Object.keys(answer.result).sort(), [...c.agent.result].sort());
-  assert.equal(answer.result.points[0].checks[1].worst.toFixed(2), '24.32');
+  assert.equal(answer.result.points[0].checks[1].worst.toFixed(2), '46.75');
 });
 
 test('command.capacity describes its inputs, defaults, units, conditions, formats and writes', () => {
@@ -356,8 +356,11 @@ test('every drylay command of the English and Russian READMEs runs on the instal
     const cwd = temp('drylay-readme-'), seen = new Set();
     for (const args of commands) {
       const r = spawnSync(official.bin, args, { cwd, encoding: 'utf8', env: { ...process.env, DRYLAY_LANG: lang } });
-      assert.equal(r.status, 0, `${file}: drylay ${args.join(' ')}\n${r.stderr}`);
-      const [name] = args[0] === '--lang' ? args.slice(2) : args;
+      const command = args[0] === '--lang' ? args.slice(2) : args;
+      const demo = command.join(' ') === 'review --demo';
+      assert.equal(r.status, demo ? 1 : 0, `${file}: drylay ${args.join(' ')}\n${r.stderr}`);
+      if (demo) assert.match(r.stdout, /1[.,]5× .*seed 10 .*46[.,]75/);
+      const [name] = command;
       seen.add(name);
     }
     for (const name of ['case', 'schema', 'init', 'capacity', 'review']) assert.ok(seen.has(name), `${file} shows ${name}`);

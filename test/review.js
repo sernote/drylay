@@ -375,7 +375,7 @@ test('a faster failing gateway does not get credit for fixing latency', () => {
   assert.ok(p.successDrop.b < 0.08);
   assert.match(warnings(r)[0], /[Ss]uccess.*100%.*%.*okShare/);
   assert.match(markdown(r).split('| Load')[0], /okShare/);
-  const guarded = review(g, b, { ...opts, seeds: 3, slo: require('../experiments/review-plan.js').DEMO.slo });
+  const guarded = review(g, b, { ...opts, seeds: 3, slo: require('../cases/gpu-burst-to-api/case.json').reviewSlo });
   assert.equal(guarded.verdict, 'fail');
   assert.equal(guarded.points[0].b.checks[2].misses, 3);
 });

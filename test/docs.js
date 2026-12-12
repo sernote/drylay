@@ -12,7 +12,14 @@ const repo = path.join(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(repo, file), 'utf8');
 function cli(cwd, lang, args) {
   const r = spawnSync(process.execPath, [path.join(repo, 'cli.js'), ...args], { cwd, encoding: 'utf8', env: { ...process.env, DRYLAY_LANG: lang } });
-  assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
+  // The unmodified demo deliberately fails at 1.5×. The 1×-only command before it must still pass.
+  const demo = (args[0] === '--lang' ? args.slice(2) : args).join(' ') === 'review --demo';
+  assert.equal(r.status, demo ? 1 : 0, `${args.join(' ')}: ${r.stderr}`);
+  if (demo) {
+    assert.match(r.stdout, /1× .* 5\/5 /);
+    assert.match(r.stdout, /1[.,]5× .* 0\/5 .* 0\/5 /);
+    assert.match(r.stdout, /seed 10 .*46[.,]75.*21[.,]75/);
+  }
   return r.stdout;
 }
 // The fenced blocks of a Markdown file with their info string.

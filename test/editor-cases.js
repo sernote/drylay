@@ -101,6 +101,13 @@ function contributorCase(caseFile, scenarioName = 'scenario.json') {
   fs.writeFileSync(path.join(at, scenarioName), JSON.stringify(exportScenario(template('gateway', 'h'))));
   return { root: dir, at, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
+ok('the bundled demo cannot silently fall back to another SLO in the editor', () => {
+  const tmp = contributorCase({ title: 'API', question: 'Cost?', variants: { a: {}, b: {} } });
+  try {
+    fs.renameSync(tmp.at, path.join(tmp.root, 'cases', 'gpu-burst-to-api'));
+    assert.throws(() => readCases(tmp.root), /case\.json.*reviewSlo/);
+  } finally { tmp.done(); }
+});
 ok('review targets are opt-in, validated and separate from a claim describing a failure', () => {
   const base = { title: 'Cache miss', question: 'Will the prefix survive?', variants: { a: {}, b: {} },
     claims: [{ on: 'b', metric: 'hit', max: 0.02 }] };

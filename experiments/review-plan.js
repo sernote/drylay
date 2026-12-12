@@ -9,7 +9,7 @@ const { applySet, cloneGraph } = require('./variants.js');
 const { CAPACITY } = require('./limits.js');
 
 const LIMITS = Object.freeze({ points: 12, seeds: 20, goals: 12, multiplier: 64, steps: CAPACITY.steps, arrivals: 5000000 });
-const DEMO = Object.freeze({ slug: 'gpu-burst-to-api', loads: [1], stress: [0.5, 1.5, 2], slo: 'ttft95<=1,perHour<=20,okShare>=99' });
+const DEMO = Object.freeze({ slug: 'gpu-burst-to-api', loads: [1, 1.5], stress: [0.5, 2] });
 const decimal = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
 const object = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 class ReviewError extends Error {
