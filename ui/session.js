@@ -133,7 +133,9 @@ function createEditorSession(graph, makeSim, options = {}) {
       cancelReplay();
       const n = sim.script.length, out = change(graph, sim);
       sim.touch();
-      faults.push(...sim.script.slice(n).map((a) => ({ ...a })));
+      // Before saving, sim.script already holds these events. Only additional faults
+      // injected after a save need a separate record for a same-duration comparison.
+      if (baseline) faults.push(...sim.script.slice(n).map((a) => ({ ...a })));
       if (sim.t > 0) markStale('fault');
       let lowered = false;
       for (const s of [graph, ...steps.currentRunStates()]) {

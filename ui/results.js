@@ -190,8 +190,8 @@ function createResults(ctx) {
     let h, b;
     if (!base && session.runEdited && !session.fast.busy) {
       h = `<p class="note">${tr(
-        'The diagram changed during this run. Run the current version from zero before saving.',
-        'Схема изменилась во время прогона. Перед сохранением запустите текущую схему с нуля.'
+        'The diagram changed. Repeat the run before saving. Scheduled events will repeat, manual faults will not.',
+        'Схема изменилась. Перед сохранением повторите прогон. Учтём запланированные события, ручные сбои не повторятся.'
       )}</p>`;
       b = `<button class="btn" data-ab="refresh">${tr('Run for the same duration', 'Прогнать столько же')}</button>`;
     } else if (!base) {
@@ -312,7 +312,7 @@ function createResults(ctx) {
     if (b.dataset.fast) return fastRun(() => session.startReplay(+b.dataset.fast));
     if (b.dataset.ab === 'save' || b.dataset.ab === 'drop') {
       if (b.dataset.ab === 'save') {
-        if (!session.saveBaseline()) return;
+        if (!session.saveBaseline()) return renderStandLive(true);
       } else session.dropBaseline();
       ctx.onBaselineChange?.();
       // A saved diagram changes which pair the shortcut at the top runs.

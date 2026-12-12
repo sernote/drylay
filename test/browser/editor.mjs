@@ -760,14 +760,18 @@ export const checks = [
       await page.locator(TEN_MINUTES).click();
       await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
       await node(page, 'b').click();
+      await page.locator('#insp [data-chaos="down"]').click();
+      assert.equal(await page.evaluate(() => window.__drylay.sim.R('b').down), true);
       await page.locator('#insp [data-k="costHour"]').fill('1');
       await stand(page);
       assert.equal(await page.locator('[data-ab="save"]:enabled').count(), 0);
-      assert.match(await page.locator('#st-ab').textContent(), /diagram changed/);
+      assert.match(await page.locator('#st-ab').textContent(), /diagram changed.*manual faults/);
       await page.locator('[data-ab="refresh"]').click();
       await page.locator('[data-ab="save"]:enabled').click();
       assert.equal(await page.locator('#st-ab-btn [data-review-open="baseline"]').count(), 1);
-      assert.equal(await page.locator('#st-ab [class="note"]').count(), 1);
+      const events = await page.evaluate(() => window.__drylay.sim.script.map(({ m, id }) => [m, id]));
+      assert.deepEqual(events, [['kill', 'a'], ['restore', 'a']], 'the clean run retains the two scheduled events only');
+      assert.equal(await page.evaluate(() => window.__drylay.sim.R('b').down), false);
       assert.ok(Math.abs(await page.evaluate(() => window.__drylay.sim.t) - 600) < 0.01);
     },
   },
