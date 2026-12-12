@@ -77,10 +77,16 @@ test('an installed agent discovers the review contract and replays its example w
   const c = topic('command.review');
   assert.deepEqual(c.agent.exitCodes, { pass: 0, fail: 1, error: 2, missing: 3 });
   assert.ok(c.agent.inputs.some((set) => set.includes('--demo')));
+  const plan = json(ask(official.bin, ['review', '--demo', '--export-plan']));
+  for (const contract of [c, topic('command.review', 'ru')]) {
+    assert.deepEqual(contract.agent.demo, { slug: 'gpu-burst-to-api', loads: plan.run.loads, stress: plan.run.stress });
+    assert.match(contract.flags.find((f) => f.flag === '--demo').description, /\$25.*1[.,]5×/);
+  }
   assert.ok(c.agent.inputs.some((set) => set.includes('--add-replica')));
   assert.ok(c.flags.some((f) => f.flag === '--add-replica'));
   assert.equal(c.agent.replay.derive['--add-replica'], 'add-replica');
   assert.equal(c.agent.replay.from, 'error.replay');
+  assert.equal(c.agent.optionalResult.link, '--link');
   assert.deepEqual(c.agent.points.passed, ['a', 'b']);
   const args = ['review', '--demo', '--seed', '10', '--seeds', '1', '--loads', '1.5', '--format', 'agent-v1'];
   const result = ask(official.bin, args);

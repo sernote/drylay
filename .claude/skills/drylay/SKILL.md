@@ -50,7 +50,7 @@ npx --no-install drylay capacity platform.json --find nodes --pool "@llm" --traf
   --slo "ttft95<=1.5,okShare>=99.5" --seed 1 --seeds 3 --node-range 1:8 --format agent-v1
 ```
 
-6. **Hand off the decision.** Include a link only when sharing these inputs is intended. Review links (`--link`) and plans (`--export-plan`) contain both diagrams and any embedded traffic. Keep sensitive traces local. For a diagram alone use the share command.
+6. **Hand off the decision.** Include a link only when sharing these inputs is intended. For a reusable comparison, run the same `review` with `--format agent-v1 --link` and use `result.link` even on a measured miss. Review links and plans (`--export-plan`) contain both diagrams and any embedded traffic. Keep sensitive traces local. For a diagram alone use the share command.
 
 ```sh
 npx --no-install drylay share platform.json --set-b "@router.strategy=affinity"

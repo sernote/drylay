@@ -22,6 +22,7 @@
 const { msg } = require('./message.js');
 const { STEP } = require('../sim.js');
 const { LIMITS } = require('../experiments/capacity.js');
+const { LIMITS: REVIEW_LIMITS, DEMO } = require('../experiments/review-plan.js');
 const { CLAIM_AGGREGATION } = require('../experiments/cases.js');
 
 const freeze = (x) => { if (x && typeof x === 'object') { for (const v of Object.values(x)) freeze(v); Object.freeze(x); } return x; };
@@ -94,7 +95,7 @@ const OPERATIONS = freeze([
     [...RUN(3), multi('set-b', 'node.key=value', msg("Override for variant B only, after the --set overrides")), slo(),
       value('loads', '0.5,1', msg("Required traffic multipliers in increasing order. Replaces the whole load list unless --stress is given"), { default: '1' }),
       value('stress', '1.5,2', msg("Extra loads to observe without blocking B")),
-      bool('demo', msg("Review the GPU to API case. Two seeds miss the hourly budget")),
+      bool('demo', msg("GPU → API, $25/h. Required 1× and 1.5×. Stress 0.5× and 2×")),
       bool('add-replica', msg("Add one LLM replica to B. Insert a router for a direct call")),
       value('spec', 'file', msg("Recompute an exported review plan instead of reading A and B")),
       bool('export-plan', msg("Print both scenarios and settings as JSON without running them. Includes embedded traffic")),
@@ -104,7 +105,7 @@ const OPERATIONS = freeze([
     { usage: '{name} [A] [B] [{--demo}]', text: msg("Check B under load on every seed. Try --demo"),
       options: msg("B, {--set-b} or {--add-replica}, {--slo}, {--loads} 1, {--stress} 1.5,2. {--demo} or {--spec} file. {--export-plan} or {--link} [{--base} URL]. Exit 0 pass, 1 fail, 2 invalid input, 3 no measurement") }),
   ['verdict', 'trafficMatched', 'conditions', 'points', 'changes', 'omittedChanges'],
-  { limits: require('../experiments/review-plan.js').LIMITS, exitCodes: { pass: 0, fail: 1, error: 2, missing: 3 },
+  { limits: REVIEW_LIMITS, demo: DEMO, optionalResult: { link: '--link' }, exitCodes: { pass: 0, fail: 1, error: 2, missing: 3 },
     inputs: [['a', 'b', '--slo'], ['a', '--set-b', '--slo'], ['a', '--add-replica', '--slo'], ['--demo'], ['--spec']],
     conditions: { units: 'stored metric units, ratios as fractions', sourceIds: ['a', 'b'], decision: 'every B seed at every required load' },
     points: { passed: ['a', 'b'], checks: 'B in conditions order', margin: 'positive inside target, in metric units',

@@ -138,7 +138,17 @@ test('the bundled example produces a short actionable failure, a full record onl
   assert.deepEqual(full.result, answer.result);
   assert.equal(full.detail.points[1].b.runs[3].metrics.perHour.toFixed(2), '24.32');
   assert.equal(full.detail.points[2].b.runs[3].metrics.perHour.toFixed(2), '46.75');
-  assert.ok(full.detail.points[2].b.runs.every((r) => r.metrics.perHour > 25));
+  assert.equal(full.detail.points[1].b.runs[4].metrics.perHour.toFixed(2), '21.57');
+  // Lock the guide's range, including the cheapest 1.5× run. A lone outlier would tell a different story.
+  const range = full.detail.points.slice(1).map(({ a, b }) => {
+    const costs = b.runs.map((r) => r.metrics.perHour);
+    return [a.mean.ttft95, b.mean.ttft95, b.mean.perHour, Math.min(...costs), Math.max(...costs)].map((x) => x.toFixed(2));
+  });
+  assert.deepEqual(range, [
+    ['2.58', '0.45', '19.28', '15.31', '24.32'],
+    ['2.73', '0.55', '40.56', '36.28', '46.75'],
+    ['2.97', '0.56', '74.62', '70.07', '83.23'],
+  ]);
   assert.equal(full.detail.buildId, answer.recipe.build.buildId);
   assert.deepEqual(fs.readdirSync(dir), ['detail.json']);
 });
@@ -180,6 +190,7 @@ test('a plan replays as portable input. The verdict, if forged, is ignored', (t)
 test('browser link is opt-in and carries the plan, with the same per-seed numbers', () => {
   const args = [file, ...change, ...fast, '--link', '--base', 'https://example.org/tool/'];
   const r = JSON.parse(call([...args, '--json']));
+  assert.equal(ask(args).result.link, r.link, 'the agent can hand off the same comparison');
   const url = new URL(r.link);
   assert.equal(url.origin + url.pathname, 'https://example.org/tool/');
   const compressed = url.hash.startsWith('#s=1g.');
@@ -311,6 +322,8 @@ test('review help is self-contained and names each accepted flag in either langu
     assert.match(text, /review --spec review.json --format agent-v1/);
     assert.match(text, /review A\.json B\.json --slo/);
     assert.match(text, lang === 'ru' ? /Коды выхода/ : /Exit codes/);
+    assert.match(text, lang === 'ru' ? /\$25\/ч.*1,5×/ : /\$25\/h.*1\.5×/);
+    assert.doesNotMatch(text, /Two seeds miss|В двух прогонах/);
     assert.match(text, /1\.5.*1,5.*1×.*5×/);
     for (const f of [...op.flags, ...op.agent.flags]) assert.ok(text.includes(f.flag), f.flag);
     assert.ok(!text.includes('case record') && !text.includes('--find'));

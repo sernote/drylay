@@ -44,7 +44,7 @@ With a stable prefix, three rented replicas serve 69.8% of prompt tokens from ca
 
 ## Will $25 an hour cover 50% more traffic?
 
-When the GPU fills up, you can wait or send new requests straight to an external API. At today’s load, the second option cuts mean p95 time to first token **from 2.58 s to 0.45 s** across five runs. Even the most expensive run leaves $0.68/h to spare. With 50% more traffic, **all five runs go over budget**.
+When the GPU fills up, you can wait or send new requests straight to an external API. At today’s load, the second option cuts mean p95 time to first token **from 2.58 s to 0.45 s** across five runs. The closest of those five runs comes within $0.68/h of the limit. With 50% more traffic, **all five runs go over budget**.
 
 On the [board](https://drylay.tech/), choose **A/B under load → GPU → API demo**. In the terminal, the first command checks today’s load (5/5, exit 0). The second also requires 1.5× (0/5, exit 1) and shows how the design behaves at 2×.
 
