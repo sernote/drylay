@@ -100,6 +100,21 @@ function contributorCase(caseFile, scenarioName = 'scenario.json') {
   fs.writeFileSync(path.join(at, scenarioName), JSON.stringify(exportScenario(template('gateway', 'h'))));
   return { root: dir, at, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
+ok('review targets are opt-in, validated and separate from a claim describing a failure', () => {
+  const base = { title: 'Cache miss', question: 'Will the prefix survive?', variants: { a: {}, b: {} },
+    claims: [{ on: 'b', metric: 'hit', max: 0.02 }] };
+  const tmp = contributorCase(base);
+  try {
+    const load = () => createCaseCatalog(readCases(tmp.root)).copy('minimal');
+    assert.equal(load().reviewSlo, undefined);
+    const write = (reviewSlo) => fs.writeFileSync(path.join(tmp.at, 'case.json'), JSON.stringify({ ...base, reviewSlo }));
+    write('hit>=70,okShare>=99');
+    assert.equal(load().reviewSlo, 'hit>=70,okShare>=99');
+    assert.equal(load().claims[0].max, 0.02);
+    write('invalid>=1');
+    assert.throws(load, /case\.json.*reviewSlo/);
+  } finally { tmp.done(); }
+});
 ok('a case without variants, run, answer or scenario name opens as case run reads it: one variant A', () => {
   const tmp = contributorCase({ title: 'Minimal', question: 'Does a case need variants?' });
   try {

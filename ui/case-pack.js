@@ -11,6 +11,7 @@ const { parseTrace, alignTraceClock } = require('../scenario/trace.js');
 const { registry } = require('../nodes/index.js');
 const { parseDuration, plan } = require('../experiments/run.js');
 const { withSets } = require('../experiments/variants.js');
+const { parseGoals } = require('../experiments/review-plan.js');
 
 const fail = (file, text) => { throw new Error(`${file}: ${text}`); };
 const inside = (root, file) => {
@@ -86,6 +87,11 @@ function readCase(dir, slug) {
     variants[id] = { set: rawSet, events: rawEvents.map((e) => caseEvent(file, e)) };
     labels[id] = v && v.label;
   }
+  // A claim can predict a regression. Only an explicit review target can set the quality bar for B.
+  if (Object.hasOwn(c, 'reviewSlo')) {
+    try { parseGoals(c.reviewSlo); }
+    catch (e) { fail(file, 'reviewSlo: ' + e.message); }
+  }
   const run = c.run || {};
   const seconds = (field) => {
     if (run[field] == null) return null;
@@ -107,7 +113,7 @@ function readCase(dir, slug) {
   };
   const copy = { en: copyIn(null) };
   for (const [lang, dictionary] of Object.entries(c.translations || {}).sort(([a], [b]) => (a < b ? -1 : 1))) copy[lang] = copyIn(dictionary);
-  return { slug, copy, run: { ...window, ...(run.seed != null ? { seed: +run.seed } : {}), seeds: run.seeds != null ? Math.max(1, +run.seeds) : 5 }, ...(golden ? { golden } : {}), scenario: doc, variants };
+  return { slug, copy, ...(c.reviewSlo ? { reviewSlo: c.reviewSlo } : {}), run: { ...window, ...(run.seed != null ? { seed: +run.seed } : {}), seeds: run.seeds != null ? Math.max(1, +run.seeds) : 5 }, ...(golden ? { golden } : {}), scenario: doc, variants };
 }
 
 // Every case directory under root/cases, in directory order.

@@ -38,6 +38,12 @@ Latency counts successful interactive requests. Rejecting most requests can make
 
 Press **Run** and select a node to highlight its incoming and outgoing calls. A shortcut beneath the diagram takes you to a down node, a queue or a node with errors. The summary separates arrivals, successes, failures and work still in flight. The success rate uses finished requests. Zoom in on a small screen for detailed labels.
 
+## What a green result means in a case
+
+In [the API cache example](../cases/agent-api-cache), a dynamic prefix is expected to destroy cache reuse. The case can reproduce that failure correctly. The review asks a different question. Can B keep at least 70% of prompt tokens cached and at least 99% of completed requests successful? It fails the first target.
+
+Bundled A/B cases use editable example targets. A case can supply `reviewSlo` in `case.json`. The GPU → API demo shares its targets with `review --demo`. The fallback for other A/B cases is `okShare>=99`. Choose the limits for your own service before using a plan in CI. Saved plans keep their targets.
+
 ## Try your own change
 
 Select a load to make it required. Keep at least one checked. For custom loads, enter a comma-separated list such as `0.5,1,1.5` in the English UI and CLI.

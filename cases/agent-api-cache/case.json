@@ -3,6 +3,7 @@
  "question": "What happens to the bill and TTFT when a six-step agent on an external API has a dynamic value at the start of its prompt?",
  "answer": "The bill more than triples and TTFT rises. With a stable prefix, the agent pays the cache-write rate once and reuses the growing session context across all six steps at the cached rate; breaking the prefix forces every step to re-bill and re-prefill the full prompt.",
  "scenario": "scenario.json",
+ "reviewSlo": "hit>=70,okShare>=99",
  "run": {
   "duration": "600",
   "seeds": 5

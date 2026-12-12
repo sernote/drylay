@@ -3,6 +3,7 @@
  "question": "At what traffic level do more than 5% of successful interactive responses take over 32 ms per token? Does the problem show up in TTFT or the success rate?",
  "answer": "At half of current traffic, TPOT p95 is below 32 ms. At current traffic it exceeds 32 ms while TTFT p95 and the success rate still meet their targets. Use a separate generation-speed condition: capacity --slo \"tpot95<=32\".",
  "scenario": "scenario.json",
+ "reviewSlo": "tpot95<=32,ttft95<=1.2,okShare>=99.5",
  "run": {
   "duration": "600",
   "seeds": 5

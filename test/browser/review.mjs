@@ -57,6 +57,39 @@ const fast = async (page) => {
 
 export const checks = [
   {
+    name: 'case reviews protect service quality even when the lesson predicts a failure',
+    async run({ open }) {
+      const { page } = await open({ hash: '?case=agent-api-cache' });
+      const presets = [
+        ['agent-api-cache', 'hit>=70,okShare>=99'],
+        ['agent-tight-cache', 'okShare>=99.9'],
+        ['timestamp-in-prompt', 'hit>=50,okShare>=99'],
+        ['replica-prefix-cache', 'hit>=50,okShare>=99'],
+        ['stream-speed-limit', 'tpot95<=32,ttft95<=1.2,okShare>=99.5'],
+        ['retry-storm', 'okShare>=99'],
+      ];
+      for (const [slug, goal] of presets) {
+        if (slug !== presets[0][0]) {
+          await page.goto(new URL('?case=' + slug + '&lang=ru', page.url()).href);
+          await page.waitForFunction(() => window.__drylay && !document.body.inert);
+        }
+        await page.locator('#review').click();
+        assert.equal(await page.locator('#rv-variant').inputValue(), 'case');
+        const targets = await page.locator('#rv-rules .rv-rule').evaluateAll((rows) => rows.map((r) => r.dataset.original).join(','));
+        assert.equal(targets, goal, slug);
+        if (slug === 'agent-api-cache') {
+          await fast(page);
+          await page.locator('#rv-run').click();
+          await page.locator('[data-verdict]').waitFor();
+          assert.equal(await page.locator('[data-verdict]').getAttribute('data-verdict'), 'fail');
+          assert.equal((await reportOf(page)).points[0].b.checks[0].status, 'fail');
+        }
+        await page.keyboard.press('Escape');
+        await page.locator('#rv-form').waitFor({ state: 'detached' });
+      }
+    },
+  },
+  {
     name: 'a future review format can open its two valid diagrams but no claimed result or settings',
     async run({ open, repo }) {
       const spec = cli(repo, ['--demo', '--export-plan'], 0);

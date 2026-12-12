@@ -3,7 +3,6 @@
 // mutates the board, its history or the live run. The demonstration is the real bundled case.
 const { tr, message, esc } = require('./format.js');
 const { kindOf } = require('../sim.js');
-const { getMetric } = require('../metrics/catalog.js');
 const { cloneGraph, withSets, maxPoolSize, InputError } = require('../experiments/variants.js');
 const { DEMO, ReviewError } = require('../experiments/review-plan.js');
 const { fromLink, makePlan, linkDocument, diagramsOnly, restore } = require('../review/portable.js');
@@ -46,15 +45,6 @@ function sharedGraph(pair, id, open) {
   }
   if (pair.docB) return open(id === 'b' ? pair.docB : pair.baseDoc);
   return withSets(open(pair.baseDoc), id === 'b' ? pair.setA.concat(pair.setB) : pair.setA);
-}
-function caseGoals(c) {
-  const goals = [];
-  for (const q of c.claims || []) {
-    if (q.on !== 'b' || !getMetric(q.metric)?.slo) continue;
-    if (Number.isFinite(q.max)) goals.push(q.metric + '<=' + q.max);
-    if (Number.isFinite(q.min)) goals.push(q.metric + '>=' + q.min);
-  }
-  return goals.slice(0, 3).join(',') || 'okShare>=99';
 }
 function choices(ctx, pin, imported) {
   const { session, cases, open, caseInfo, pair } = ctx;
@@ -104,7 +94,8 @@ function choices(ctx, pin, imported) {
       : example
         ? tr('GPU → API · example', 'GPU → API · пример')
         : c.title;
-    const run = { ...standard, slo: caseGoals(c), ...(example ? DEMO : {}), ...c.run };
+    // Case claims describe the lesson (sometimes a failure). Review checks editable service targets.
+    const run = { ...standard, slo: c.reviewSlo || 'okShare>=99', ...(example ? DEMO : {}), ...c.run };
     add(
       example ? 'demo' : 'case',
       name,

@@ -3,6 +3,7 @@
  "question": "What happens to a pool when a per-request value appears at the start of the system prompt?",
  "answer": "The bill stays the same but headroom disappears. The prefix cache stops helping, so prefill processes almost every prompt token, TTFT p95 rises severalfold, and peak utilization climbs from about 54% to 97%, past the 75% sizing target.",
  "scenario": "scenario.json",
+ "reviewSlo": "hit>=50,okShare>=99",
  "run": {
   "duration": "600",
   "seeds": 5

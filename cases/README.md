@@ -26,7 +26,9 @@ The numbers below are means over the seeds of each case; the GLM-5 case uses one
 | [Sampling percentiles preserves request outcomes](percentiles-keep-outcomes) | Does slowing the chat model for one minute change which FAQ requests hit a response cache? | No. With the same seed, the success fraction stays exactly 50.11% while the slowdown shifts only chat completions. | Assumed | [Open](https://drylay.tech/?case=percentiles-keep-outcomes) |
 | [GLM-5 decode time at 16 concurrent requests](inferencex-glm5-decode) | How closely does a decode model fitted at 4, 8 and 32 concurrent requests predict median time per output token at 16? | 30.67 ms/token predicted against 33.61 measured over 160 requests, 8.8% low. At 48 and 64 concurrent requests, the error exceeds 15%. | Measured: InferenceX vLLM benchmarks, validated on a held-out run | [Open](https://drylay.tech/?case=inferencex-glm5-decode) |
 
-For the eight comparisons, the relative changes that `case run` prints are changes of the means, (B − A) / A. The GLM-5 case prints its model error against the measurement instead. For a metric in percent, such as the cached share, the change is not a difference in percentage points: 62.4% → 86.4% prints as +38.4%. [How to read the metrics](../docs/MODEL.md#reading-case-and-compare-reports)
+For the eleven comparisons, the relative changes that `case run` prints are changes of the means, (B − A) / A. The GLM-5 case prints its model error against the measurement instead. For a metric in percent, such as the cached share, the change is not a difference in percentage points: 62.4% → 86.4% prints as +38.4%. [How to read the metrics](../docs/MODEL.md#reading-case-and-compare-reports)
+
+The editor’s [A/B review](../docs/REVIEW.md) checks service targets on each seed. A case claim can confirm that a fault happened. Set `reviewSlo` in `case.json` to suggest the service level B should maintain, for example `"reviewSlo": "hit>=70,okShare>=99"`.
 
 ## Add a case
 
