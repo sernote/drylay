@@ -831,7 +831,12 @@ document.addEventListener('keydown', (ev) => {
   const action = shortcutOf(ev);
   if (action === 'escape') { if (menu.open || casesMenu.open) { menu.open = false; casesMenu.open = false; } else if (diagram.linking) diagram.setLink(null); else if (sel) select(null); }
   else if (action === 'delete' && sel) { ev.preventDefault(); diagram.removeSel(); }
-  else if (action === 'run' && !ev.defaultPrevented && tag !== 'button' && tag !== 'summary' && tag !== 'a' && ev.target.getAttribute?.('role') !== 'button') { ev.preventDefault(); setRunning(!session.running); }
+  else if (action === 'run' && !ev.defaultPrevented) {
+    // Tab selects an SVG node. Space still controls the simulation there, but belongs to other controls.
+    if (ev.target.matches('button, summary, a, [role="button"]:not(#nodes .node)')) return;
+    ev.preventDefault();
+    if (!ev.repeat) setRunning(!session.running);
+  }
   else if (action === 'duplicate' && sel) { ev.preventDefault(); diagram.duplicate(); }
   else if (action === 'undo' || action === 'redo') { ev.preventDefault(); session.sealEdit(); (action === 'undo' ? undo : redo)(ev.repeat); }
   else if (action === 'help') { ev.preventDefault(); openKeys(); }

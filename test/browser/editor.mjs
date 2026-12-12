@@ -463,6 +463,14 @@ export const checks = [
       assert.equal(await page.locator('#insp [data-name]').inputValue(), await page.evaluate((id) => window.__drylay.G.nodes.find((n) => n.id === id).name, focused));
       await page.keyboard.press(' ');
       assert.deepEqual(await runState(page), { text: 'Pause', pressed: 'true' });
+      await page.keyboard.down('Space');
+      await page.keyboard.down('Space');
+      await page.keyboard.up('Space');
+      assert.deepEqual(await runState(page), { text: 'Run', pressed: 'false' }, 'holding Space toggles only once');
+      await page.locator('.kpi.errs').press('Space');
+      assert.deepEqual(await runState(page), { text: 'Run', pressed: 'false' }, 'the error button handles its own Space');
+      await page.locator('#run').press('Space');
+      assert.deepEqual(await runState(page), { text: 'Pause', pressed: 'true' }, 'native Space on Run toggles only once');
       await page.locator('#insp [data-name]').press(' ');
       assert.deepEqual(await runState(page), { text: 'Pause', pressed: 'true' }, 'a space typed into a field is text');
       await page.evaluate(() => document.activeElement.blur());
