@@ -32,7 +32,7 @@ drylay review --demo --slo "ttft95<=1,perHour<=25,okShare>=99"
 
 At $25 B passes all five required runs. It still exceeds the budget at 1.5× and 2×. Those are extra stress points. Moving 2× into `--loads 1,2` makes it required and changes the verdict. Giving `--loads` replaces the whole schedule unless you also give `--stress`.
 
-Latency counts successful interactive requests. Rejecting most requests can make a system look faster and cheaper. Pair latency with an `okShare` target. When success falls at a required load, the report highlights the largest drop on a shared seed. It checks both the overall rate and every client whose ID exists in both diagrams, including clients without a target. A custom `--slo` replaces all targets. A warning alone never changes the exit code.
+Latency counts successful interactive requests. Rejecting most requests can make a system look faster and cheaper. Pair latency with an `okShare` target. When success falls at a required load, the report highlights the largest drop on a shared seed. It checks both the overall rate and every client whose ID exists in both diagrams, including clients without a target. To protect an individual client, add a condition such as `source:n3.okShare>=99`. An overall rate can hide losses on a small client. A custom `--slo` replaces all targets. A warning alone never changes the exit code.
 
 ## Inspect a live run
 

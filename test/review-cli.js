@@ -218,6 +218,7 @@ test('review help is self-contained and names each accepted flag in either langu
     assert.match(text, /review --spec review.json --format agent-v1/);
     assert.match(text, /review A\.json B\.json --slo/);
     assert.match(text, lang === 'ru' ? /Коды выхода/ : /Exit codes/);
+    assert.match(text, /1\.5.*1,5.*1×.*5×/);
     for (const f of [...op.flags, ...op.agent.flags]) assert.ok(text.includes(f.flag), f.flag);
     assert.ok(!text.includes('case record') && !text.includes('--find'));
     const fromHelp = spawnSync(process.execPath, [command, 'help', 'review'], {
@@ -320,4 +321,31 @@ test('replay options are accepted even when the load would normally print as an 
   const flags = note.match(/`(--loads [^`]+)`/)[1].split(' ');
   assert.equal(flags[1], '0.0000001');
   assert.equal(call([...base, ...flags], 3), note);
+});
+
+test('when a client lost requests, a system-wide success floor does not hide the scoped advice', () => {
+  const options = [
+    'cases/percentiles-keep-outcomes/scenario.json',
+    '--set-b',
+    'LLM-1.maxSeqs=1',
+    '--set-b',
+    'LLM-1.queueMax=0',
+    '--duration',
+    '60',
+    '--warmup',
+    '10',
+    '--seeds',
+    '1',
+    '--slo',
+  ];
+  const global = 'ttft95<=100,okShare>=40';
+  for (const lang of ['en', 'ru']) {
+    const r = ask([...options, global], 0, root, lang);
+    assert.equal(r.result.points[0].successDrop.client, 'n3');
+    assert.match(r.warnings[0], /Chat.*source:n3\.okShare/);
+    const scoped = ask([...options, global + ',source:Chat.okShare>=99'], 1, root, lang);
+    assert.match(scoped.warnings[0], /Chat/);
+    assert.doesNotMatch(scoped.warnings[0], /okShare/);
+    assert.equal(scoped.error.condition, 2);
+  }
 });

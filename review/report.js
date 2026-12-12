@@ -132,6 +132,15 @@ function headline(r) {
   return decimal(point.load) + '× · ' + target(condition) + ' · ' + witness(condition, check);
 }
 
+// Give a target selector, never a command or a threshold chosen on the user's behalf.
+function successHint(client) {
+  if (client == null) return t(' Include an okShare target.', ' Задайте цель по okShare.');
+  if (!/^[\p{L}\p{N}_.:~-]{1,100}$/u.test(client))
+    return t(' Set an okShare floor for this client.', ' Задайте нижнюю границу okShare для этого клиента.');
+  const selector = 'source:' + client + '.okShare';
+  return t(' Set a floor for ', ' Задайте нижнюю границу для ') + selector + '.';
+}
+
 // The dialog and PR note surface these cautions next to the verdict, before any averages.
 function cautions(r) {
   const list = [];
@@ -154,7 +163,7 @@ function cautions(r) {
         ' → ' +
         value('okShare', b) +
         t('. Latency covers successful requests only.', '. Задержку считаем только по успешным запросам.') +
-        (guarded ? '' : t(' Include an okShare target.', ' Задайте цель по okShare.'))
+        (guarded ? '' : successHint(client))
     );
   }
   if (!r.trafficMatched)
