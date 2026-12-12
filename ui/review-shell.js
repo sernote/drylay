@@ -81,6 +81,6 @@ function shell() {
       </div>
     </section>
   </div>
-  <span class="rv-sr" id="rv-announcement" role="status"></span>`;
+  <span class="sr-only" id="rv-announcement" role="status"></span>`;
 }
 module.exports = { shell };

@@ -148,7 +148,7 @@ function summary(pair, name, r, selected) {
       const obs = point.b.checks[i];
       return `<div class="rv-check">
       <span>${esc(target(goal))}</span><strong class="rv-${obs.status}">${esc(value(goal.metric, obs.worst, { atLeast: obs.atLeast }))}
-        ${icon(obs.status)}<span class="rv-sr">${statusLabel(obs.status)}</span></strong>
+        ${icon(obs.status)}<span class="sr-only">${statusLabel(obs.status)}</span></strong>
     </div>`;
     })
     .join('');
@@ -256,7 +256,7 @@ function samples(p, r, index) {
         b = run.checks[index];
       const worst = check.seed === run.seed;
       return `<tr role="row" data-seed="${run.seed}" ${worst ? 'class="rv-worst"' : ''}>
-      <th scope="row" role="rowheader">${run.seed}${worst ? `<span class="rv-sr"> · ${tr('worst B', 'худший B')}</span>` : ''}</th>
+      <th scope="row" role="rowheader">${run.seed}${worst ? `<span class="sr-only"> · ${tr('worst B', 'худший B')}</span>` : ''}</th>
       <td role="cell">${cell(a)}</td><td role="cell">${cell(b)}</td>
       <td role="cell" class="rv-${b.status}">${value(c.metric, b.margin, { delta: true })}</td>
       <td role="cell"><span class="rv-subhead" aria-hidden="true">${done}</span>${run.completed} / ${run.metrics.arr}</td>

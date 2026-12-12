@@ -56,6 +56,7 @@ body {
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--flow); outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 
 /* ——— верхняя панель ——— */
 #top {
@@ -362,7 +363,8 @@ body.started .node-caption { display: block; }
 table.ab { width: 100%; border-collapse: collapse; font: 500 12.5px var(--cond); font-variant-numeric: tabular-nums; }
 table.ab th, table.ab td { padding: 3px 0 3px 5px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid-strong); }
 table.ab thead th { font: 400 12px var(--sans); color: var(--ink-2); }
-table.ab tbody th { text-align: left; padding-left: 0; font: 400 12.5px var(--sans); color: var(--ink-2); }
+table.ab th:first-child { text-align: left; padding-left: 0; }
+table.ab tbody th { font: 400 12.5px var(--sans); color: var(--ink-2); }
 table.ab td.good { color: var(--ok); } table.ab td.bad { color: var(--bad); }
 table.ab.clients { font-size: 12px; }
 table.ab.clients th, table.ab.clients td { padding: 3px 0 3px 4px; }

@@ -22,7 +22,6 @@
 .rv-header h2 { font: 700 18px/1.25 var(--sans); margin: 0; letter-spacing: -.025em; }
 .rv-local { display: inline-flex; gap: 6px; margin-left: 10px; color: var(--ink-2); font-size: 13px; align-items: center; }
 .rv-local::before { content: ""; display: inline-block; width: 7px; height: 7px; background: var(--rv-b); border-radius: 50%; }
-.rv-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #rv-import { margin-left: auto; }
 .rv-text { border: 0; background: none; padding: 4px 0; font-size: 13px; font-weight: 600; color: var(--flow); }
 .rv-text:not(:disabled):hover { text-decoration: underline; text-underline-offset: 3px; }

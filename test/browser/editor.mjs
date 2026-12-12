@@ -725,6 +725,11 @@ export const checks = [
       await page.locator('#insp [data-ab="save"]').click();
       const base = () => page.evaluate(() => [...document.querySelectorAll('#st-ab tbody tr')].map((tr) => tr.children[1].textContent).join('|'));
       const saved = await base();
+      const heading = page.getByRole('heading', { level: 1 });
+      const metric = page.locator('#st-ab').getByRole('columnheader').first();
+      assert.equal(await heading.count(), 1);
+      assert.match(await heading.textContent(), /Drylay/);
+      assert.equal(await metric.textContent(), 'Metric');
       await page.evaluate(() => { window.__held = []; window.__hold = true; });
       await page.locator(DAY_FAST).click();
       await page.evaluate(() => { window.__job = window.__drylay.sim; window.__jobT = window.__job.t; });
@@ -734,6 +739,8 @@ export const checks = [
       await page.evaluate(() => window.__held.shift()());
       assert.deepEqual(await page.evaluate(() => [window.__drylay.sim === window.__job, window.__job.t > window.__jobT]), [true, true], 'the job goes on');
       assert.match(await page.locator('#st-prog').textContent(), /^Считаю: /);
+      assert.equal(await heading.textContent(), 'Стенд Drylay');
+      assert.equal(await metric.textContent(), 'Метрика');
       await page.locator('#language').click();
       assert.equal(await base(), saved, 'the baseline column stays');
       // A finished run keeps its numbers through the language too.

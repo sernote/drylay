@@ -210,7 +210,7 @@ function createResults(ctx) {
         }
         return `<tr><th>${label}</th><td>${show(a)}</td><td>${stale ? '—' : show(c)}</td><td class="${cls}">${d}</td></tr>`;
       };
-      h = `<table class="ab"><thead><tr><th></th><th>${tr('Saved', 'Было')}</th><th>${tr('Current', 'Сейчас')}</th><th>Δ</th></tr></thead><tbody>${
+      h = `<table class="ab"><thead><tr><th>${tr('Metric', 'Метрика')}</th><th>${tr('Saved', 'Было')}</th><th>${tr('Current', 'Сейчас')}</th><th aria-label="${tr('Change, %', 'Изменение, %')}">Δ</th></tr></thead><tbody>${
         row(tr('Requests', 'Запросов'), num, 'arr') + row(tr('Successful', 'Успешных'), percent, 'okShare') + row(tr('$ per successful request', '$ за успешный запрос'), usd, 'perReq') + row(tr('$ per hour', '$ в час'), usd, 'perHour')
         + row('TTFT p95', secs, 'ttft95') + row(tr('End-to-end p95', 'Ответ p95'), secs, 'e2e95') + row(tr('TPOT p95, ms/token', 'TPOT p95, мс на токен'), (v) => fixed(v, 2), 'tpot95') + row(tr('Utilization', 'Загрузка'), percent, 'util') + row(tr('Cached prompt share', 'Из кэша'), percent, 'hit')}</tbody></table>`;
       if (stale) {
