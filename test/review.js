@@ -261,10 +261,28 @@ test('a faster failing gateway does not get credit for fixing latency', () => {
 
 test('headline highlights the tightest relative pass across all required targets, excluding stress', () => {
   const { focus } = require('../review/report.js');
-  const r = review(...pair(), { ...opts, loads: [0.5, 1], stress: [2], slo: 'ttft95<=1,perHour<=25' });
+  const r = review(...pair(), { ...opts, loads: [0.5, 1], stress: [2], slo: 'ttft95<=1,perHour<=25,okShare>=99' });
   const f = focus(r);
   assert.equal(r.verdict, 'pass');
   assert.equal(f.point.load, 1);
   assert.equal(f.condition.metric, 'perHour');
   assert.equal(f.check.seed, 10);
+});
+
+test('a small client can lose most requests even when the overall success rate barely changes', () => {
+  const { cautions, markdown } = require('../review/report.js');
+  const a = loadMeasured('cases/percentiles-keep-outcomes/scenario.json').g;
+  const b = withSets(a, ['LLM-1.maxSeqs=1', 'LLM-1.queueMax=0']);
+  const r = review(a, b, { ...short, seeds: 3, duration: 60, warmup: 10, slo: 'ttft95<=100' });
+  const p = r.points[0];
+  assert.equal(r.verdict, 'pass');
+  assert.ok(Math.abs(p.a.mean.okShare - p.b.mean.okShare) < 0.01);
+  assert.equal(p.transition, 'success_drop');
+  assert.equal(p.successDrop.client, 'n3');
+  assert.equal(p.successDrop.seed, 7);
+  assert.equal(p.successDrop.a, 1);
+  assert.ok(p.successDrop.b < 0.31);
+  assert.match(cautions(r)[0], /Chat.*100%.*30\.25%.*okShare/);
+  p.successDrop.client = '<i>c|d</i>';
+  assert.doesNotMatch(markdown(r), /<i>|c\|d/);
 });

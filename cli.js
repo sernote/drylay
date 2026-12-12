@@ -10,7 +10,7 @@ if (hasLanguageOption) {
     const text = process.env.DRYLAY_LANG === 'ru' ? `Для ${LANGUAGE} укажите en или ru.` : `Expected en or ru after ${LANGUAGE}.`;
     console.error(text);
     const agentFormat = require('./cli/agent-format.js'), rest = process.argv.slice(4);
-    if (agentFormat.requested(rest)) require('fs').writeSync(1, JSON.stringify(agentFormat.formatError(rest[0] === undefined || rest[0].startsWith('-') ? null : rest[0], { code: 'invalid_language', field: LANGUAGE }, text), null, 1) + '\n');
+    if (agentFormat.requested(rest)) require('fs').writeSync(1, JSON.stringify(agentFormat.formatError(rest[0] === undefined || rest[0].startsWith('-') ? null : rest[0], { code: 'invalid_language', field: LANGUAGE }, text), null, rest[0] === 'review' ? 0 : 1) + '\n');
     process.exit(2);
   }
   process.env.DRYLAY_LANG = lang;

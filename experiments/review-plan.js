@@ -59,7 +59,13 @@ function parseGoals(slo) {
       },
       'invalid_condition'
     );
-  if (typeof slo !== 'string' || !slo.trim() || slo.length > 2048) bad(slo);
+  if (slo == null || (typeof slo === 'string' && !slo.trim()))
+    invalid(
+      '--slo',
+      { en: 'Set a target with --slo "ttft95<=1,okShare>=99".', ru: 'Задайте цель через --slo "ttft95<=1,okShare>=99".' },
+      'invalid_condition'
+    );
+  if (typeof slo !== 'string' || slo.length > 2048) bad(slo);
   const parts = slo.split(',');
   if (parts.length > LIMITS.goals)
     invalid('--slo', { en: 'Use up to 12 conditions.', ru: 'Допускается до 12 условий.' }, 'invalid_condition');

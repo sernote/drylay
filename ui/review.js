@@ -105,8 +105,7 @@ function createReview(ctx) {
     const count = (k) => (/^\d+$/.test(get(k)) ? Number(get(k)) : NaN);
     const time = (k) => (get(k) === '' ? null : /^\d+([.,]\d+)?$/.test(get(k)) ? Number(get(k).replace(',', '.')) : NaN);
     const options = {
-      loads: get('loads'),
-      stress: get('stress') || [],
+      ...loads.read(),
       slo: rules.read(),
       seed: count('seed'),
       seeds: count('seeds'),
@@ -505,11 +504,13 @@ function createReview(ctx) {
       last = { id: item.id, first: items[0].id, run, result, index, selected, a: fingerprint(pair.a), b: fingerprint(pair.b) };
     else last = null;
     dlg.replaceChildren();
-    if (opener?.isConnected) opener.focus({ preventScroll: true });
+    (opener?.isConnected ? opener : nav).focus({ preventScroll: true });
+    opener = null;
   });
-  function open(quick = false) {
+  function open(trigger, quick = false) {
     if (ctx.embed || dlg.open) return;
-    opener = document.activeElement;
+    // Safari does not focus buttons on a pointer click. Remember the actual trigger.
+    opener = trigger;
     ctx.beforeOpen();
     dlg.innerHTML = shell();
     bind();
@@ -518,9 +519,10 @@ function createReview(ctx) {
     $(result ? '#rv-metric' : '#rv-variant').focus({ preventScroll: true });
     if (quick && run && !(item.id === 'shared' && ctx.pair?.reviewIssue)) start();
   }
-  nav.addEventListener('click', () => open());
+  nav.addEventListener('click', () => open(nav));
   document.querySelector('#insp').addEventListener('click', (ev) => {
-    if (ev.target.closest('[data-review-open]')) open(true);
+    const trigger = ev.target.closest('[data-review-open]');
+    if (trigger) open(trigger, true);
   });
   return { card };
 }

@@ -95,8 +95,11 @@ function focus(r) {
       const condition = r.conditions[index],
         item = { point, index, check, condition };
       if (r.verdict !== 'pass') return item;
-      // Compare unlike units as fractions of their targets. A zero target is tight only at equality.
-      const margin = check.margin === 0 ? 0 : check.margin / Math.abs(condition.threshold);
+      // For a success floor, compare spare failure budget to allowed failures. A perfect score
+      // leaves all of that budget, even when the floor is close to one. Equality is always tight.
+      const floor = condition.unit === 'share' && condition.op.startsWith('>');
+      const scale = floor ? 1 - condition.threshold : Math.abs(condition.threshold);
+      const margin = check.margin === 0 ? 0 : check.margin / scale;
       if (!best || margin < tightest) {
         best = item;
         tightest = margin;
@@ -115,6 +118,15 @@ function witness(c, check) {
         : t('margin ', 'запас ') + value(c.metric, check.margin, { delta: true });
   return 'seed ' + check.seed + ' · ' + result + ' · ' + gap;
 }
+// Load lists on the command line use plain decimals. Keep a tiny imported multiplier reproducible.
+function loadLiteral(n) {
+  const [mantissa, exponent] = String(n).split('e-');
+  if (!exponent) return mantissa;
+  return '0.' + '0'.repeat(Number(exponent) - 1) + mantissa.replace('.', '');
+}
+function replayFlags(point, check) {
+  return '--loads ' + loadLiteral(point.load) + ' --seed ' + check.seed + ' --seeds 1';
+}
 function headline(r) {
   const { point, check, condition } = focus(r);
   return decimal(point.load) + '× · ' + target(condition) + ' · ' + witness(condition, check);
@@ -127,11 +139,10 @@ function cautions(r) {
     .filter((p) => p.required && p.successDrop)
     .sort((p, q) => q.successDrop.a - q.successDrop.b - (p.successDrop.a - p.successDrop.b))[0];
   if (loss) {
-    const { seed, a, b, condition } = loss.successDrop;
-    const scope = condition == null ? '' : t(' · client in condition ', ' · клиент в условии ') + (condition + 1);
+    const { seed, a, b, client, name } = loss.successDrop;
+    const scope = client == null ? '' : t(' · client ', ' · клиент ') + (name ? name + ' (' + client + ')' : client);
     const guarded = r.conditions.some(
-      (c) =>
-        c.metric === 'okShare' && c.op.startsWith('>') && c.source === (condition == null ? undefined : r.conditions[condition].source)
+      (c) => c.metric === 'okShare' && c.op.startsWith('>') && c.sourceIds?.a === client && c.sourceIds?.b === client
     );
     list.push(
       decimal(loss.load) +
@@ -242,7 +253,7 @@ const brief = (s) => safe(s.length <= 220 ? s : s.slice(0, 217) + '…');
 function markdown(r, { attachPlan = false } = {}) {
   const out = ['## Drylay · ' + verdictLabel(r.verdict), '', '**' + safe(headline(r)) + '**', ''];
   const important = cautions(r);
-  for (const text of important) out.push('> ' + text, '');
+  for (const text of important) out.push('> ' + safe(text), '');
   if (r.changes.length) {
     for (const x of r.changes.slice(0, 6)) out.push('- ' + brief(changeText(x)));
     if (r.changes.length > 6) out.push('- +' + (r.changes.length - 6) + t(' more changes', ' других изменений'));
@@ -341,11 +352,9 @@ function markdown(r, { attachPlan = false } = {}) {
         'To isolate this observation, replace load and seed options with',
         'Для повтора одного замера замените параметры нагрузок и прогонов на'
       ) +
-        ' `--loads ' +
-        point.load +
-        ' --seed ' +
-        check.seed +
-        ' --seeds 1`.'
+        ' `' +
+        replayFlags(point, check) +
+        '`.'
     );
   }
   out.push(
@@ -371,6 +380,8 @@ module.exports = {
   focus,
   witness,
   headline,
+  loadLiteral,
+  replayFlags,
   cautions,
   warnings,
   windowText,

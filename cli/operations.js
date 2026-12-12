@@ -107,7 +107,7 @@ const OPERATIONS = freeze([
     inputs: [['a', 'b', '--slo'], ['a', '--set-b', '--slo'], ['--demo'], ['--spec']],
     conditions: { units: 'stored metric units, ratios as fractions', sourceIds: ['a', 'b'], decision: 'every B seed at every required load' },
     points: { passed: ['a', 'b'], checks: 'B in conditions order', margin: 'positive inside target, in metric units',
-      successDrop: 'optional largest success drop, a and b as fractions on the named seed', stress: 'advisory' },
+      successDrop: 'optional largest success drop on the same seed, a and b as fractions, client ID and name when scoped', stress: 'advisory' },
     replay: { replace: ['--loads', '--stress', '--seed', '--seeds'], from: 'error.replay', inputs: 'recipe.inputs', detailed: '--report-file' } }),
   op('calibrate', msg("Fit LLM node parameters to measurements"), [],
     [value('obs', 'observed-node.json', msg("Node measurements in Drylay format or a GuideLLM benchmarks.json report"), { required: true }),

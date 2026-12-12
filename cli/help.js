@@ -97,8 +97,9 @@ function renderReviewHelp(op, globals) {
   const cmd = program() + ' ' + op.name;
   const samples = [
     '--demo',
-    'A.json B.json --slo "ttft95<=1,perHour<=20"',
-    'A.json --set-b "pool:@llm=3" --slo "e2e95<=19" --loads 1 --stress 1.5,2',
+    'A.json B.json --slo "ttft95<=1,perHour<=20,okShare>=99"',
+    'A.json --set-b "pool:@llm=3" --slo "e2e95<=19,okShare>=99" --stress 2',
+    '--demo -o review.md',
     '--demo --export-plan -o review.json',
     '--spec review.json --format agent-v1 --report-file detail.json',
   ];

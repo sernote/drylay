@@ -94,27 +94,30 @@ function transition(a, b, matched) {
   if (a === b) return a === 'pass' ? 'both_pass' : 'both_fail';
   return a === 'pass' ? 'regression' : 'fixed';
 }
-// Latency samples exclude errors. Show the largest loss of success on the same seed, also for
-// individual clients named in the targets. Never silently add another condition to a custom SLO.
-function successLoss(a, b) {
+// Latency excludes failures. Compare the same client ID on the same seed, even for clients
+// that have no explicit targets. Keep only the largest drop; it never adds a condition.
+function successLoss(a, b, clients) {
   let drop = null;
   for (const [i, left] of a.runs.entries()) {
     const right = b.runs[i];
-    const consider = (x, y, condition) => {
+    const consider = (x, y, client) => {
       if (x == null || y == null || y >= x || (drop && x - y <= drop.a - drop.b)) return;
-      drop = { seed: right.seed, a: x, b: y, ...(condition == null ? {} : { condition }) };
+      drop = { seed: right.seed, a: x, b: y, ...(client == null ? {} : { client }) };
     };
     consider(left.metrics.okShare, right.metrics.okShare);
-    left.sourceSuccess?.forEach((share, j) => consider(share, right.sourceSuccess[j], j));
+    const target = clients.b[i];
+    for (const [id, source] of Object.entries(clients.a[i])) {
+      if (Object.hasOwn(target, id)) consider(source.okShare, target[id].okShare, id);
+    }
   }
   return drop;
 }
-function pointOf(slot, a, b, structural) {
+function pointOf(slot, a, b, structural, clients) {
   const reasons = new Set(structural);
   if (a.duration !== b.duration || a.warmup !== b.warmup) reasons.add('window');
   if (a.runs.some((r, i) => r.metrics.arr !== b.runs[i].metrics.arr)) reasons.add('arrivals');
   const trafficMatched = !reasons.size;
-  const successDrop = successLoss(a, b);
+  const successDrop = successLoss(a, b, clients);
   return {
     load: slot.load,
     required: slot.required,
@@ -140,7 +143,8 @@ function* reviewSteps(a, b, options, chunk = 64) {
   const points = [];
   let done = 0;
   for (const slot of slots) {
-    const result = {};
+    const result = {},
+      clients = { a: [], b: [] };
     for (const [id, base] of Object.entries({ a, b })) {
       const g = scaled(base, slot.load),
         window = slot.windows[id],
@@ -149,11 +153,17 @@ function* reviewSteps(a, b, options, chunk = 64) {
         const seed = run.seed + i;
         const { s } = yield* runInChunks(g, { ...window, seed }, chunk);
         runs.push({ s });
+        clients[id].push(s.bySource);
         yield { done: ++done, total: budget.runs, load: slot.load, side: id, seed };
       }
       result[id] = summarize(g, window, runs, run.seed, sides[id], keys);
     }
-    const point = pointOf(slot, result.a, result.b, trafficReasons);
+    const point = pointOf(slot, result.a, result.b, trafficReasons, clients);
+    const client = point.successDrop?.client;
+    if (client != null) {
+      const name = b.nodes.find((n) => n.id === client)?.name;
+      if (name && name !== client && a.nodes.some((n) => n.id === client && n.name === name)) point.successDrop.name = name;
+    }
     points.push(point);
     yield { done, total: budget.runs, point };
   }

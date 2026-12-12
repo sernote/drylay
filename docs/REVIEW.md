@@ -12,6 +12,8 @@ Open **A/B under load → GPU → API demo** on the starter board, or run the fo
 drylay review --demo
 ```
 
+The terminal shows the verdict, the binding target, and how to replay the observation. A filled circle marks a required load. Redirect standard output or use `-o review.md` for a Markdown note with every target. Use `--format agent-v1` for a single JSON record.
+
 A waits for the GPU queue to fail before sending a request to the external API. B sends overflow to the API as soon as GPU slots fill. With a baseline of two requests per second, traffic triples from second 30 to 50. Prices and service speeds are assumptions. The targets are TTFT p95 up to one second, total hourly spend up to $20 and at least 99% success among completed requests.
 
 | 1× load · seeds 7–11 | A | B |
@@ -30,13 +32,15 @@ drylay review --demo --slo "ttft95<=1,perHour<=25,okShare>=99"
 
 At $25 B passes all five required runs. It still exceeds the budget at 1.5× and 2×. Those are extra stress points. Moving 2× into `--loads 1,2` makes it required and changes the verdict. Giving `--loads` replaces the whole schedule unless you also give `--stress`.
 
-Latency counts successful interactive requests. Rejecting most requests can make a system look faster and cheaper. Pair latency with an `okShare` target. When success falls on a required load, the review highlights the largest drop on a shared seed. A custom `--slo` replaces all targets. A warning alone never changes the exit code.
+Latency counts successful interactive requests. Rejecting most requests can make a system look faster and cheaper. Pair latency with an `okShare` target. When success falls at a required load, the report highlights the largest drop on a shared seed. It checks both the overall rate and every client whose ID exists in both diagrams, including clients without a target. A custom `--slo` replaces all targets. A warning alone never changes the exit code.
 
 ## Inspect a live run
 
 Press **Run** and select a node to highlight its incoming and outgoing calls. A shortcut beneath the diagram takes you to a down node, a queue or a node with errors. The summary separates arrivals, successes, failures and work still in flight. The success rate uses finished requests. Zoom in on a small screen for detailed labels.
 
 ## Try your own change
+
+Select a load to make it required. Keep at least one checked. For custom loads, enter a comma-separated list such as `0.5,1,1.5` in the English UI and CLI.
 
 In the browser, choose **Pin board as A** before editing. You can pin at time zero. Change the diagram, reopen **A/B under load** and choose your targets. The pin is local to this page until you unpin it or reload. A saved run baseline, a two-variant case or a shared comparison can also supply a pair. A changed case uses the original A and your current board. Reviews start fresh from the diagrams and their scheduled events. Live counters, warmed caches and manual fault buttons stay with the live run.
 

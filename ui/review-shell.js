@@ -40,9 +40,9 @@ function shell() {
           <summary>${tr('Custom multipliers', 'Свои значения')}</summary>
           <div class="rv-pair-fields">
             ${field('loads', tr('Required', 'Обязательные'), '1', 'text')}
-            ${field('stress', tr('Optional', 'Дополнительные'), '1.5,2', 'text')}
+            ${field('stress', tr('Optional', 'Дополнительные'), tr('1.5,2', '1,5 2'), 'text')}
           </div>
-          <small>${tr('1 = original load. Separate numbers with commas, e.g. 0.5,1,2.', '1 = исходная нагрузка. Разделите числа запятыми, например 0.5,1,2.')}</small>
+          <small>${tr('1 = original load. Separate numbers with commas, e.g. 0.5,1,2.', '1 = исходная нагрузка. Разделите числа пробелами, например 0,5 1 2.')}</small>
         </details>
         <details id="rv-window">
           <summary>${tr('Seeds and window', 'Прогоны и окно')} <span id="rv-window-summary"></span></summary>

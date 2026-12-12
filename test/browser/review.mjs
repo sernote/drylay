@@ -1,6 +1,7 @@
 // The artifact, never a test-only entry point to the runner. A plan crosses browser, disk, CLI
 // and another tab. Compare the numeric report, not just the text rounded for display.
 import assert from 'node:assert/strict';
+import { reloadTab } from './native-reload.mjs';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
@@ -166,6 +167,7 @@ export const checks = [
       assert.equal(await page.locator('#rv-markdown').isVisible(), false);
       await page.locator('#rv-run').click();
       await verdict(page, 'pass');
+      assert.match(await page.locator('.rv-lead').textContent(), /24\.32/);
       assert.equal(await page.locator('[data-point="3"] .rv-fail').count(), 1, 'stress alone does not block B');
       await close(page);
       assert.deepEqual(await board(page), initial);
@@ -243,8 +245,7 @@ export const checks = [
       assert.deepEqual(await planOf(viewer), spec);
       await close(viewer);
       await viewer.locator('[data-shared-ab="b"]').click();
-      await viewer.reload();
-      await viewer.waitForFunction(() => window.__drylay && !document.body.inert);
+      await reloadTab(viewer);
       await begin(viewer);
       assert.deepEqual(await planOf(viewer), spec);
       const { page: recipient } = await open();
@@ -354,6 +355,26 @@ export const checks = [
       await verdict(other, 'pass');
       assert.equal(await other.locator('#xx').count(), 0);
       assert.match(await other.locator('.rv-lead').textContent(), /<b id="xx">client/);
+    },
+  },
+  {
+    name: 'custom loads accept decimal commas in Russian without splitting a single load in two',
+    async run({ open }) {
+      const { page } = await open({ hash: '?lang=ru' });
+      await begin(page);
+      await page.locator('#rv-custom summary').click();
+      await page.locator('#rv-stress').fill('0,5 1 2');
+      await page.locator('#rv-loads').fill('1,5');
+      const doc = await planOf(page);
+      assert.deepEqual(doc.run.loads, [1.5]);
+      assert.deepEqual(doc.run.stress, [0.5, 1, 2]);
+      await page.locator('[data-multiplier="1"]').click();
+      assert.equal(await page.locator('#rv-loads').inputValue(), '1 1,5');
+      await page.locator('#rv-loads').fill('1 2');
+      assert.match(await page.locator('#rv-error').textContent(), /совпадать/);
+      await page.locator('#rv-loads').fill('1,0,2');
+      assert.equal(await page.locator('#rv-run').isDisabled(), true);
+      assert.match(await page.locator('#rv-error').textContent(), /пробел/);
     },
   },
   {

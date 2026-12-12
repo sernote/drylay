@@ -249,3 +249,75 @@ test('agent reports a success collapse even if only successful latency is gated'
   assert.match(ask(['--demo', '--set-b', 'cfg.thr=101'], 2).error.hint, /range/);
   assert.match(ask(['--demo', '--set-b', '@gateway.limit=0.2', ...fast], 1).error.hint, /replay/);
 });
+
+test('an interactive review fits the terminal while pipes, files and agents keep their formats', (t) => {
+  const dir = temp(t);
+  const args = ['--demo', '--seed', '10', '--seeds', '1', '--loads', '1'];
+  const terminal = (cols, lang, other = [], color = false) => {
+    const r = spawnSync(
+      process.execPath,
+      [
+        '-e',
+        [
+          'const cli = require("./cli.js");',
+          'Object.defineProperties(process.stdout, {isTTY:{value:true}, columns:{value:' + cols + '}, hasColors:{value:()=>true}});',
+          'console.log(cli.main(process.argv.slice(1))); process.exitCode=cli.lastExit();',
+        ].join('\n'),
+        'review',
+        ...args,
+        ...other,
+      ],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        env: { ...process.env, TERM: 'xterm-256color', DRYLAY_LANG: lang, NO_COLOR: color ? '' : '1' },
+      }
+    );
+    assert.equal(r.status, 1, r.stderr);
+    return r.stdout;
+  };
+  for (const [width, lang] of [
+    [80, 'en'],
+    [60, 'ru'],
+    [44, 'en'],
+  ]) {
+    const screen = terminal(width, lang);
+    assert.doesNotMatch(screen, /##|\x1b/);
+    assert.match(screen, /24[.,]32/);
+    assert.match(screen, /--loads 1 --seed 10 --seeds 1/);
+    assert.match(screen, /TTFT p95/);
+    assert.match(screen, /0\/1/);
+    for (const row of screen.split('\n')) assert.ok(row.length <= width, JSON.stringify(row));
+  }
+  assert.match(terminal(80, 'en', [], true), /\x1b\[/);
+  assert.equal(JSON.parse(terminal(80, 'en', agent)).result.verdict, 'fail');
+  const file = path.join(dir, 'change.md');
+  terminal(80, 'en', ['-o', file]);
+  assert.equal(fs.readFileSync(file, 'utf8'), call(args, 1));
+  assert.match(fs.readFileSync(file, 'utf8'), /^## /);
+});
+
+test('a review language error is a single agent record even before normal argument parsing', () => {
+  const r = spawnSync(process.execPath, [command, '--lang', 'invalid', 'review', '--demo', ...agent], { encoding: 'utf8' });
+  assert.equal(r.status, 2);
+  const packet = JSON.parse(r.stdout);
+  assert.equal(packet.error.code, 'invalid_language');
+  assert.equal(r.stdout, JSON.stringify(packet) + '\n');
+});
+
+test('a missing goal gives an actionable flag and example instead of a raw value', () => {
+  for (const lang of ['en', 'ru']) {
+    const answer = ask([file, file, ...fast], 2, root, lang);
+    assert.equal(answer.error.field, '--slo');
+    assert.match(answer.error.message, /--slo.*ttft95/);
+    assert.doesNotMatch(answer.error.message, /undefined/);
+  }
+});
+
+test('replay options are accepted even when the load would normally print as an exponent', () => {
+  const base = ['--demo', '--duration', '1', '--warmup', '0'];
+  const note = call([...base, '--loads', '0.0000001', '--seeds', '1'], 3);
+  const flags = note.match(/`(--loads [^`]+)`/)[1].split(' ');
+  assert.equal(flags[1], '0.0000001');
+  assert.equal(call([...base, ...flags], 3), note);
+});

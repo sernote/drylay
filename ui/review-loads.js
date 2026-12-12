@@ -2,14 +2,23 @@
 // One set of measurements, two roles. Changing a role keeps the loads already
 // specified (including imported values) and cannot drop the last required load.
 const { tr, esc, message } = require('./format.js');
-const { decimal } = require('../review/report.js');
+const { decimal, loadLiteral } = require('../review/report.js');
 const { parseLoads, LIMITS } = require('../experiments/review-plan.js');
+const i18n = require('../i18n.js');
 
-// The CLI's list grammar uses decimal points and commas, not exponent notation.
-function literal(n) {
-  const [mantissa, exponent] = String(n).split('e-');
-  if (!exponent) return mantissa;
-  return '0.' + '0'.repeat(Number(exponent) - 1) + mantissa.replace('.', '');
+// Russian fields separate multipliers with spaces. A decimal comma stays part
+// of a number. The portable plan stores numbers regardless of the UI language.
+const format = (values) => values.map((n) => decimal(loadLiteral(n))).join(tr(',', ' '));
+function parse(text, field) {
+  if (i18n.lang !== 'ru') return parseLoads(text, field);
+  const parts = text.trim().split(/\s+/);
+  const values = parts.map((s) => (/^(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(s) ? Number(s.replace(',', '.')) : NaN));
+  try {
+    return parseLoads(values, field);
+  } catch (e) {
+    if (e.code !== 'invalid_loads') throw e;
+    throw Error('Укажите нагрузки по возрастанию, больше 0 и до 64. Разделите числа пробелами, например 0,5 1 1,5.');
+  }
 }
 
 function loadEditor(el, changed) {
@@ -17,9 +26,11 @@ function loadEditor(el, changed) {
   const extra = el.querySelector('#rv-stress');
   const list = el.querySelector('#rv-points');
   const custom = el.querySelector('#rv-custom');
+  function read() {
+    return { loads: parse(input.value, '--loads'), stress: extra.value.trim() ? parse(extra.value, '--stress') : [] };
+  }
   function values() {
-    const loads = parseLoads(input.value);
-    const stress = extra.value.trim() ? parseLoads(extra.value, '--stress') : [];
+    const { loads, stress } = read();
     const all = [...loads, ...stress].sort((a, b) => a - b);
     if (all.length > LIMITS.points || all.length !== new Set(all).size) return null;
     return { loads, all };
@@ -59,19 +70,17 @@ function loadEditor(el, changed) {
     const n = Number(button.dataset.multiplier);
     const { loads, all } = values();
     const required = (x) => (x === n ? !loads.includes(x) : loads.includes(x));
-    input.value = all.filter(required).map(literal).join(',');
-    extra.value = all
-      .filter((x) => !required(x))
-      .map(literal)
-      .join(',');
+    input.value = format(all.filter(required));
+    extra.value = format(all.filter((x) => !required(x)));
     changed();
     list.querySelector(`[data-multiplier="${n}"]`)?.focus({ preventScroll: true });
   });
   return {
     render,
+    read,
     write(run) {
-      input.value = run.loads.map(literal).join(',');
-      extra.value = run.stress.map(literal).join(',');
+      input.value = format(run.loads);
+      extra.value = format(run.stress);
       custom.open = false;
     },
   };

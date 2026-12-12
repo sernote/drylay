@@ -199,19 +199,25 @@ function execute(pos, opt, agent, tools) {
       href = url.href;
     }
   }
-  const interactive = !agent && !opt.json && process.stderr.isTTY;
-  const progress = interactive ? (p) => {
-    if (p.side) process.stderr.write('\r' + p.done + '/' + p.total + '  ·  ' + p.load + '× ' + p.side.toUpperCase() + '  ·  seed ' + p.seed + '     ');
-  } : null;
-  const result = review(a, b, run, progress);
-  if (interactive) process.stderr.write('\r\x1b[K');
+  const human = !agent && !opt.json;
+  const tty = require("./review-terminal.js");
+  const progress = human && process.stderr.isTTY && process.env.TERM !== "dumb" ? tty.progress() : null;
+  let result;
+  try {
+    result = review(a, b, run, progress?.update);
+  } finally {
+    progress?.clear();
+  }
   result.buildId = edition.buildId;
   result.warnings = warnings(result);
   if (input.buildId && input.buildId !== edition.buildId)
     result.warnings.push(msg("The plan was created on a different build. These numbers come from this build."));
   if (href) result.link = href;
   const exit = { pass: 0, fail: 1, missing: 3 }[result.verdict];
-  const out = agent ? agentResult(result, input) : opt.json ? JSON.stringify(result, null, 1) : markdown(result);
+  const out = agent ? agentResult(result, input)
+    : opt.json ? JSON.stringify(result, null, 1)
+    : process.stdout.isTTY && !opt.out ? tty.terminal(result)
+    : markdown(result);
   return { exit, out };
 }
 
