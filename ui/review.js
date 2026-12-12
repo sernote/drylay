@@ -402,7 +402,7 @@ function createReview(ctx) {
       }
       case 'markdown':
         clearCopy();
-        await copy(markdown(result, { attachPlan: true }), tr('Markdown report', 'Отчёт Markdown'));
+        await copy(markdown(result, { planCommand: ctx.cli }), tr('Markdown report', 'Отчёт Markdown'));
         return;
       case 'report':
         more(false);
@@ -416,7 +416,7 @@ function createReview(ctx) {
       case 'cli':
         more(false);
         showCopy(
-          'drylay review --spec review.json --format agent-v1',
+          ctx.cli + ' review --spec review.json --format agent-v1',
           tr(
             'Save the plan first. Run beside review.json with this build of the CLI.',
             'Сохраните план. Выполните рядом с review.json в CLI этой сборки.'

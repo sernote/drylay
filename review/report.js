@@ -294,7 +294,7 @@ const safe = (v) =>
     .replace(/([\\|\x60*_[\]~])/g, '\\$1')
     .replace(/@/g, '&#64;');
 const brief = (s) => safe(s.length <= 220 ? s : s.slice(0, 217) + '…');
-function markdown(r, { attachPlan = false } = {}) {
+function markdown(r, { planCommand } = {}) {
   const out = ['## Drylay · ' + verdictLabel(r.verdict), '', '**' + safe(headline(r)) + '**', ''];
   const important = cautions(r);
   for (const text of important) out.push('> ' + safe(text), '');
@@ -385,10 +385,10 @@ function markdown(r, { attachPlan = false } = {}) {
   if (b && a !== b) out.push('', 'B ' + brief(b));
   if (r.link)
     out.push('', '[' + t('Open this plan', 'Открыть план') + '](' + r.link.replace(/\(/g, '%28').replace(/\)/g, '%29') + ')');
-  if (attachPlan)
+  if (planCommand)
     out.push(
       '',
-      t('Attach the saved plan and run', 'Приложите сохранённый план и выполните') + ' `drylay review --spec review.json`.'
+      t('Attach the saved plan and run', 'Приложите сохранённый план и выполните') + ' `' + planCommand + ' review --spec review.json`.'
     );
   if (r.verdict !== 'pass') {
     const { point, check } = focus(r);

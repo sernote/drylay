@@ -90,6 +90,7 @@ test('the npm scope of the package name changes neither the edition, the page fi
     assert.match(r.stdout, /^Built drylay\.html \(\d+ bytes\) and edition\.js: drylay, build [0-9a-f]{12}\n$/, name);
     const edition = editionOf(read(dir, 'edition.js'));
     assert.deepEqual([edition.editionId, edition.offlineShareBase], ['drylay', OFFICIAL_BASE], name);
+    assert.ok(read(dir, 'drylay.html').includes(`data-npm="${name}"`), 'the CLI command keeps this package scope');
     assert.equal(draftKey(edition.editionId, 'file:///Users/a/drylay.html'), 'drylay.v1', name);
     assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.html')), ['drylay.html'], `${name}: one page, named after the project`);
     assert.equal(fs.existsSync(path.join(dir, '@ser_no')) || fs.existsSync(path.join(dir, '@another-owner')), false, `${name}: no folder named after the scope`);
@@ -273,6 +274,7 @@ test('a renamed fork keeps a matching pair, follows the new name and invents no 
   assert.equal(edition.offlineShareBase, '');
   const pkg = JSON.parse(read(dir, 'package.json'));
   assert.equal(pkg.name, NPM_NAME.replace(/drylay$/, 'fork-sim'), 'the project name changes, its npm owner scope stays');
+  assert.ok(page.includes(`data-npm="${pkg.name}"`), 'the CLI in the page follows the renamed package');
   assert.deepEqual(pkg.bin, { 'fork-sim': 'cli.js' });
   assert.equal(pkg.homepage, OFFICIAL_BASE, 'renaming a fork does not invent a new website');
   for (const generated of [page, text]) assert.equal(generated.includes('fork-sim.tech'), false);

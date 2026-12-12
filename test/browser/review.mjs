@@ -85,6 +85,7 @@ export const checks = [
       assert.deepEqual(report.changes, fromCLI.changes);
       assert.deepEqual(report.assumptions, fromCLI.assumptions);
       await page.locator('#rv-markdown').click();
+      assert.match(await page.evaluate(() => window.note), /npx @ser_no\/drylay review --spec review\.json/);
       const note = await page.evaluate(() => window.note);
       assert.ok(note.includes('model\\~2.type  ∅ → llm'));
       assert.ok(note.includes('model\\~router.calls') && note.includes('model\\~router.failover'));
@@ -340,7 +341,7 @@ export const checks = [
       assert.ok(!('verdict' in spec));
       await more(page);
       await page.locator('#rv-cli').click();
-      assert.match(await page.locator('#rv-copy-value').inputValue(), /review --spec review\.json --format agent-v1/);
+      assert.equal(await page.locator('#rv-copy-value').inputValue(), 'npx @ser_no/drylay review --spec review.json --format agent-v1');
       await more(page);
       await page.locator('#rv-link').click();
       await page.waitForFunction(() => document.querySelector('#rv-copy-value').value.includes('#s=1'));

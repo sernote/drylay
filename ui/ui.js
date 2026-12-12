@@ -26,6 +26,7 @@ const embedding = require('./embed.js');
 // The address's embedding options apply before the first render: the theme of the first frame and of the chart.
 const embedOpts = embedding.embedOptions(new URL(location.href).searchParams);
 const isEmbed = embedOpts.embed;
+const cli = 'npx ' + document.documentElement.dataset.npm;
 const THEME_KEY = 'drylay.theme';
 let themePref = 'system';
 function applyTheme(pref, { save = false } = {}) {
@@ -351,7 +352,7 @@ const diagram = createGraphView({
   renderInspector: () => inspector.render(), renderLive,
 });
 const reviews = createReview({
-  session, cases, installRoot, toast, open: openDocument, embed: isEmbed,
+  session, cases, installRoot, toast, cli, open: openDocument, embed: isEmbed,
   get caseInfo() { return openCase && { ...openCase, edited: !isOriginalCase(exportScenario(session.graph)) }; },
   get pair() { return sharedAB; },
   beforeOpen() { menu.open = false; casesMenu.open = false; if (saveT) persistDraft(); },
@@ -592,7 +593,7 @@ function caseCard() {
   }).join('');
   const span = warmup ? message('{0} s after a {1} s warmup', '{0} с после прогрева {1} с', format.num(duration), format.num(warmup)) : message('{0} s', '{0} с', format.num(duration));
   const runs = seeds === 1 ? tr('1 seed', 'сидов: 1') : message('{0} seeds', 'сидов: {0}', seeds);
-  const cmd = `npx @ser_no/drylay${i18n.lang === 'ru' ? ' --lang ru' : ''} case run ${openCase.slug}`;
+  const cmd = `${cli}${i18n.lang === 'ru' ? ' --lang ru' : ''} case run ${openCase.slug}`;
   const table = c.golden ? renderABTable(c.golden.a, c.golden.b || null, { claimMetrics: (c.claims || []).map((q) => q.metric), labelA: 'A', labelB: 'B' }) : '';
   return `<section class="case-card"><h3>${esc(message('Case: {0}', 'Кейс: {0}', c.title))}</h3><p class="q">${esc(c.question)}</p>
     <p class="variants">${variants}</p>
