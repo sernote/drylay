@@ -54,7 +54,8 @@ function metrikaSnippet() {
   window.addEventListener('drylay:review-complete', function(e) {
     var d = e.detail;
     if (!d || !['pass', 'fail', 'missing'].includes(d.verdict)) return;
-    if (!['pin', 'shared', 'baseline', 'demo', 'case', 'grow', 'shrink', 'route', 'kv', 'traffic', 'import'].includes(d.preset)) return;
+    // Deliberately limit the counter to known choices. Never forward case names or IDs from a plan.
+    if (!['pin', 'shared', 'baseline', 'demo', 'case', 'grow', 'shrink', 'route', 'kv', 'traffic', 'import', 'empty'].includes(d.preset)) return;
     goal('review_complete', { verdict: d.verdict, preset: d.preset });
   });
   window.addEventListener('drylay:review-share', function(e) {

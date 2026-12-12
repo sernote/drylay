@@ -262,6 +262,7 @@ function generate(root, opt = {}) {
   if (!shell.includes('/*CASES*/')) throw new Error('ui/shell.html has no /*CASES*/ block.');
   // This name goes in a copyable shell command. The edition ID and the npm scope are independent.
   if (!/^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/i.test(pkg.name)) throw new Error('Invalid CLI package name');
+  if (!/^[0-9][0-9a-z.+-]*$/i.test(pkg.version)) throw new Error('Invalid CLI package version');
   // The optional blocks of the official edition are cut from the shell before any case data, style or script is put
   // in, so none of that text can be taken for a block marker.
   const official = config.editionId === OFFICIAL_EDITION;
@@ -269,6 +270,7 @@ function generate(root, opt = {}) {
     .replace(SHARE_PREVIEW, (_, preview) => (official ? preview : ''))
     .replace(WEB_FONT, (_, font) => (official ? font : ''))
     .replace('/*NPM*/', () => pkg.name)
+    .replace('/*VERSION*/', () => pkg.version)
     .replace('/*CSS*/', () => read('ui/style.css') + '\n' + read('ui/review.css'))
     // The bundled cases, read from cases/ by this build: the page opens them without reading files.
     .replace('/*CASES*/', () => caseJSON(root))

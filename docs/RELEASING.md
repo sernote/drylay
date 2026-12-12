@@ -34,6 +34,8 @@ CI deploys the site with `index.html`, `og.png` and `showreel.mp4`. When the dep
 
 ## 3. Tag and publish to npm
 
+The editor can reach the site before npm has the matching CLI. In this interval, install the tarball from step 1 in a clean project before using the copied `npx` command. After publishing, check the registry version and replay the same plan in an empty directory. In 0.3.0, `review --demo --loads 1` exits 0 and `review --demo` exits 1 on the 1.5× budget.
+
 Tag the merged commit and publish from it. The `prepare` step builds the page into the archive.
 
 ```sh

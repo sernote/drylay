@@ -197,6 +197,7 @@ function checkReviewGoals(html, hostname) {
   const send = (name, detail) => events.dispatchEvent(Object.assign(new Event('drylay:review-' + name), { detail }));
   send('open', { name: 'private' });
   send('complete', { preset: 'demo', verdict: 'fail', user: 'private' });
+  send('complete', { preset: 'empty', verdict: 'missing' });
   for (const kind of ['markdown', 'plan', 'link']) send('share', { kind, url: 'private' });
   send('share', { kind: 'cli' });
   send('share', { kind: ['link'] });
@@ -205,6 +206,7 @@ function checkReviewGoals(html, hostname) {
   send('complete', null);
   assert.deepEqual(JSON.parse(JSON.stringify(calls)), hostname !== 'drylay.tech' ? [] : [
     ['review_open'], ['review_complete', { verdict: 'fail', preset: 'demo' }],
+    ['review_complete', { verdict: 'missing', preset: 'empty' }],
     ['review_share', { kind: 'markdown' }], ['review_share', { kind: 'plan' }], ['review_share', { kind: 'link' }],
   ]);
 }

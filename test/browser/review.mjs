@@ -383,7 +383,7 @@ export const checks = [
   },
   {
     name: 'export, import, link and history restore a plan with no automatic run or change to the recipient draft',
-    async run({ open }) {
+    async run({ open, repo }) {
       const { page } = await open({ hash: '?case=gpu-burst-to-api&variant=b' });
       await begin(page);
       assert.equal(await page.locator('#rv-variant').inputValue(), 'demo');
@@ -400,6 +400,8 @@ export const checks = [
       await more(page);
       await page.locator('#rv-cli').click();
       assert.equal(await page.locator('#rv-copy-value').inputValue(), 'npx @ser_no/drylay review --spec review.json --format agent-v1');
+      const pkg = JSON.parse(readFileSync(path.join(repo, 'package.json'), 'utf8'));
+      assert.ok((await page.locator('#rv-copy-label').innerText()).includes(pkg.name + '@' + pkg.version));
       await more(page);
       await page.locator('#rv-link').click();
       await page.waitForFunction(() => document.querySelector('#rv-copy-value').value.includes('#s=1'));
@@ -607,6 +609,10 @@ export const checks = [
         for (const name of ['#dlg-review', '.rv-body', '#rv-view', '.rv-chart', '.rv-samples > div'])
           assert.ok((await overflow(name)) <= 1, name + ' ' + width);
         const row = page.locator('.rv-worst');
+        const table = page.locator('.rv-samples').getByRole('table');
+        assert.equal(await table.getByRole('columnheader').count(), 6);
+        assert.equal(await row.getByRole('rowheader').count(), 1);
+        assert.equal(await row.getByRole('cell').count(), 5);
         assert.match(await row.innerText(), /\d+\s*\/\s*\d+/);
         const verdict = row.locator('td').last();
         assert.ok(await verdict.isVisible());

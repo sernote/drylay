@@ -248,23 +248,26 @@ function samples(p, r, index) {
   const order = p.b.runs
     .map((run, i) => ({ run, i }))
     .sort((a, b) => Number(b.run.seed === check.seed) - Number(a.run.seed === check.seed));
+  // Mobile uses grid for rows. Keep the table relationships when the layout engine
+  // stops exposing the native table display types to assistive technology.
   const runs = order
     .map(({ run, i }) => {
       const a = p.a.runs[i].checks[index],
         b = run.checks[index];
       const worst = check.seed === run.seed;
-      return `<tr data-seed="${run.seed}" ${worst ? 'class="rv-worst"' : ''}>
-      <th scope="row">${run.seed}${worst ? `<span class="rv-sr"> · ${tr('worst B', 'худший B')}</span>` : ''}</th>
-      <td>${cell(a)}</td><td>${cell(b)}</td>
-      <td class="rv-${b.status}">${value(c.metric, b.margin, { delta: true })}</td>
-      <td><span class="rv-subhead" aria-hidden="true">${done}</span>${run.completed} / ${run.metrics.arr}</td>
-      <td class="rv-${run.status}"><span class="rv-subhead" aria-hidden="true">${goals}</span>${icon(run.status)}${statusLabel(run.status)}</td></tr>`;
+      return `<tr role="row" data-seed="${run.seed}" ${worst ? 'class="rv-worst"' : ''}>
+      <th scope="row" role="rowheader">${run.seed}${worst ? `<span class="rv-sr"> · ${tr('worst B', 'худший B')}</span>` : ''}</th>
+      <td role="cell">${cell(a)}</td><td role="cell">${cell(b)}</td>
+      <td role="cell" class="rv-${b.status}">${value(c.metric, b.margin, { delta: true })}</td>
+      <td role="cell"><span class="rv-subhead" aria-hidden="true">${done}</span>${run.completed} / ${run.metrics.arr}</td>
+      <td role="cell" class="rv-${run.status}"><span class="rv-subhead" aria-hidden="true">${goals}</span>${icon(run.status)}${statusLabel(run.status)}</td></tr>`;
     })
     .join('');
   return `<details class="rv-samples"><summary>${tr('Runs', 'Прогоны')} · ${esc(target(c))} · ${tr('worst B', 'худший B')} · seed ${check.seed}</summary>
-    <div tabindex="0" role="region" aria-label="${tr('Observations', 'Замеры')}"><table><thead><tr>
-    <th>Seed</th><th>A</th><th>B</th><th>${tr('B margin', 'Запас B')}</th><th>${done}</th><th>${goals}</th>
-    </tr></thead><tbody>${runs}</tbody></table></div>
+    <div tabindex="0" role="region" aria-label="${tr('Observations', 'Замеры')}">
+    <table role="table"><thead role="rowgroup"><tr role="row">
+    ${['Seed', 'A', 'B', tr('B margin', 'Запас B'), done, goals].map((h) => `<th scope="col" role="columnheader">${h}</th>`).join('')}
+    </tr></thead><tbody role="rowgroup">${runs}</tbody></table></div>
     <p>${tr(
       'Targets use unrounded values. Success is measured over completed requests. Some requests can cross the warmup boundary, so completions can exceed arrivals.',
       'Проверяем до округления. Доля успеха считается среди завершённых запросов. Из-за запросов, начатых при прогреве, завершений бывает больше, чем входящих.'

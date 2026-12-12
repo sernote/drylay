@@ -435,9 +435,10 @@ function createReview(ctx) {
         more(false);
         showCopy(
           ctx.cli + ' review --spec review.json --format agent-v1',
-          tr(
-            'Save the plan first. Run beside review.json with this build of the CLI.',
-            'Сохраните план. Выполните рядом с review.json в CLI этой сборки.'
+          message(
+            'Save review.json in a project with {0} installed. Run there.',
+            'Скачайте review.json в проект с установленным {0}. Запустите там же.',
+            document.documentElement.dataset.npm + '@' + document.documentElement.dataset.version
           )
         );
         return;
