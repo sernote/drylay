@@ -4,7 +4,7 @@ These are the maintainer steps for publishing a version. CI tests every change, 
 
 ## This release
 
-- **Version:** 0.3.0, tag `v0.3.0`. Versions 0.1.0, 0.2.0, 0.2.1 and 0.2.2 are on npm and cannot be published again.
+- **Version:** 0.3.0, tag `v0.3.0`. Versions 0.1.0, 0.2.0, 0.2.1, 0.2.2 and 0.2.3 are on npm and cannot be published again.
 - **Release notes:** `docs/releases/v0.3.0.md`, with the Russian translation in `docs/releases/v0.3.0.ru.md`
 - **Description:** Runnable platform model: test changes in browser or CLI on the same JSON before prod.
 - **Website:** https://drylay.tech/
