@@ -109,7 +109,7 @@ const names = (page) => page.evaluate(() => [...document.querySelectorAll('#node
   const r = t.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
   const owner = hit && hit.closest('[data-id]'), tip = owner && [...owner.children].find((c) => c.tagName === 'title');
   return { id: g.dataset.id, name: n.name, shown: t.textContent, right: b.x + b.width, card: g.querySelector('.body').getBBox().width,
-    size: parseFloat(getComputedStyle(t).fontSize), hover: tip ? tip.textContent : null, hoverOwner: owner && owner.dataset.id, label: g.getAttribute('aria-label') };
+    size: parseFloat(getComputedStyle(t).fontSize), hover: tip ? tip.textContent : null, hoverOwner: owner && owner.dataset.id, label: t.getAttribute('aria-label') };
 }));
 // The accessible name and description Chromium gives each card, from its accessibility tree.
 async function axCards(page) {
@@ -142,7 +142,8 @@ const bounds = (page) => page.evaluate(() => [...document.querySelectorAll('#nod
   const hit = r.width ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
   let tip = null;
   for (let e = hit; e && !tip; e = e.parentElement) tip = [...e.children].find((c) => c.tagName === 'title') || null;
-  return { id: g.dataset.id, mark: t.textContent, hover: tip ? tip.textContent : null, description: g.getAttribute('aria-description') };
+  const reading = [g.querySelector('.stx').textContent, g.querySelector('.cachetx').textContent].filter(Boolean).join(' · ');
+  return { id: g.dataset.id, mark: t.textContent, hover: tip ? tip.textContent : null, reading, description: g.getAttribute('aria-description') };
 }));
 
 // Representative data: the draft before a run, a case whose run reports errors and a case whose evidence label is the
@@ -254,7 +255,7 @@ export const checks = [
       assert.ok(c.shown.endsWith('…') && c.shown.length < long.length, `the card shows a shortened name: “${c.shown}”`);
       assert.ok(c.right <= c.card - 10.5, `the shortened name ends inside the card: ${c.right.toFixed(1)} of ${c.card}`);
       assert.equal(c.hoverOwner, id, 'pointing at the name points at its card');
-      assert.equal(c.hover, long, 'the card’s hover title holds the whole name');
+      assert.equal(c.hover, c.label, 'the hover title and the accessible label include the same type and full name');
       assert.ok(c.label.endsWith(' ' + long), `the card’s label holds the whole name: ${c.label}`);
       assert.ok((await axCards(page)).some((b) => b.name.endsWith(' ' + long)), 'Chromium exposes the whole name to assistive technology');
       await rename(page, id, 'LLM-A');
@@ -262,6 +263,8 @@ export const checks = [
       assert.equal(c.shown, 'LLM-A');
       assert.equal(c.hover, null, 'a name shown in full drops the hover title');
       assert.ok(c.label.endsWith(' LLM-A'), `the label follows the rename: ${c.label}`);
+      assert.ok((await axCards(page)).some((b) => b.name === c.label && b.description),
+        'Chromium exposes the type and full name even without a hover title, with a separate reading');
     },
   })),
   ...['en', 'ru'].map((language) => ({
@@ -282,11 +285,11 @@ export const checks = [
         const ax = await axCards(page);
         for (const c of cards) {
           const kind = Object.keys(BOUND[language]).find((k) => BOUND[language][k][0] === c.mark);
-          if (!c.mark) { assert.equal(c.description, null, `an unmarked card has no bound description (opened in ${start})`); continue; }
+          if (!c.mark) { assert.equal(c.description, c.reading, `an unmarked card describes only the live reading (opened in ${start})`); continue; }
           assert.ok(kind, `the mark “${c.mark}” is one of the known marks`);
           const want = BOUND[language][kind][1];
           assert.equal(c.hover, want, `pointing at “${c.mark}” shows its explanation (opened in ${start})`);
-          assert.equal(c.description, want, `the card describes “${c.mark}” (opened in ${start})`);
+          assert.equal(c.description, c.reading + ' · ' + want, `the card describes “${c.mark}” (opened in ${start})`);
           assert.ok(ax.some((b) => b.description.includes(want)), `Chromium exposes the explanation of “${c.mark}” to assistive technology (opened in ${start})`);
         }
       }
@@ -315,7 +318,7 @@ export const checks = [
       assert.ok(marked.length > 0, `a card is marked “${mark}”`);
       for (const c of marked) {
         assert.equal(c.hover, want, `pointing at “${mark}” shows its explanation`);
-        assert.equal(c.description, want, `the card describes “${mark}”`);
+        assert.equal(c.description, c.reading + ' · ' + want, `the card describes “${mark}”`);
       }
       assert.ok(ax.some((b) => b.description.includes(want)), `Chromium exposes the explanation of “${mark}” to assistive technology`);
     },
@@ -349,7 +352,7 @@ export const checks = [
       assert.ok(marked.length > 0, `a card is marked “${mark}”`);
       for (const c of marked) {
         assert.equal(c.hover, want, `pointing at “${mark}” shows its explanation`);
-        assert.equal(c.description, want, `the card describes “${mark}”`);
+        assert.equal(c.description, c.reading + ' · ' + want, `the card describes “${mark}”`);
       }
       assert.ok(ax.some((b) => b.description.includes(want)), `Chromium exposes the explanation of “${mark}” to assistive technology`);
     },

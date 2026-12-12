@@ -6,6 +6,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { execFileSync } = require('node:child_process');
 const i18n = require('../i18n.js');
 const { inspectDocument, userInputErrors } = require('../scenario/document.js');
@@ -100,6 +101,32 @@ function contributorCase(caseFile, scenarioName = 'scenario.json') {
   fs.writeFileSync(path.join(at, scenarioName), JSON.stringify(exportScenario(template('gateway', 'h'))));
   return { root: dir, at, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
+ok('the bundled demo cannot silently fall back to another SLO in the editor', () => {
+  const tmp = contributorCase({ title: 'API', question: 'Cost?', variants: { a: {}, b: {} } });
+  try {
+    fs.renameSync(tmp.at, path.join(tmp.root, 'cases', 'gpu-burst-to-api'));
+    assert.throws(() => readCases(tmp.root), /case\.json.*reviewSlo/);
+  } finally { tmp.done(); }
+});
+ok('review targets are opt-in, validated and separate from a claim describing a failure', () => {
+  const base = { title: 'Cache miss', question: 'Will the prefix survive?', variants: { a: {}, b: {} },
+    claims: [{ on: 'b', metric: 'hit', max: 0.02 }] };
+  const tmp = contributorCase(base);
+  try {
+    const load = () => createCaseCatalog(readCases(tmp.root)).copy('minimal');
+    assert.equal(load().reviewSlo, undefined);
+    const write = (reviewSlo) => fs.writeFileSync(path.join(tmp.at, 'case.json'), JSON.stringify({ ...base, reviewSlo }));
+    write('hit>=70,okShare>=99');
+    assert.equal(load().reviewSlo, 'hit>=70,okShare>=99');
+    assert.equal(load().claims[0].max, 0.02);
+    write('source:n1.okShare>=99');
+    assert.equal(load().reviewSlo, 'source:n1.okShare>=99');
+    write('source:absent.okShare>=99');
+    assert.throws(load, /case\.json.*reviewSlo.*unknown_source/);
+    write('invalid>=1');
+    assert.throws(load, /case\.json.*reviewSlo/);
+  } finally { tmp.done(); }
+});
 ok('a case without variants, run, answer or scenario name opens as case run reads it: one variant A', () => {
   const tmp = contributorCase({ title: 'Minimal', question: 'Does a case need variants?' });
   try {
@@ -158,6 +185,31 @@ ok('a case scenario’s evidence note speaks the language of the page; any other
   assert.equal(catalog.basisNote(slug, note), note);
 });
 
+function checkReviewGoals(html, hostname) {
+  const source = /<!-- Yandex\.Metrika counter -->\s*<script[^>]*>([\s\S]*?)<\/script>/.exec(html)[1];
+  const calls = [], events = new EventTarget(), script = { parentNode: { insertBefore() {} } };
+  const host = Object.assign(events, {
+    document: { scripts: [], referrer: '', createElement: () => ({}), getElementsByTagName: () => [script], addEventListener() {} },
+    location: new URL('https://' + hostname + '/#s=private'), URLSearchParams,
+    ym: (_id, method, ...args) => { if (method === 'reachGoal') calls.push(args); },
+  });
+  vm.runInNewContext(source, { ...host, window: host });
+  const send = (name, detail) => events.dispatchEvent(Object.assign(new Event('drylay:review-' + name), { detail }));
+  send('open', { name: 'private' });
+  send('complete', { preset: 'demo', verdict: 'fail', user: 'private' });
+  send('complete', { preset: 'empty', verdict: 'missing' });
+  for (const kind of ['markdown', 'plan', 'link']) send('share', { kind, url: 'private' });
+  send('share', { kind: 'cli' });
+  send('share', { kind: ['link'] });
+  send('complete', { preset: 'private', verdict: 'pass' });
+  send('complete', { preset: 'demo', verdict: 'private' });
+  send('complete', null);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), hostname !== 'drylay.tech' ? [] : [
+    ['review_open'], ['review_complete', { verdict: 'fail', preset: 'demo' }],
+    ['review_complete', { verdict: 'missing', preset: 'empty' }],
+    ['review_share', { kind: 'markdown' }], ['review_share', { kind: 'plan' }], ['review_share', { kind: 'link' }],
+  ]);
+}
 ok('packed cases carry golden numbers, translated claims and stageSite writes static OG pages', () => {
   const { casePage, stageSite, GALLERY_METRICS } = require('../scripts/stage-site.js');
   for (const slug of slugs) {
@@ -187,6 +239,7 @@ ok('packed cases carry golden numbers, translated claims and stageSite writes st
   assert.match(injected, /<link rel="canonical" href="https:\/\/drylay\.tech\/cases\/dollar-test\/">/);
   assert.equal(baseHtml.includes('mc.yandex.ru'), false, 'offline drylay.html has no Metrika loader');
   assert.equal(baseHtml.includes('114981788'), false, 'offline drylay.html has no Metrika counter ID');
+  assert.doesNotMatch(baseHtml, /reachGoal|ym-hide-content|review_(?:open|complete|share)/);
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'drylay-site-'));
   try {
     const staged = stageSite(root, out);
@@ -199,6 +252,11 @@ ok('packed cases carry golden numbers, translated claims and stageSite writes st
       assert.ok(doc.includes("location.hostname !== 'drylay.tech'"), `${label} guards Metrika by drylay.tech hostname`);
       assert.ok(doc.includes('location.origin + location.pathname + location.search'), `${label} strips #s= hash from Metrika url`);
       assert.ok(doc.includes('reachGoal'), `${label} wires anonymous Metrika goals`);
+    }
+    for (const doc of [indexHtml, html]) {
+      checkReviewGoals(doc, 'drylay.tech');
+      checkReviewGoals(doc, 'localhost');
+      assert.match(doc, /<dialog id="dlg-review"[^>]*class="ym-hide-content"/);
     }
     for (const slug of slugs) assert.ok(galleryHtml.includes(slug), `cases gallery lists ${slug}`);
     assert.ok(galleryHtml.includes('TPOT p50'), 'cases gallery renders TPOT p50 for inferencex-glm5-decode');

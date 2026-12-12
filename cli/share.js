@@ -15,6 +15,8 @@ class ShareError extends Error {
 }
 
 function checkGraph(graph) {
+  const b = graph.ab?.graphB;
+  if (b) graph = { nodes: graph.nodes.concat(b.nodes), edges: graph.edges.concat(b.edges), events: (graph.events || []).concat(b.events || []) };
   if (graph.nodes.length > LIMITS.nodes) throw new ShareError('nodes', LIMITS.nodes);
   if (graph.edges.length > LIMITS.edges) throw new ShareError('edges', LIMITS.edges);
   if ((graph.events ? graph.events.length : 0) > LIMITS.events) throw new ShareError('events', LIMITS.events);

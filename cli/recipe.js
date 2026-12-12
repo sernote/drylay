@@ -136,11 +136,12 @@ function makeRecipe(r) {
     inputs: r.inputs.map(input),
     seed: r.seed != null ? r.seed : null,
     seeds: r.seeds != null ? r.seeds : null,
-    variants: ids ? ids.map((id) => ({ id, scenario: r.scenarios && r.scenarios[id] ? ref(r.scenarios[id]) : null, overrides: of(r.overrides, id, []), events: of(r.events, id, []),
-      duration: r.windows[id].duration, warmup: r.windows[id].warmup })) : null,
+    variants: ids ? ids.map((id) => ({ id, scenario: r.scenarios && r.scenarios[id] ? ref(r.scenarios[id]) : null, overrides: of(r.overrides, id, []),
+      ...(r.derive?.[id] ? { derive: r.derive[id] } : {}), events: of(r.events, id, []), duration: r.windows[id].duration, warmup: r.windows[id].warmup })) : null,
     conditions: r.conditions || null,
     metrics: r.metrics || null,
     basis: r.basis != null ? r.basis : null,
+    ...(r.schedule ? { schedule: r.schedule } : {}),
     ...(r.budget ? { budget: r.budget } : {}),
   };
 }

@@ -209,6 +209,35 @@ const roleLabels = (page) => page.evaluate(() => {
 
 export const checks = [
   {
+    name: 'large overviews reserve motion for the inspected flow and restore it on zoom',
+    async run({ open }) {
+      const { graph } = require('../scale.js');
+      const { page } = await open({ viewport: { width: 1280, height: 800 } });
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      const motion = () => page.locator('.edge.live .flow').evaluateAll((lines) =>
+        lines.filter((line) => getComputedStyle(line).animationName !== 'none').length);
+      async function load(size) {
+        await importJSON(page, graph(size));
+        await page.locator('[data-z="fit"]').click();
+        await page.locator('#run').click();
+        await page.waitForFunction(() => document.querySelectorAll('.edge.live').length >= 2);
+        await page.locator('#run').click();
+      }
+      await load(48);
+      assert.equal(await motion(), 0);
+      assert.ok(await page.locator('.edge.live .lbl').first().textContent(), 'rates remain on the overview');
+      await page.evaluate(() => window.__drylay.select({ kind: 'edge', id: document.querySelector('.edge.live').dataset.id }));
+      assert.equal(await motion(), 1, 'only the selected edge has an animation');
+      for (let i = 0; i < 5; i++) await page.locator('[data-z="in"]').click();
+      assert.ok(await motion() >= 2, 'the detail view keeps every live path');
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      assert.equal(await motion(), 0);
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await load(24);
+      assert.ok(await motion() >= 2, 'a smaller board still shows motion at overview zoom');
+    },
+  },
+  {
     name: 'primary / standby demo: exact requests per cache router at 60, 120 and 180 s, roles on the calls, distinct roles and a stale role kept',
     async run({ open }) {
       const { page } = await open();
@@ -463,6 +492,14 @@ export const checks = [
       assert.equal(await page.locator('#insp [data-name]').inputValue(), await page.evaluate((id) => window.__drylay.G.nodes.find((n) => n.id === id).name, focused));
       await page.keyboard.press(' ');
       assert.deepEqual(await runState(page), { text: 'Pause', pressed: 'true' });
+      await page.keyboard.down('Space');
+      await page.keyboard.down('Space');
+      await page.keyboard.up('Space');
+      assert.deepEqual(await runState(page), { text: 'Run', pressed: 'false' }, 'holding Space toggles only once');
+      await page.locator('.kpi.errs').press('Space');
+      assert.deepEqual(await runState(page), { text: 'Run', pressed: 'false' }, 'the error button handles its own Space');
+      await page.locator('#run').press('Space');
+      assert.deepEqual(await runState(page), { text: 'Pause', pressed: 'true' }, 'native Space on Run toggles only once');
       await page.locator('#insp [data-name]').press(' ');
       assert.deepEqual(await runState(page), { text: 'Pause', pressed: 'true' }, 'a space typed into a field is text');
       await page.evaluate(() => document.activeElement.blur());
@@ -477,6 +514,13 @@ export const checks = [
       assert.equal(await page.locator(`#nodes .node.sel`).getAttribute('data-id'), copy, 'the copy is selected');
       await page.keyboard.press('Delete');
       assert.equal(await page.evaluate(() => window.__drylay.G.nodes.length), count, 'Delete removes it');
+      const readings = await page.locator('#nodes .node').evaluateAll((cards) =>
+        cards.map((el) => {
+          const status = el.querySelector(el.closest('.overview') ? '.brief' : '.stx');
+          return [status.textContent, el.getAttribute('aria-description')];
+        }));
+      assert.ok(readings.length && readings.every(([text, description]) => text && description),
+        'deleting a card while paused immediately restores visible and spoken readings on every remaining card');
       assert.equal(await page.evaluate((id) => window.__drylay.G.edges.some((e) => e.from === id || e.to === id), copy), false, 'with its calls');
       await node(page, focused).click();
       await page.keyboard.press('Escape');
@@ -510,10 +554,12 @@ export const checks = [
       await page.evaluate(() => window.__drylay.select({ kind: 'stand' }));
       assert.equal(await page.locator('#insp [data-ab="save"]').isDisabled(), false);
       await page.locator('#insp [data-ab="save"]').click();
-      assert.deepEqual(await page.locator('#st-ab-btn button').allTextContents(), ['Run for the same duration', 'Clear baseline']);
+      assert.match(await page.locator('.review-entry').innerText(), /saved run/);
+      assert.deepEqual(await page.locator('#st-ab-btn button').allTextContents(), ['Run for the same duration', 'Test under load', 'Forget run']);
       assert.equal(await page.locator('#st-ab table.ab tbody tr').count(), 9);
       await page.locator('#insp [data-ab="drop"]').click();
-      assert.deepEqual(await page.locator('#st-ab-btn button').allTextContents(), ['Save baseline']);
+      assert.doesNotMatch(await page.locator('.review-entry').innerText(), /saved run/);
+      assert.deepEqual(await page.locator('#st-ab-btn button').allTextContents(), ['Save this run']);
     },
   },
   ...[['h', { width: 1280, height: 800 }], ['v', { width: 390, height: 844 }]].map(([dir, viewport]) => ({
@@ -595,7 +641,7 @@ export const checks = [
       const save = page.locator('#insp [data-ab="save"]');
       assert.equal(await save.isDisabled(), true, 'refused while the job is busy');
       await page.evaluate(() => { const b = document.querySelector('#insp [data-ab="save"]'); b.disabled = false; b.click(); });
-      assert.deepEqual(await page.locator('#st-ab-btn button').allTextContents(), ['Save baseline'], 'a forced click saves nothing');
+      assert.deepEqual(await page.locator('#st-ab-btn button').allTextContents(), ['Save this run'], 'a forced click saves nothing');
       await page.evaluate(() => { window.__hold = false; });
       await page.locator(TEN_MINUTES).click();
       await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
@@ -605,7 +651,7 @@ export const checks = [
     },
   },
   {
-    name: 'Save baseline is disabled from the first chunk of a fast-forward, after live results or a finished one, until it is cancelled or finishes',
+    name: 'Save this run is disabled from the first chunk of a fast-forward, after live results or a finished one, until it is cancelled or finishes',
     async run({ open }) {
       const { page } = await open({ init: HOLD });
       const enabled = () => page.locator('#insp [data-ab="save"]:enabled').count();
@@ -679,6 +725,12 @@ export const checks = [
       await page.locator('#insp [data-ab="save"]').click();
       const base = () => page.evaluate(() => [...document.querySelectorAll('#st-ab tbody tr')].map((tr) => tr.children[1].textContent).join('|'));
       const saved = await base();
+      const heading = page.getByRole('heading', { level: 1 });
+      const columns = page.locator('#st-ab').getByRole('columnheader');
+      const titles = async () => [await heading.textContent(), await columns.first().textContent(), await columns.last().getAttribute('aria-label')];
+      const en = ['Drylay simulation board', 'Metric', 'Change, %'];
+      assert.equal(await heading.count(), 1);
+      assert.deepEqual(await titles(), en);
       await page.evaluate(() => { window.__held = []; window.__hold = true; });
       await page.locator(DAY_FAST).click();
       await page.evaluate(() => { window.__job = window.__drylay.sim; window.__jobT = window.__job.t; });
@@ -688,7 +740,9 @@ export const checks = [
       await page.evaluate(() => window.__held.shift()());
       assert.deepEqual(await page.evaluate(() => [window.__drylay.sim === window.__job, window.__job.t > window.__jobT]), [true, true], 'the job goes on');
       assert.match(await page.locator('#st-prog').textContent(), /^Считаю: /);
+      assert.deepEqual(await titles(), ['Стенд Drylay', 'Метрика', 'Изменение, %']);
       await page.locator('#language').click();
+      assert.deepEqual(await titles(), en);
       assert.equal(await base(), saved, 'the baseline column stays');
       // A finished run keeps its numbers through the language too.
       await page.evaluate(() => { window.__hold = false; });
@@ -703,6 +757,30 @@ export const checks = [
       assert.equal(await page.evaluate(() => window.__drylay.sim === window.__done), true);
       assert.equal(await page.locator('#st-ab').innerHTML(), ab, 'and so does the A/B table');
       assert.equal(await base(), saved);
+    },
+  },
+  {
+    name: 'a model edit before saving offers a clean repeat before comparing the saved diagram',
+    async run({ open }) {
+      const { page } = await open();
+      await importJSON(page, REPLAY);
+      await stand(page);
+      await page.locator(TEN_MINUTES).click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      await node(page, 'b').click();
+      await page.locator('#insp [data-chaos="down"]').click();
+      assert.equal(await page.evaluate(() => window.__drylay.sim.R('b').down), true);
+      await page.locator('#insp [data-k="costHour"]').fill('1');
+      await stand(page);
+      assert.equal(await page.locator('[data-ab="save"]:enabled').count(), 0);
+      assert.match(await page.locator('#st-ab').textContent(), /diagram changed.*manual faults/);
+      await page.locator('[data-ab="refresh"]').click();
+      await page.locator('[data-ab="save"]:enabled').click();
+      assert.equal(await page.locator('#st-ab-btn [data-review-open="baseline"]').count(), 1);
+      const events = await page.evaluate(() => window.__drylay.sim.script.map(({ m, id }) => [m, id]));
+      assert.deepEqual(events, [['kill', 'a'], ['restore', 'a']], 'the clean run retains the two scheduled events only');
+      assert.equal(await page.evaluate(() => window.__drylay.sim.R('b').down), false);
+      assert.ok(Math.abs(await page.evaluate(() => window.__drylay.sim.t) - 600) < 0.01);
     },
   },
   {
@@ -793,7 +871,7 @@ export const checks = [
       await node(page, 'b').click();
       await page.locator('#insp [data-chaos="down"]').click();
       await stand(page);
-      assert.match(await page.locator('#st-ab .note').textContent(), /A fault was injected after the baseline run/);
+      assert.match(await page.locator('#st-ab .note').textContent(), /A fault was injected after you saved the run/);
       await page.locator('#insp [data-ab="rerun"]').click();
       await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
       const got = await page.evaluate(() => window.__drylay.sim.script.map((a) => `${a.t.toFixed(2)} ${a.m} ${a.id}`));

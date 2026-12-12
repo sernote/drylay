@@ -3,6 +3,7 @@
  "question": "Three identical requests with a common prefix go round-robin to cold LLM replicas. How does the cached share of the prompt change when going from one replica to two?",
  "answer": "It halves: 160 of 300 input tokens come from cache with one replica, compared with 80 of 300 with two. Each replica has its own cache, so the second replica must warm up the same prefix.",
  "scenario": "scenario.json",
+ "reviewSlo": "hit>=50,okShare>=99",
  "run": {
   "duration": "18",
   "warmup": "0",

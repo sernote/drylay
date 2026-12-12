@@ -3,6 +3,7 @@
  "question": "An agent uses three nodes with session affinity. What happens if each node's prefix cache shrinks from 400,000 to 20,000 tokens?",
  "answer": "The pool can no longer keep up. Active agent contexts fill the 20,000-token KV cache pool, so utilization rises by half again while the pool admits fewer requests: cached prompt share drops steeply, output throughput collapses by more than half, and most requests time out.",
  "scenario": "scenario.json",
+ "reviewSlo": "okShare>=99.9",
  "run": {
   "duration": "600",
   "seeds": 5

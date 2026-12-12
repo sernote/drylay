@@ -101,6 +101,33 @@ function idleText(n) {
     default: return message('{0} workers, {1} ms', '{0} потоков, {1} мс', num(p.conc), num(p.ms));
   }
 }
+// At a small scale keep one useful reading. The normal zoom level and the inspector retain the detail.
+function briefText(n, r, t) {
+  const k = kindOf(n.type);
+  if (typeof n.trace === 'string') return tr('CLI replay', 'Запуск в CLI');
+  if (r.down) return tr('Down', 'Отключён');
+  if (r.asleep) return tr('Asleep', 'Спит');
+  if (r.loadingUntil > t) return tr('Loading', 'Загрузка');
+  if (r.slow) return tr('Slowed', 'Замедлен');
+  if (r.spikeUntil > t && !n.trace) return tr('3× spike', 'Всплеск ×3');
+  if (r.bust) return tr('Cache busted', 'Сброс кэша');
+  if (r.bloat) return tr('+20k tokens', '+20 тыс. ток.');
+  if (r.queued) return message('{0} queued', 'Очередь {0}', num(r.queued));
+  if (k === 'llm') return t ? num(r.active) + ' / ' + num(n.p.maxSeqs)
+    : message('{0} slots · {1}/h', '{0} {2} · {1}/ч', num(n.p.maxSeqs), usd(n.p.costHour), ruSlots(n.p.maxSeqs));
+  if (t) return rate(r.rateIn) + ' rps';
+  if (k === 'source') return n.trace ? tr('Trace', 'Трасса') : rate(n.p.rps) + ' rps' + (n.p.profile === 'day' ? tr(' peak', ' в пике') : '');
+  if (k === 'gateway' && n.p.limit > 0) return '≤ ' + rate(n.p.limit) + ' rps';
+  if (k === 'agent') return message('Steps · {0}', 'Шаги · {0}', num(n.p.steps));
+  if (k === 'api') return message('{0}/M in', '{0}/млн вх.', usd(n.p.priceIn));
+  if (k === 'router') return {
+    rr: tr('Round robin', 'По кругу'), least: tr('Least loaded', 'По загрузке'),
+    affinity: tr('Affinity', 'Привязка'), cascade: tr('Cascade', 'Каскад'), standby: tr('Standby', 'С резервом'),
+  }[n.p.strategy] || TYPES[n.type].label;
+  if (k === 'service') return num(n.p.ms) + tr(' ms', ' мс');
+  return TYPES[n.type].label;
+}
+
 // The status line of a card during the run, from the node's reading r at model time t.
 function liveText(n, r, t) {
   if (typeof n.trace === 'string') return traceFileStatus();
@@ -173,11 +200,12 @@ function createGraphView(ctx) {
     }
     const px = V() ? W / 2 : W, py = V() ? H : H / 2;
     const port = TERMINAL(n.type) ? '' : `<circle class="port-out" cx="${px}" cy="${py}" r="16"/><circle class="port-dot" cx="${px}" cy="${py}" r="5"/>`;
-    return `<rect class="halo" x="-5" y="-5" width="${W + 10}" height="${H + 10}" rx="9"/>
-    <rect class="body" width="${W}" height="${H}" rx="5"/>
+    return `<rect class="halo" x="-5" y="-5" width="${W + 10}" height="${H + 10}" rx="14"/>
+    <rect class="body" width="${W}" height="${H}" rx="10"/>
+    <rect class="tile" x="8" y="6" width="22" height="22" rx="6"/>
     <g class="ico" transform="translate(10,8)"><path d="${esc(TYPES[n.type].icon)}"/></g>
-    <text class="nm" x="35" y="22">${esc(displayName(n))}</text>
-    <text class="st stx" x="11" y="40"></text>${extra}${port}`;
+    <text class="nm" x="36" y="22">${esc(displayName(n))}</text>
+    <g aria-hidden="true"><text class="st brief" x="11" y="43"></text><text class="st stx" x="11" y="40"></text>${extra}</g>${port}`;
   }
   const nodeEl = (id) => gNodes.querySelector(`.node[data-id="${CSS.escape(id)}"]`);
   // The name line: the whole name, at a slightly smaller size if that makes it fit, then with glyphs drawn up to a
@@ -185,18 +213,21 @@ function createGraphView(ctx) {
   // stays whole in the card's hover title; the accessible label always holds it.
   function fitName(n) {
     const el = nodeEl(n.id), t = el && el.querySelector('.nm'); if (!t || !t.getComputedTextLength) return;
-    const room = W - 46, label = displayName(n);
-    let s = label, size = 14.5; t.textContent = s; t.style.fontSize = ''; t.removeAttribute('textLength'); t.removeAttribute('lengthAdjust');
-    while (size > 12.5 && t.getComputedTextLength() > room) { size -= 0.5; t.style.fontSize = size + 'px'; }
+    const room = W - 47, label = displayName(n);
+    const overview = world.classList.contains('overview');
+    let s = label, size = overview ? 22 : 15.5; t.textContent = s; t.style.fontSize = ''; t.removeAttribute('textLength'); t.removeAttribute('lengthAdjust');
+    while (size > (overview ? 18 : 12.5) && t.getComputedTextLength() > room) { size -= 0.5; t.style.fontSize = size + 'px'; }
     const full = t.getComputedTextLength();
     if (full > room && full * 0.75 <= room) { t.setAttribute('textLength', room); t.setAttribute('lengthAdjust', 'spacingAndGlyphs'); }
     else while (s.length > 3 && t.getComputedTextLength() > room) { s = s.slice(0, -1); t.textContent = s.trimEnd() + '…'; }
-    el.setAttribute('aria-label', TYPES[n.type].label + ' ' + label);
+    // Keep the button name stable, even on a live board. Its description holds the changing readings.
+    const type = TYPES[n.type].label, spoken = type === label ? label : type + ' ' + label;
+    t.setAttribute('aria-label', spoken);
     let tip = [...el.children].find((c) => c.tagName === 'title');
     if (s === label) tip?.remove();
     else {
       if (!tip) { tip = document.createElementNS('http://www.w3.org/2000/svg', 'title'); el.prepend(tip); }
-      tip.textContent = label;
+      tip.textContent = spoken;
     }
     fitCacheRow(el);
     fitStatus(el);
@@ -211,7 +242,7 @@ function createGraphView(ctx) {
     if (!t.textContent || !t.getComputedTextLength) return;
     const room = W - 22;
     t.style.fontSize = ''; t.removeAttribute('textLength'); t.removeAttribute('lengthAdjust');
-    let size = 12.5;
+    let size = 13;
     while (size > 11 && t.getComputedTextLength() > room) { size -= 0.5; t.style.fontSize = size + 'px'; }
     if (t.getComputedTextLength() > room) { t.setAttribute('textLength', room); t.setAttribute('lengthAdjust', 'spacingAndGlyphs'); }
   }
@@ -225,7 +256,7 @@ function createGraphView(ctx) {
   }
   function renderNodes() {
     const G = graph();
-    gNodes.innerHTML = G.nodes.map((n) => `<g class="node" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(TYPES[n.type].label + ' ' + displayName(n))}" transform="translate(${n.x},${n.y})">${nodeInner(n)}</g>`).join('');
+    gNodes.innerHTML = G.nodes.map((n) => `<g class="node" data-kind="${esc(kindOf(n.type))}" data-id="${esc(n.id)}" tabindex="0" role="button" transform="translate(${n.x},${n.y})">${nodeInner(n)}</g>`).join('');
     for (const n of G.nodes) { n._c = null; fitName(n); }
     markSel(); $('#empty').classList.toggle('show', !G.nodes.length);
   }
@@ -265,6 +296,7 @@ function createGraphView(ctx) {
   }
   function renderEdges() {
     const G = graph(), sim = session.sim, order = new Map(), roles = cascadeRoles();
+    world.classList.toggle('dense', G.edges.length >= 32);
     for (const n of G.nodes) {
       if (n.type === 'router') continue;
       const ks = sim.kids(n.id); if (ks.length > 1) ks.forEach((e, i) => order.set(e.id, i + 1));
@@ -291,7 +323,11 @@ function createGraphView(ctx) {
   function markSel() {
     const sel = ctx.selected();
     document.querySelectorAll('.node.sel,.edge.sel').forEach((el) => el.classList.remove('sel'));
+    for (const edge of gEdges.querySelectorAll('[data-neighbor]')) edge.removeAttribute('data-neighbor');
     if (!sel || sel.kind === 'stand') return;
+    if (sel.kind === 'node') for (const e of graph().edges) {
+      if (e.from === sel.id || e.to === sel.id) gEdges.querySelector(`.edge[data-id="${CSS.escape(e.id)}"]`)?.setAttribute('data-neighbor', '');
+    }
     const el = (sel.kind === 'node' ? gNodes : gEdges).querySelector(`[data-id="${CSS.escape(sel.id)}"]`);
     if (el) el.classList.add('sel');
   }
@@ -302,6 +338,13 @@ function createGraphView(ctx) {
     const t = `translate(${view.x},${view.y}) scale(${view.k})`;
     $('#grid-minor').setAttribute('patternTransform', t); $('#grid-major').setAttribute('patternTransform', t);
     $('#grid-minor-rect').style.display = view.k < 0.55 ? 'none' : '';
+    // Switch before a 13px status would shrink below ten screen pixels on a laptop.
+    const overview = view.k < 0.78;
+    if (world.classList.contains('overview') !== overview) {
+      world.classList.toggle('overview', overview);
+      for (const n of graph().nodes) fitName(n);
+      renderLive(true, session.sim.t > 0);
+    }
   }
   function fit() {
     savedView = null;
@@ -327,7 +370,7 @@ function createGraphView(ctx) {
   // for restoreView, also across a switch to another node.
   function reveal(id) {
     const sel = ctx.selected(); if (!sel || sel.kind !== 'node' || sel.id !== id) return;
-    const n = nodeById(id); if (!n) return; const r = svg.getBoundingClientRect(), ih = $('#insp').getBoundingClientRect().height, vis = r.height - ih;
+    const n = nodeById(id); if (!n) return; const r = svg.getBoundingClientRect(), ih = ctx.narrow() ? $('#insp').getBoundingClientRect().height : 0, vis = r.height - ih;
     const top = n.y * view.k + view.y, bot = top + nodeH(n) * view.k, left = n.x * view.k + view.x, right = left + W * view.k;
     let dx = 0, dy = 0;
     if (top < 8 || bot > vis - 8) dy = (vis - (bot - top)) / 2 - top;
@@ -384,7 +427,8 @@ function createGraphView(ctx) {
       if (sel.kind === 'node') { g.nodes = g.nodes.filter((n) => n.id !== sel.id); g.edges = g.edges.filter((e) => e.from !== sel.id && e.to !== sel.id); }
       else g.edges = g.edges.filter((e) => e.id !== sel.id);
     });
-    ctx.forget(); renderNodes(); renderEdges(); ctx.renderInspector(); ctx.save();
+    // Paused runs have no next live frame to populate the rebuilt cards and calls.
+    ctx.forget(); renderNodes(); renderEdges(); ctx.renderInspector(); ctx.renderLive(true); ctx.save();
     // A deletion can take calls with it: the toast offers the way back as well as Ctrl+Z.
     const step = session.lastStep;
     const note = graph().basis !== was ? () => '. ' + LOWERED() : () => '';
@@ -499,17 +543,61 @@ function createGraphView(ctx) {
     if (b.dataset.z === 'fit') fit(); else zoomAt(r.left + r.width / 2, r.top + r.height / 2, b.dataset.z === 'in' ? 1.25 : 0.8);
   });
 
+  // One actionable observation from the same readings that light up the cards. Prefer
+  // outages, then the longest queue, then errors. Full utilization alone is not a fault.
+  const signal = $('#st-attention');
+  signal.addEventListener('click', () => {
+    const id = signal.dataset.node;
+    if (signal.hidden || !nodeById(id)) return;
+    ctx.select({ kind: 'node', id });
+    if (!ctx.narrow()) reveal(id);
+    nodeEl(id)?.focus({ preventScroll: true });
+  });
+  function renderSignal(item) {
+    if (!item) { if (!signal.hidden) signal.hidden = true; return; }
+    const { n, state, queued } = item;
+    if (signal.dataset.node !== n.id) signal.dataset.node = n.id;
+    if (signal.dataset.state !== state) signal.dataset.state = state;
+    setText(signal.querySelector('strong'), displayName(n));
+    const what = state === 'down' ? tr('Down', 'Отключён') :
+      state === 'queue' ? message('{0} queued', 'В очереди {0}', num(queued)) : tr('Errors', 'Ошибки');
+    setText(signal.querySelector('span'), what);
+    const title = message('Inspect {0}', 'Открыть узел «{0}»', displayName(n));
+    if (signal.title !== title) signal.title = title;
+    if (signal.hidden) signal.hidden = false;
+  }
+
   /* ---------- live state on cards and calls ---------- */
   function renderLive(force, started) {
     const G = graph(), t = session.sim.t, sel = ctx.selected();
+    let attention = null;
     for (const n of G.nodes) {
       const el = nodeEl(n.id); if (!el) continue; const r = session.reading(n.id), k = kindOf(n.type);
       const loading = r.loadingUntil > t && !r.asleep;
       const hot = !r.down && !loading && !r.asleep && ((k === 'llm' && (r.queued > 0 || r.active >= n.p.maxSeqs)) || (k === 'service' && r.queued > 0));
       const err = !r.down && r.rateIn > 0.2 && r.rateErr / r.rateIn > 0.05;
+      if (!sel && (r.down || err || (hot && r.queued))) {
+        const state = r.down ? 'down' : hot && r.queued ? 'queue' : 'err';
+        const priority = r.down ? 3 : state === 'queue' ? 2 : 1;
+        if (!attention || priority > attention.priority || (state === 'queue' && priority === attention.priority && r.queued > attention.queued)) {
+          attention = { n, state, priority, queued: r.queued };
+        }
+      }
       const cls = 'node' + (sel && sel.id === n.id ? ' sel' : '') + (r.down ? ' is-down' : '') + (r.asleep && !r.down ? ' is-asleep' : '') + (loading ? ' is-loading' : '') + (err ? ' is-err' : hot ? ' is-hot' : '') + (el.classList.contains('target') ? ' target' : '');
       if (el.getAttribute('class') !== cls) el.setAttribute('class', cls);
-      fitStatus(el, started || r.down || r.slow || r.bust || r.bloat ? liveText(n, r, t) : idleText(n));
+      const status = started || r.down || r.slow || r.bust || r.bloat || r.spikeUntil > t ? liveText(n, r, t) : idleText(n);
+      fitStatus(el, status);
+      let description = status;
+      if (world.classList.contains('overview')) {
+        const brief = el.querySelector('.brief'), text = briefText(n, r, t);
+        if (text !== brief.textContent) {
+          setText(brief, text);
+          brief.removeAttribute('textLength');
+          if (brief.getComputedTextLength() > W - 22) {
+            brief.setAttribute('textLength', W - 22); brief.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+          }
+        }
+      }
       if (k === 'llm') {
         const cells = el.querySelectorAll('.cell'), per = n.p.maxSeqs / cells.length;
         const dec = r.active - r.pre - r.bat, toCells = (v, room) => Math.min(room, v ? Math.max(1, Math.round(v / per)) : 0);
@@ -520,17 +608,19 @@ function createGraphView(ctx) {
         const top = Math.max(r.eSlot, r.ePre, kv || 0);
         const [mark, why] = boundText(!r.down && !r.asleep && top >= BOUND_AT ? bindOf(r.eSlot, r.ePre, kv, n.p.maxBatchedTokens > 0) : '');
         setText(el.querySelector('.bindtx'), mark); setText(el.querySelector('.bind > title'), why);
-        if (!why) el.removeAttribute('aria-description');
-        else if (el.getAttribute('aria-description') !== why) el.setAttribute('aria-description', why);
         const cap = n.p.cacheK * 1000;
         const track = +el.querySelector('.cachebg').getAttribute('width');
         el.querySelector('.cachebar').setAttribute('width', cap > 0 ? Math.min(track, track * r.kvUsed / cap) : 0);
         setText(el.querySelector('.cachelbl'), cacheCaption(n));
-        setText(el.querySelector('.cachetx'), !r.down && !loading && !r.asleep && r.sPrompt > 1 ? tr('hit ', 'попад. ') + pct(r.sCached / r.sPrompt) : '');
+        const hits = !r.down && !loading && !r.asleep && r.sPrompt > 1 ? tr('hit ', 'попад. ') + pct(r.sCached / r.sPrompt) : '';
+        setText(el.querySelector('.cachetx'), hits);
+        description = [status, hits, why].filter(Boolean).join(' · ');
       } else if (k === 'service') {
         el.querySelector('.loadbar').setAttribute('width', Math.min(1, r.busy / Math.max(1, n.p.conc)) * (W - 22));
       }
+      if (el.getAttribute('aria-description') !== description) el.setAttribute('aria-description', description);
     }
+    renderSignal(attention);
     const roles = cascadeRoles();
     for (const e of G.edges) {
       const el = gEdges.querySelector(`.edge[data-id="${CSS.escape(e.id)}"]`); if (!el) continue; const er = session.edgeReading(e.id);

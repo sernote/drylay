@@ -1,6 +1,7 @@
 // Suite "guide": what the editor tells a new visitor. A first visit shows how to start at Run until the run starts, and
 // the keyboard shortcuts are listed in a dialog opened with ? or from the Scenario menu, in both languages.
 import assert from 'node:assert/strict';
+import { reloadTab } from './native-reload.mjs';
 
 const blur = (page) => page.evaluate(() => document.activeElement && document.activeElement.blur());
 // The page writes the keys of its platform: ⌘ on a Mac, Ctrl elsewhere.
@@ -9,6 +10,133 @@ const hint = (page) => page.evaluate(() => { const h = document.querySelector('#
 const nudged = (page) => page.evaluate(() => document.querySelector('#run').classList.contains('nudge'));
 
 export const checks = [
+  {
+    name: 'on a phone the overview keeps names legible, with the full status on zoom',
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 390, height: 844 }, hash: '?lang=ru' });
+      const node = page.locator('.node').filter({ hasText: 'LLM-1' }).first();
+      const name = node.locator('.nm');
+      const size = () => name.evaluate((el) => parseFloat(getComputedStyle(el).fontSize) * el.getScreenCTM().a);
+      assert.ok((await size()) >= 10, 'overview title reaches ten screen pixels');
+      assert.equal(await node.locator('.brief').isVisible(), true);
+      assert.match(await node.locator('.brief').textContent(), /32/);
+      assert.equal(await node.locator('.stx').isVisible(), false);
+      await page.mouse.move(180, 420);
+      await page.mouse.wheel(0, -420);
+      await node.locator('.stx').waitFor({ state: 'visible' });
+      assert.match(await node.locator('.stx').textContent(), /400k/);
+      assert.equal(await node.locator('.brief').isVisible(), false);
+    },
+  },
+  {
+    name: 'toolbar names match their labels and a live card keeps a stable name with a separate reading',
+    async run({ open }) {
+      const { page } = await open();
+      for (const lang of ['en', 'ru']) {
+        if (lang === 'ru') await page.locator('#language').click();
+        for (const id of ['language', 'review']) {
+          const button = page.locator('#' + id);
+          const label = (await button.textContent()).replace(/\s+/g, ' ').trim();
+          assert.ok((await button.getAttribute('aria-label')).includes(label), label);
+        }
+        const node = page.locator('#nodes .node[data-kind="llm"]').first();
+        const name = lang === 'en' ? 'LLM node LLM-1' : 'LLM-нода LLM-1';
+        const byName = page.getByRole('button', { name, exact: true });
+        assert.equal(await byName.count(), 1, name);
+        assert.match(await node.getAttribute('aria-description') || '', /400k/);
+        await page.locator('#run').click();
+        await page.waitForFunction(() => window.__drylay.sim.t > 0.3);
+        await page.locator('#run').click();
+        assert.equal(await byName.count(), 1, 'a new reading does not rename the node');
+        assert.match(await node.getAttribute('aria-description'), /rps/);
+        await page.locator('#reset').click();
+      }
+    },
+  },
+  {
+    name: 'the laptop overview keeps a readable name and a short status inside each node',
+    async run({ open }) {
+      for (const language of ['ru', 'en']) {
+        const { page } = await open({ viewport: { width: 1280, height: 800 }, hash: '?lang=' + language });
+        const cards = await page.locator('.node').evaluateAll((nodes) => nodes.map((n) => {
+          const name = n.querySelector('.nm'), reading = n.querySelector('.brief');
+          const box = n.querySelector('.body').getBoundingClientRect();
+          const size = (el) => parseFloat(getComputedStyle(el).fontSize) * el.getScreenCTM().a;
+          return {
+            name: name.textContent, title: size(name), value: size(reading),
+            inside: [name, reading].every((el) => {
+              const r = el.getBoundingClientRect();
+              return r.width > 0 && r.left > box.left && r.right < box.right && r.bottom < box.bottom;
+            }),
+          };
+        }));
+        assert.ok(cards.length > 1);
+        assert.equal(await page.locator('.node .slots:visible').count(), 0, 'slot grids need a closer zoom');
+        for (const c of cards) assert.ok(c.title >= 12 && c.value >= 11 && c.inside, JSON.stringify(c));
+        await page.locator('[data-z="in"]').click();
+        assert.equal(await page.locator('.stx').first().isVisible(), true);
+        assert.equal(await page.locator('.node .slots:visible').count(), 2);
+        await page.locator('[data-z="fit"]').click();
+        assert.equal(await page.locator('.brief').first().isVisible(), true);
+        assert.equal(await page.locator('.node .slots:visible').count(), 0);
+      }
+    },
+  },
+  {
+    name: 'the overview names a routing policy and keeps manual faults visible even when paused',
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 390, height: 844 }, hash: '?lang=ru' });
+      const node = (kind) => page.locator('.node[data-kind="' + kind + '"]').first();
+      const fault = async (kind, action, text, toggle = true) => {
+        const card = node(kind);
+        await card.click();
+        const control = page.locator('[data-chaos="' + action + '"]');
+        await control.click();
+        assert.match(await card.locator('.brief').textContent(), text);
+        if (toggle) await control.click();
+        await page.keyboard.press('Escape');
+      };
+      await fault('llm', 'slow', /замедлен/i);
+      await fault('source', 'bust', /кэш|кеш/i);
+      await fault('source', 'bloat', /20/);
+      await fault('source', 'spike', /×3|3×/, false);
+      assert.match(await node('router').locator('.brief').textContent(), /[а-яё]/i);
+    },
+  },
+  {
+    name: 'a live signal opens the affected node, highlights its calls and clears when it recovers',
+    async run({ open }) {
+      for (const width of [1280, 390]) {
+        const { page } = await open({ viewport: { width, height: 800 } });
+        const card = page.locator('.node').filter({ hasText: 'LLM-1' }).first();
+        const signal = page.locator('#st-attention');
+        await page.locator('#run').click();
+        await page.waitForFunction(() => window.__drylay.sim.t > 0.25);
+        await page.locator('#run').click();
+        assert.equal(await signal.isVisible(), false);
+        await card.click();
+        await page.locator('[data-chaos="down"]').click();
+        await page.keyboard.press('Escape');
+        assert.equal(await signal.isVisible(), true);
+        assert.match(await signal.textContent(), /LLM-1.*down/i);
+        // A failed node is still actionable. Fading its name with the icon made it illegible.
+        assert.equal(await card.locator('.nm').evaluate((el) => getComputedStyle(el).opacity), '1');
+        await signal.focus();
+        await page.keyboard.press('Enter');
+        assert.equal(await card.evaluate((g) => document.activeElement === g && g.classList.contains('sel')), true);
+        assert.ok(await page.locator('.edge[data-neighbor]').count() > 0);
+        assert.equal(await signal.isVisible(), false, 'the node inspector is now visible');
+        await page.locator('[data-chaos="down"]').click();
+        await page.keyboard.press('Escape');
+        assert.equal(await signal.isVisible(), false);
+        assert.equal(await page.locator('.edge[data-neighbor]').count(), 0);
+        if (width > 820) {
+          const totals = await page.evaluate(() => window.__drylay.sim.tot);
+          assert.deepEqual(await page.locator('#st-traffic dd').allTextContents(), [String(totals.arr), String(totals.ok), String(totals.fail)]);
+        }
+      }
+    },
+  },
   {
     name: 'the keyboard shortcuts are listed in a dialog opened with ? or from the Scenario menu, in both languages',
     async run({ open }) {
@@ -42,9 +170,9 @@ export const checks = [
       assert.deepEqual(await page.evaluate(() => ({ nodes: window.__drylay.G.nodes.length, t: window.__drylay.sim.t, pressed: document.querySelector('#run').getAttribute('aria-pressed') })),
         { nodes: 9, t: 0, pressed: 'false' }, 'opens paused at 0:00 with the 9-node starter platform diagram');
       assert.equal(await nudged(page), true, 'Run is highlighted while paused at 0:00');
-      assert.equal(await hint(page), 'Press Run (Space) for live traffic, or 10 minutes in Run summary for steady numbers. Select a node to try Take node down.');
+      assert.equal(await hint(page), 'Press Run to see live traffic. Select a node to change its settings or take it down.');
       await page.locator('#language').click();
-      assert.equal(await hint(page), 'Нажмите «Пуск» (пробел) для живого прогона или «10 минут» в стенде для устойчивых чисел. Выберите узел, чтобы нажать «Уронить узел».');
+      assert.equal(await hint(page), 'Нажмите «Пуск» и проследите за запросами. Выберите узел, чтобы настроить или отключить его.');
       await page.locator('#language').click();
       await blur(page);
       await page.keyboard.press(' ');
@@ -88,8 +216,7 @@ export const checks = [
       await shared.locator('.node[data-id="d"]').click();
       await shared.keyboard.press('Delete');
       await shared.waitForFunction(() => !location.hash && history.state && history.state.drylaySharedDraft);
-      await shared.reload();
-      await shared.waitForFunction(() => window.__drylay && !document.body.inert);
+      await reloadTab(shared);
       assert.equal(await shared.locator('.node').count(), 1, 'the edited shared copy reopens');
       assert.equal(await hint(shared), null, 'and the reloaded shared tab stays without the hint');
     },

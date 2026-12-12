@@ -7,6 +7,12 @@ const { DAY } = require('../sim.js');
 const { getMetric } = require('../metrics/catalog.js');
 const { tr, message, esc, fixed, num, rate, secs, percent, pct, metric, metricPct, usd, dot, clock, setText, setHTML } = require('./format.js');
 
+// The same columns describe a saved run, a shared comparison and a reference with only A.
+function comparisonHead(a, b) {
+  const change = b == null ? '' : `<th>${esc(b)}</th><th aria-label="${tr('Change, %', 'Изменение, %')}">Δ</th>`;
+  return `<thead><tr><th>${tr('Metric', 'Метрика')}</th><th>${esc(a)}</th>${change}</tr></thead>`;
+}
+
 function errorLabel(k) {
   switch (k) {
     case '429': return tr('gateway limit', 'лимит шлюза');
@@ -34,15 +40,19 @@ function createResults(ctx) {
     const cr = ctx.caseRun ? ctx.caseRun() : null;
     const caseAction = cr ? `<div class="row case-run"><button class="btn primary" data-fast="${cr.duration}">${esc(message('Run {0} · {1} s', 'Прогнать {0} · {1} с', cr.variant.toUpperCase(), num(cr.duration)))}</button><span class="note">${esc(message('1 run, seed {0}', 'Один прогон, seed {0}', cr.seed ?? 7))}</span></div>` : '';
     const fast600 = cr && cr.duration === 600 ? '' : `<button class="btn" data-fast="600">${tr('10 minutes', '10 минут')}</button>`;
-    $('#insp').innerHTML = `<h2>${tr('Run summary', 'Стенд')}<button class="x" data-act="close" aria-label="${tr('Close', 'Закрыть')}">×</button></h2>${ctx.caseCard()}${caseAction}${scope}
-    <h3>${tr('My run', 'Мой прогон')}</h3><dl class="kv" id="st-money"></dl><p class="note" id="st-perreq"></p><p class="note" id="st-even"></p>
+    $('#insp').innerHTML = `<h2>${tr('Run summary', 'Стенд')}<button class="x" data-act="close" aria-label="${tr('Close', 'Закрыть')}">×</button></h2>${ctx.caseCard()}${ctx.reviewCard()}${caseAction}${scope}
+    <h3>${tr('Fast-forward', 'Быстрый прогон')}</h3><div class="row fast-row">${fast600}<button class="btn" data-fast="${DAY}">${tr('One day in 48 simulated minutes', 'Сутки, сжатые в 48 минут')}</button></div>
+    <p class="note" id="st-prog"></p>
+    <h3 id="st-title"></h3><dl id="st-traffic"></dl><p id="st-outstanding" class="note"></p>
+    <dl class="kv" id="st-money"></dl>
+    <details class="cost-note"><summary>${tr('How costs are calculated', 'Как считаются расходы')}</summary>
+      <p class="note" id="st-perreq"></p><p class="note" id="st-even"></p>
+    </details>
     <h3>${tr('LLM capacity', 'Мощность LLM')}</h3><dl class="kv" id="st-cap"></dl><dl class="kv" id="st-tpot"></dl><p class="note" id="st-need"></p>
     <div class="fields"><label class="fld numf"><span>${tr('Target peak utilization, %', 'Порог закупки, % загрузки в пике')}</span><input type="number" inputmode="decimal" id="cfg-thr" min="10" max="100" value="${session.graph.cfg.thr}"></label></div>
     <div id="st-batch"></div>
     <div id="st-clients"></div>
-    <h3>${tr('Before and after', 'До и после')}</h3><div id="st-ab"></div><div class="row" id="st-ab-btn"></div>
-    <h3>${tr('Fast-forward', 'Быстрый прогон')}</h3><div class="row">${fast600}<button class="btn" data-fast="${DAY}">${tr('One day in 48 simulated minutes', 'Сутки, сжатые в 48 минут')}</button></div>
-    <p class="note" id="st-prog"></p>
+    <section id="st-before"><h3>${tr('Single-run comparison', 'Сравнение по одному прогону')}</h3><div id="st-ab"></div><div class="row" id="st-ab-btn"></div></section>
     <details class="how"><summary>${tr('Build a diagram', 'Как собрать стенд')}</summary><ol>
       <li>${tr('Select a node type to add it to the canvas.', 'Нажмите узел в списке, и он появится на холсте.')}</li>
       <li>${tr('Drag the dot on a node to another node to connect them. The arrow shows which node makes the call.', 'Потяните за точку на краю узла к другому узлу. Стрелка означает вызов.')}</li>
@@ -55,18 +65,36 @@ function createResults(ctx) {
     if (!$('#st-money')) return;
     const now = performance.now(); if (!force && now - standT < 700) return; standT = now;
     const sim = session.sim, G = session.graph, s = sim.summary(G.cfg.thr, true), started = sim.t > 0;
+    // Keep the reference available while measured values occupy the visible part of the
+    // inspector. A manual toggle takes precedence until the next run/reset boundary.
+    const reference = $('#insp .case-reference');
+    if (reference && reference.dataset.running !== String(started)) {
+      reference.open = !started;
+      reference.dataset.running = String(started);
+    }
     const scopeEl = $('#insp .basis-scope');
     if (scopeEl && (G.basis !== 'validated' || !G.basisNote)) scopeEl.remove();
     const kv = (rows) => rows.map((x) => `<dt>${x[0]}</dt><dd>${x[1]}</dd>`).join('');
-    const idle = `<div class="idle">${tr('Click Run or fast-forward to see results.', 'Нажмите «Пуск» или запустите быстрый прогон.')}</div>`;
+    const models = G.nodes.filter((n) => sim.kind(n.type) === 'llm');
+    setText($('#st-title'), started ? tr('My run', 'Мой прогон') : tr('On the canvas', 'На схеме'));
+    const traffic = started ? [
+      [tr('Arrivals', 'Входящие'), s.arr], [tr('Succeeded', 'Успешные'), s.ok], [tr('Failed', 'Ошибки'), s.fail],
+    ] : [
+      [tr('Clients', 'Клиенты'), G.nodes.filter((n) => sim.kind(n.type) === 'source').length],
+      [tr('LLM nodes', 'LLM-ноды'), models.length], [tr('Slots', 'Слоты'), models.reduce((total, n) => total + n.p.maxSeqs, 0)],
+    ];
+    setHTML($('#st-traffic'), traffic.map(([label, count]) => `<div><dt>${label}</dt><dd>${num(count)}</dd></div>`).join(''));
+    const pending = s.arr - s.ok - s.fail;
+    setText($('#st-outstanding'), started && pending > 0 ? message('Still in flight · {0}', 'Ещё в работе · {0}', num(pending)) : '');
+    $('#st-before').hidden = !started && !session.baseline && !session.fast.busy;
     const warming = started && session.running && s.T < 25 && s.ok < 20;
     const apiNodes = G.nodes.filter((n) => n.type === 'api');
     const apiCalls = apiNodes.reduce((a, n) => a + (session.reading(n.id)?.received || 0), 0);
     const apiCost = apiNodes.reduce((a, n) => a + (session.reading(n.id)?.cost || 0), 0);
-    setHTML($('#st-money'), !started ? idle : kv([
+    setHTML($('#st-money'), !started ? '' : kv([
       [tr('TTFT p50 / p95', 'TTFT p50 / p95'), secs(s.ttft50) + ' / ' + secs(s.ttft95) + tr(' s', ' с')],
       [tr('End-to-end p95', 'Полное время p95'), secs(s.e2e95) + tr(' s', ' с')],
-      [tr('Successful', 'Успешных'), metricPct('okShare', s.okShare)],
+      [tr('Success among finished', 'Успех среди завершённых'), metricPct('okShare', s.okShare)],
       [message('Spent in {0}', 'Потрачено за {0}', clock(s.T)), usd(s.cost)], [tr('Per hour', 'В час'), usd(s.perHour)], [tr('Per year at this load', 'В год при такой нагрузке'), warming ? '—' : usd(s.perYear)],
       [tr('Per successful request', 'За успешный запрос'), warming ? '—' : usd(s.perReq)], [tr('Per million output tokens', 'За млн токенов ответа'), warming ? '—' : usd(s.perMTok)],
       ...(apiNodes.length ? [[tr('External API calls', 'Вызовов внешнего API'), num(apiCalls)], [tr('External API spend', 'Расход на внешний API'), usd(apiCost)]] : []),
@@ -105,6 +133,7 @@ function createResults(ctx) {
       );
     }
     setHTML($('#st-even'), breakEven);
+    $('#insp .cost-note').hidden = !breakEven && !$('#st-perreq').textContent;
     let capacity = '';
     if (started) {
       capacity = s.util == null
@@ -165,10 +194,16 @@ function createResults(ctx) {
   function renderAB(s) {
     const base = session.baseline;
     let h, b;
-    if (!base) {
-      h = `<p class="note">${tr('Run the simulation and save the result as a baseline. Change the diagram and compare it on the same traffic.', 'Прогоните стенд и запомните итог как базу. Потом поменяйте схему и сравните на том же трафике.')}</p>`;
+    if (!base && session.runEdited && !session.fast.busy) {
+      h = `<p class="note">${tr(
+        'The diagram changed. Repeat the run before saving. Scheduled events will repeat, manual faults will not.',
+        'Схема изменилась. Перед сохранением повторите прогон. Учтём запланированные события, ручные сбои не повторятся.'
+      )}</p>`;
+      b = `<button class="btn" data-ab="refresh">${tr('Run for the same duration', 'Прогнать столько же')}</button>`;
+    } else if (!base) {
+      h = `<p class="note">${tr('Save this run to test a change on the same traffic.', 'Сохраните прогон, чтобы проверить изменение на том же трафике.')}</p>`;
       // A busy fast-forward is partial: it cannot become the baseline.
-      b = `<button class="btn" data-ab="save" ${session.sim.t > 0 && !session.fast.busy ? '' : 'disabled'}>${tr('Save baseline', 'Запомнить как базу')}</button>`;
+      b = `<button class="btn" data-ab="save" ${session.sim.t > 0 && !session.fast.busy ? '' : 'disabled'}>${tr('Save this run', 'Запомнить прогон')}</button>`;
     } else {
       const B = base.s, stale = session.baselineStale, same = !stale && Math.abs(s.T - B.T) <= Math.max(1, B.T * 0.02);
       // The better direction of each metric comes from the catalog.
@@ -181,15 +216,15 @@ function createResults(ctx) {
         }
         return `<tr><th>${label}</th><td>${show(a)}</td><td>${stale ? '—' : show(c)}</td><td class="${cls}">${d}</td></tr>`;
       };
-      h = `<table class="ab"><thead><tr><th></th><th>${tr('Baseline', 'База')}</th><th>${tr('Current', 'Сейчас')}</th><th>Δ</th></tr></thead><tbody>${
+      h = `<table class="ab">${comparisonHead(tr('Saved', 'Было'), tr('Current', 'Сейчас'))}<tbody>${
         row(tr('Requests', 'Запросов'), num, 'arr') + row(tr('Successful', 'Успешных'), percent, 'okShare') + row(tr('$ per successful request', '$ за успешный запрос'), usd, 'perReq') + row(tr('$ per hour', '$ в час'), usd, 'perHour')
         + row('TTFT p95', secs, 'ttft95') + row(tr('End-to-end p95', 'Ответ p95'), secs, 'e2e95') + row(tr('TPOT p95, ms/token', 'TPOT p95, мс на токен'), (v) => fixed(v, 2), 'tpot95') + row(tr('Utilization', 'Загрузка'), percent, 'util') + row(tr('Cached prompt share', 'Из кэша'), percent, 'hit')}</tbody></table>`;
       if (stale) {
         h += `<p class="note">${session.staleReason === 'fault'
-          ? tr('A fault was injected after the baseline run. Click “Run for the same duration” to replay it on the same traffic and compare.', 'После базового прогона добавлена поломка. Нажмите «Прогнать столько же»: прогон повторится с ней на том же трафике.')
+          ? tr('A fault was injected after you saved the run. Click “Run for the same duration” to replay it on the same traffic and compare.', 'После сохранения вы добавили сбой. Нажмите «Прогнать столько же», чтобы повторить прогон со сбоем на том же трафике.')
           : tr('The diagram changed since the last run. Click “Run for the same duration” to compare.', 'Схема изменилась после прогона. Нажмите «Прогнать столько же», чтобы сравнить честно.')}</p>`;
       } else if (!same) {
-        h += `<p class="note">${message('The baseline ran for {0} and this run lasted {1}. Click “Run for the same duration” to compare equal intervals.', 'База шла {0}, текущий прогон {1}. Чтобы сравнение было честным, нажмите «Прогнать столько же».', clock(B.T), clock(s.T))}</p>`;
+        h += `<p class="note">${message('The saved run lasted {0} and this one lasted {1}. Click “Run for the same duration” to compare equal intervals.', 'Сохранённый прогон длился {0}, текущий — {1}. Нажмите «Прогнать столько же», чтобы сравнить одинаковые интервалы.', clock(B.T), clock(s.T))}</p>`;
       } else {
         // Money is a forecast only when both sides stand on measured evidence; either side assumed makes it illustrative.
         const known = (b) => (b && BASIS[b] ? b : 'assumed');
@@ -225,7 +260,11 @@ function createResults(ctx) {
           Math.abs(s.arr - B.arr) > B.arr * 0.02 ? tr(' Request counts differ, so traffic volume accounts for part of the change.', ' Запросов пришло разное число, поэтому часть разницы даёт объём, а не схема.') : ''}</p>`;
       }
       const canShareAB = !!(base.graph && JSON.stringify(exportScenario(base.graph)) !== JSON.stringify(exportScenario(session.graph)));
-      b = `<button class="btn" data-ab="rerun">${tr('Run for the same duration', 'Прогнать столько же')}</button>${canShareAB ? `<button class="btn" data-ab="share">${tr('Share A/B', 'Поделиться A/B')}</button>` : ''}<button class="btn" data-ab="drop">${tr('Clear baseline', 'Забыть базу')}</button>`;
+      b = `<button class="btn" data-ab="rerun">${tr('Run for the same duration', 'Прогнать столько же')}</button>`;
+      if (base.graph && !ctx.embed)
+        b += `<button class="btn" data-review-open="baseline" aria-haspopup="dialog">${tr('Test under load', 'Проверить под нагрузкой')}</button>`;
+      if (canShareAB) b += `<button class="btn" data-ab="share">${tr('Share A/B', 'Поделиться A/B')}</button>`;
+      b += `<button class="btn" data-ab="drop">${tr('Forget run', 'Забыть прогон')}</button>`;
     }
     setHTML($('#st-ab'), h); setHTML($('#st-ab-btn'), b);
   }
@@ -248,7 +287,7 @@ function createResults(ctx) {
     chunks = 0;
     start();
   }
-  // A report of the job that owns the session: every chunk shows its progress and keeps Save baseline disabled, every
+  // A report of the job that owns the session: every chunk shows its progress and keeps Save this run disabled, every
   // sixth also its numbers. When it finishes or is cancelled, the run shown changes: the finished one or the run it
   // would have replaced, and the panel is drawn again for it.
   let chunks = 0;
@@ -277,8 +316,17 @@ function createResults(ctx) {
   insp.addEventListener('click', (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
     if (b.dataset.fast) return fastRun(() => session.startReplay(+b.dataset.fast));
-    if (b.dataset.ab === 'save') { if (session.saveBaseline()) ctx.onBaselineChange?.(); return renderStandLive(true); }
-    if (b.dataset.ab === 'drop') { session.dropBaseline(); ctx.onBaselineChange?.(); return renderStandLive(true); }
+    if (b.dataset.ab === 'save' || b.dataset.ab === 'drop') {
+      if (b.dataset.ab === 'save') {
+        if (!session.saveBaseline()) return renderStandLive(true);
+      } else session.dropBaseline();
+      ctx.onBaselineChange?.();
+      // A saved diagram changes which pair the shortcut at the top runs.
+      const entry = insp.querySelector('.review-entry');
+      if (entry) entry.outerHTML = ctx.reviewCard();
+      return renderStandLive(true);
+    }
+    if (b.dataset.ab === 'refresh' && !session.fast.busy) return fastRun(() => session.startReplay(session.sim.t));
     if (b.dataset.ab === 'rerun') return fastRun(() => session.rerun());
     if (b.dataset.ab === 'share') return ctx.onShareAB?.();
   });
@@ -343,4 +391,4 @@ function createResults(ctx) {
   return { renderStand, renderStandLive, renderFastProgress, replayChanged, renderLive, drawChart };
 }
 
-module.exports = { createResults };
+module.exports = { createResults, comparisonHead };

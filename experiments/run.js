@@ -3,7 +3,7 @@
 // fold across seeds out. The simulator computes every metric; the catalog says how a metric folds across seeds.
 const { Sim, STEP, DAY, kindOf } = require('../sim.js');
 const T = require('../types.js');
-const R = require('../replicas.js');
+const { windowMeter } = require('./window-meter.js');
 const { METRICS, summarizeMetric } = require('../metrics/catalog.js');
 const { InputError } = require('./variants.js');
 
@@ -49,18 +49,31 @@ function standbyCounts(sim, g) {
 // One seed in an explicit window. Events count from the start of measurement. The warmup steps the same simulator and
 // then resets only its meters; queues, caches, timers and random numbers carry on.
 function runOnce(g, o) {
+  // An infinite chunk never yields. Browser reviews can pause the identical run between chunks.
+  return runInChunks(g, o, Infinity).next().value;
+}
+
+function* runInChunks(g, o, chunk = 64) {
+  if (!(chunk >= 1)) throw new RangeError('Expected a positive step count');
   const sim = new Sim(g, o.seed);
   sim.plan = T.planOf(g, o.events).map((a) => ({ ...a, t: a.t + o.warmup }));
   const warm = Math.round(o.warmup / STEP), steps = Math.round(o.duration / STEP);
-  for (let i = 0; i < warm; i++) sim.step(STEP);
+  function* advance(count) {
+    for (let i = 0; i < count;) {
+      const end = Math.min(count, i + chunk);
+      while (i < end) { sim.step(STEP); i++; }
+      if (i < count) yield;
+    }
+  }
+  yield* advance(warm);
   if (warm) sim.resetStats();
   if (!o.replicas) {
-    for (let i = 0; i < steps; i++) sim.step(STEP);
+    yield* advance(steps);
     const standby = standbyCounts(sim, g);
     return { s: sim.summary(g.cfg.thr, true), nodes: sim.nodeReport(), ...(standby ? { standby } : {}) };
   }
   // Replica windows follow one another in the same run: nothing resets between them, the meter takes a snapshot after each.
-  const rep = o.replicas, meter = R.windowMeter(rep.ids, rep.intervalSeconds, (id) => sim.busySlotSeconds(id));
+  const rep = o.replicas, meter = windowMeter(rep.ids, rep.intervalSeconds, (id) => sim.busySlotSeconds(id));
   for (let w = 0; w < rep.windows.length; w++) { for (let i = 0; i < rep.intervalSteps; i++) sim.step(STEP); meter.snap(); }
   return { s: sim.summary(g.cfg.thr, true), nodes: sim.nodeReport(), replicas: meter.windows };
 }
@@ -135,4 +148,4 @@ const violations = (conditions, target) => conditions.filter((c) => !holds(c, me
   k: c.k, op: c.op, v: c.v, value: metricValue(target, c),
 }));
 
-module.exports = { KEYS, SOURCE_KEYS, parseDuration, plan, runOnce, standbyCounts, aggregate, runSeeds, resolveSlo, metricValue, violations };
+module.exports = { KEYS, SOURCE_KEYS, parseDuration, plan, runOnce, runInChunks, standbyCounts, aggregate, runSeeds, resolveSlo, metricValue, violations };

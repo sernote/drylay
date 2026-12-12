@@ -10,6 +10,10 @@ const vm = require('node:vm');
 const { bundle } = require('../build.js');
 
 const repo = path.join(__dirname, '..');
+test('the self-contained editor with bundled cases fits the 640 KiB release budget', () => {
+  const bytes = Buffer.byteLength(require('../build.js').generate(repo)['drylay.html']);
+  assert.ok(bytes <= 640 * 1024, `drylay.html: ${bytes} bytes, budget 655360 bytes`);
+});
 const temp = (t) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drylay-build-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
 // Files are relative to <dir>/root. A key starting with ../ lands next to the root, outside it.
 function tree(t, files) {

@@ -15,7 +15,9 @@ const { withSets } = require('../experiments/variants.js');
 const { getMetric } = require('../metrics/catalog.js');
 const { createGraphView, caseNodeLabel } = require('./graph-view.js');
 const { createInspector } = require('./inspector.js');
-const { createResults } = require('./results.js');
+const { createReview } = require('./review.js');
+const { sharedReview, sharedGraph } = require('./review-presets.js');
+const { createResults, comparisonHead } = require('./results.js');
 const edition = require('../edition.js');
 const { draftStore } = require('./storage.js');
 const { createCaseCatalog } = require('./cases.js');
@@ -24,6 +26,7 @@ const embedding = require('./embed.js');
 // The address's embedding options apply before the first render: the theme of the first frame and of the chart.
 const embedOpts = embedding.embedOptions(new URL(location.href).searchParams);
 const isEmbed = embedOpts.embed;
+const cli = 'npx ' + document.documentElement.dataset.npm;
 const THEME_KEY = 'drylay.theme';
 let themePref = 'system';
 function applyTheme(pref, { save = false } = {}) {
@@ -106,7 +109,7 @@ function persistDraft() {
         try {
           let orig;
           if (sharedAB.docB) {
-            orig = JSON.stringify(sharedAB.variant === 'b' ? sharedAB.docB : sharedAB.baseDoc);
+            orig = JSON.stringify(exportScenario(sharedGraph(sharedAB, sharedAB.variant, openDocument)));
           } else {
             const baseG = openDocument(JSON.parse(JSON.stringify(sharedAB.baseDoc)));
             const sets = sharedAB.variant === 'b' ? sharedAB.setA.concat(sharedAB.setB) : sharedAB.setA;
@@ -232,7 +235,11 @@ try {
       }
     }
     const rawAB = link && link.graph && link.graph.ab && typeof link.graph.ab === 'object' ? link.graph.ab : (!link ? history.state?.drylaySharedAB : null);
-    if (rawAB) {
+    if (link && rawAB && Object.hasOwn(rawAB, 'review')) {
+      sharedAB = sharedReview(link.graph);
+      g = sharedGraph(sharedAB, 'a', openDocument);
+      if (sharedAB.reviewIssue) startMessage = sharedAB.reviewIssue;
+    } else if (rawAB) {
       const setA = cleanSets(rawAB.setA), setB = cleanSets(rawAB.setB);
       let docB = null;
       const rawB = link ? rawAB.graphB : (rawAB.docB || rawAB.graphB);
@@ -250,6 +257,8 @@ try {
         if (setB.length || docB) {
           sharedAB = {
             baseDoc, setA, setB, ...(docB ? { docB } : {}),
+            ...(!link && rawAB.review ? { review: rawAB.review, docB: rawB } : {}),
+            ...(!link && rawAB.reviewIssue ? { reviewIssue: rawAB.reviewIssue, docB: rawB } : {}),
             summary: cleanSummary(rawAB.summary),
             variant: rawAB.variant === 'b' ? 'b' : 'a',
             edited: !!rawAB.edited,
@@ -339,10 +348,18 @@ const selected = () => sel;
 // node and an undo or redo that removes the selected node both leave this way.
 const forget = () => { sel = null; diagram.restoreView(); };
 const diagram = createGraphView({
-  session, selected, forget, select, save: () => save(true), toast, undoUntil, isCase: () => !!openCase,
+  session, selected, forget, select, narrow, save: () => save(true), toast, undoUntil, isCase: () => !!openCase,
   renderInspector: () => inspector.render(), renderLive,
 });
+const reviews = createReview({
+  session, cases, installRoot, toast, cli, open: openDocument, embed: isEmbed,
+  get caseInfo() { return openCase && { ...openCase, edited: !isOriginalCase(exportScenario(session.graph)) }; },
+  get pair() { return sharedAB; },
+  beforeOpen() { menu.open = false; casesMenu.open = false; if (saveT) persistDraft(); },
+  refresh() { if ($('#insp .review-entry')) inspector.render(); },
+});
 const results = createResults({
+  reviewCard: reviews.card, embed: isEmbed,
   session, setRunning, blocked: traceFilesBlock, renderLive, save, caseCard, toast,
   displayName: (name) => caseNodeLabel(name, !!openCase),
   caseSlug: () => (openCase ? openCase.slug : null),
@@ -431,8 +448,8 @@ function renderRunHint() {
   const show = runHint && idle;
   $('#run-hint').hidden = !show;
   $('#run').classList.toggle('nudge', idle);
-  if (show) format.setText($('#run-hint span'), tr('Press Run (Space) for live traffic, or 10 minutes in Run summary for steady numbers. Select a node to try Take node down.',
-    'Нажмите «Пуск» (пробел) для живого прогона или «10 минут» в стенде для устойчивых чисел. Выберите узел, чтобы нажать «Уронить узел».'));
+  if (show) format.setText($('#run-hint span'), tr('Press Run to see live traffic. Select a node to change its settings or take it down.',
+    'Нажмите «Пуск» и проследите за запросами. Выберите узел, чтобы настроить или отключить его.'));
 }
 $('#run-hint button').addEventListener('click', () => { runHint = false; renderRunHint(); });
 function renderLive(force) {
@@ -539,10 +556,8 @@ function renderABTable(a, b, { claimMetrics = [], labelA = 'A', labelB = 'B' } =
     }
     return `<tr><th>${esc(tr(m.en, m.ru))}</th><td>${esc(m.f(va, a))}</td><td>${esc(vb == null ? '—' : m.f(vb, b))}</td><td${cls ? ` class="${cls}"` : ''}>${esc(abDelta(va, vb))}</td></tr>`;
   }).join('');
-  const head = b
-    ? `<tr><th></th><th>${esc(labelA)}</th><th>${esc(labelB)}</th><th>Δ</th></tr>`
-    : `<tr><th></th><th>${esc(labelA)}</th></tr>`;
-  return `<table class="ab case-ab"><thead>${head}</thead><tbody>${rows}</tbody></table>`;
+  const head = comparisonHead(labelA, b ? labelB : null);
+  return `<table class="ab case-ab">${head}<tbody>${rows}</tbody></table>`;
 }
 // The open case (or shared A/B link) at the top of the run summary.
 function caseCard() {
@@ -561,6 +576,7 @@ function caseCard() {
     const runs = sm ? (sm.seeds === 1 ? tr('1 seed', 'сидов: 1') : message('{0} seeds', 'сидов: {0}', sm.seeds)) : '';
     return `<section class="case-card"><h3>${tr('Shared comparison: A vs B', 'Сравнение по ссылке: A и B')}</h3>
       <p class="variants">${aBtn}${bBtn}</p>
+      ${sharedAB.reviewIssue ? '<p class="note">' + esc(sharedAB.reviewIssue) + '</p>' : ''}
       ${sharedAB.edited ? `<p class="note">${tr('You changed this diagram. The buttons reopen the shared variants.', 'Вы изменили схему. Кнопки вернут исходные варианты из ссылки.')}</p>` : ''}
       ${table}
       ${sm ? `<p class="note">${message('Summary from sender’s link ({0}, {1}). Press Run to verify live.', 'Числа из ссылки отправителя ({0}, {1}). Нажмите «Пуск», чтобы проверить вживую.', span, runs)}</p>` : ''}</section>`;
@@ -575,15 +591,15 @@ function caseCard() {
   }).join('');
   const span = warmup ? message('{0} s after a {1} s warmup', '{0} с после прогрева {1} с', format.num(duration), format.num(warmup)) : message('{0} s', '{0} с', format.num(duration));
   const runs = seeds === 1 ? tr('1 seed', 'сидов: 1') : message('{0} seeds', 'сидов: {0}', seeds);
-  const cmd = `npx @ser_no/drylay${i18n.lang === 'ru' ? ' --lang ru' : ''} case run ${openCase.slug}`;
+  const cmd = `${cli}${i18n.lang === 'ru' ? ' --lang ru' : ''} case run ${openCase.slug}`;
   const table = c.golden ? renderABTable(c.golden.a, c.golden.b || null, { claimMetrics: (c.claims || []).map((q) => q.metric), labelA: 'A', labelB: 'B' }) : '';
   return `<section class="case-card"><h3>${esc(message('Case: {0}', 'Кейс: {0}', c.title))}</h3><p class="q">${esc(c.question)}</p>
     <p class="variants">${variants}</p>
     ${openCase.edited ? `<p class="note">${tr('You changed this case. The variant links open the original.', 'Вы изменили кейс. Ссылки на варианты открывают исходный.')}</p>` : ''}
+    <details class="case-reference" open><summary>${message('CLI reference ({0}, {1})', 'Эталон CLI ({0}, {1})', span, runs)}</summary>
     ${table}
     ${c.answer ? `<p class="note case-ans">${esc(c.answer)}</p>` : ''}
-    <p class="note">${message('CLI reference ({0}, {1}).', 'Эталон CLI ({0}, {1}).', span, runs)}</p>
-    <div class="cli-cmd"><code>${esc(cmd)}</code><button type="button" class="btn copy-cmd" data-copy-cmd="${esc(cmd)}">${tr('Copy', 'Скопировать')}</button></div></section>`;
+    <div class="cli-cmd"><code>${esc(cmd)}</code><button type="button" class="btn copy-cmd" data-copy-cmd="${esc(cmd)}">${tr('Copy', 'Скопировать')}</button></div></details></section>`;
 }
 
 /* ---------- управление ---------- */
@@ -650,14 +666,7 @@ $('#insp').addEventListener('click', (ev) => {
   if (abBtn && sharedAB) {
     try {
       const next = abBtn.dataset.sharedAb === 'b' ? 'b' : 'a';
-      let nextG;
-      if (sharedAB.docB) {
-        nextG = openDocument(JSON.parse(JSON.stringify(next === 'b' ? sharedAB.docB : sharedAB.baseDoc)));
-      } else {
-        const baseG = openDocument(JSON.parse(JSON.stringify(sharedAB.baseDoc)));
-        const sets = next === 'b' ? sharedAB.setA.concat(sharedAB.setB) : sharedAB.setA;
-        nextG = sets.length ? withSets(baseG, sets) : baseG;
-      }
+      const nextG = sharedGraph(sharedAB, next, openDocument);
       sharedAB = { ...sharedAB, variant: next, edited: false };
       setRunning(false);
       session.replaceGraph(nextG, { before: null, after: null });
@@ -831,23 +840,29 @@ document.addEventListener('keydown', (ev) => {
   const action = shortcutOf(ev);
   if (action === 'escape') { if (menu.open || casesMenu.open) { menu.open = false; casesMenu.open = false; } else if (diagram.linking) diagram.setLink(null); else if (sel) select(null); }
   else if (action === 'delete' && sel) { ev.preventDefault(); diagram.removeSel(); }
-  else if (action === 'run' && !ev.defaultPrevented && tag !== 'button' && tag !== 'summary' && tag !== 'a' && ev.target.getAttribute?.('role') !== 'button') { ev.preventDefault(); setRunning(!session.running); }
+  else if (action === 'run' && !ev.defaultPrevented) {
+    // Tab selects an SVG node. Space still controls the simulation there, but belongs to other controls.
+    if (ev.target.matches('button, summary, a, [role="button"]:not(#nodes .node)')) return;
+    ev.preventDefault();
+    if (!ev.repeat) setRunning(!session.running);
+  }
   else if (action === 'duplicate' && sel) { ev.preventDefault(); diagram.duplicate(); }
   else if (action === 'undo' || action === 'redo') { ev.preventDefault(); session.sealEdit(); (action === 'undo' ? undo : redo)(ev.repeat); }
   else if (action === 'help') { ev.preventDefault(); openKeys(); }
 });
 
 const languageButton = $('#language');
+const nextLanguage = () => i18n.lang === 'en' ? 'ru' : 'en';
 function labelLanguageButton() {
-  languageButton.lang = i18n.lang === 'en' ? 'ru' : 'en';
-  languageButton.textContent = languageButton.lang.toUpperCase();
-  languageButton.setAttribute('aria-label', languageButton.title);
+  // The spoken action uses the current locale. Keep the visible destination code in the name.
+  languageButton.textContent = nextLanguage().toUpperCase();
+  languageButton.setAttribute('aria-label', languageButton.textContent + ' · ' + languageButton.title);
 }
 labelLanguageButton();
 // The built-in templates, whose names follow the language while the diagram is the template exactly as the editor wrote it.
 const TEMPLATES = ['platform', 'gateway', 'rag', 'agent', 'day'];
 languageButton.addEventListener('click', () => {
-  const lang = languageButton.lang;
+  const lang = nextLanguage();
   // Each built-in template in both directions, in the language before the switch. A diagram renamed below is one of
   // them exactly, the open one or one the undo history keeps; a changed name, value or position keeps every name. A
   // diagram from a link keeps its names too.
@@ -1079,7 +1094,7 @@ renderCaseMenu(); renderHistoryButtons(); renderRunHint();
 diagram.renderNodes(); diagram.renderEdges(); inspector.render(); diagram.fit(); renderLive(true);
 // On a narrow screen the run summary is a drawer shown for a selection: a case link opens it with the case card. An
 // embedded page shows the diagram first: a tap on a node opens the drawer.
-if (openCase && narrow() && !isEmbed) select({ kind: 'stand' });
+if ((openCase || sharedAB?.review) && narrow() && !isEmbed) select({ kind: 'stand' });
 if (embedOpts.autorun) setRunning(true);
 // The host page of an embedded copy switches its theme: the colours, the chart and the links that carry the theme.
 window.addEventListener('message', (ev) => {

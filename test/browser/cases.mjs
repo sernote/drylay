@@ -351,11 +351,15 @@ export const checks = [
         const cv = document.querySelector('#cv').getBoundingClientRect();
         return [...document.querySelectorAll('#nodes .node')].map((g) => {
           const r = g.querySelector('.body').getBoundingClientRect();
-          return { id: g.dataset.id, shown: g.querySelector('.nm').textContent, top: r.top, bottom: r.bottom, left: r.left, right: r.right, inspTop: insp.top, cvTop: cv.top, cvLeft: cv.left, cvRight: cv.right };
+          const nm = g.querySelector('.nm');
+          return { id: g.dataset.id, shown: nm.textContent, label: nm.getAttribute('aria-label') || '', top: r.top, bottom: r.bottom, left: r.left, right: r.right, inspTop: insp.top, cvTop: cv.top, cvLeft: cv.left, cvRight: cv.right };
         });
       });
       assert.equal(nodesBox.length, 6);
-      assert.deepEqual(nodesBox.map((n) => n.shown), ['Продуктовые команды', 'LLM-шлюз', 'Роутер', 'LLM-1', 'LLM-2', 'LLM-3'], 'RU case shows Russian display names on canvas');
+      const wantRu = ['Продуктовые команды', 'LLM-шлюз', 'Роутер', 'LLM-1', 'LLM-2', 'LLM-3'];
+      for (let i = 0; i < wantRu.length; i++) {
+        assert.ok(nodesBox[i].label === wantRu[i] || nodesBox[i].label.endsWith(' ' + wantRu[i]), `RU case shows Russian display name on canvas: ${nodesBox[i].label} vs ${wantRu[i]}`);
+      }
       for (const n of nodesBox) {
         assert.ok(n.top >= n.cvTop - 0.5, `node ${n.shown} is below top edge of canvas: ${JSON.stringify(n)}`);
         assert.ok(n.bottom <= n.inspTop + 0.5, `node ${n.shown} does not overlap #insp: ${JSON.stringify(n)}`);
@@ -464,10 +468,30 @@ export const checks = [
       const { page } = await open({ hash: `?case=${slug}&lang=ru` });
       await page.evaluate(() => window.__drylay.select({ kind: 'stand' }));
       assert.equal(await page.locator('#insp .basis-scope').textContent(), ru);
+      const columns = page.locator('.case-ab').getByRole('columnheader');
+      assert.deepEqual(await columns.allTextContents(), ['Метрика', 'A']);
       assert.match(await page.locator('#k-basis').evaluate((b) => b.parentNode.title), new RegExp(ru.slice(0, 40).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
       await page.locator('#language').click();
       await page.evaluate(() => window.__drylay.select({ kind: 'stand' }));
       assert.equal(await page.locator('#insp .basis-scope').textContent(), note);
+      assert.deepEqual(await columns.allTextContents(), ['Metric', 'A']);
+    },
+  },
+  {
+    name: 'in the compact desktop inspector both reference and saved results keep the change column in view',
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 980, height: 800 }, hash: '?case=retry-storm&lang=en' });
+      const fits = (selector) => page.locator(selector).evaluate((t) => {
+        const r = t.getBoundingClientRect();
+        return r.width > 0 && r.right <= t.parentElement.getBoundingClientRect().right + 1;
+      });
+      assert.ok(await fits('.case-ab'), 'case reference');
+      await page.locator('.case-run [data-fast]').click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      await page.locator('#insp [data-ab="save"]').click();
+      assert.ok(await fits('#st-ab table'), 'saved run');
+      await page.locator('#language').click();
+      assert.ok(await fits('#st-ab table'), 'saved run in Russian');
     },
   },
   {
@@ -476,12 +500,17 @@ export const checks = [
       const { page } = await open({ hash: '?case=timestamp-in-prompt' });
       const table = page.locator('#insp .case-card table.case-ab');
       assert.equal(await table.isVisible(), true, '5-seed A/B table is visible at t=0:00');
+      const columns = table.getByRole('columnheader');
+      assert.deepEqual(await columns.allTextContents(), ['Metric', 'A', 'B', 'Δ']);
+      assert.equal(await columns.last().getAttribute('aria-label'), 'Change, %');
       assert.ok((await table.locator('tbody tr').count()) >= 4);
       assert.equal(await page.locator('#clock').textContent(), '0:00');
       assert.equal(await page.locator('#insp .case-card .case-ans').isVisible(), true);
       await page.locator('#language').click();
       assert.equal(await page.locator('#insp .case-card table.case-ab').isVisible(), true);
       assert.match(await page.locator('#insp .case-card table.case-ab').textContent(), /кэша|TTFT/);
+      assert.deepEqual(await columns.allTextContents(), ['Метрика', 'A', 'B', 'Δ']);
+      assert.equal(await columns.last().getAttribute('aria-label'), 'Изменение, %');
     },
   },
   {

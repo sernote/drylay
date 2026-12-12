@@ -59,7 +59,7 @@ test('schema --json answers briefly with the contract version, the build and eve
   assert.equal(top.buildId, edition.buildId);
   assert.match(top.buildId, /^[0-9a-f]{64}$/);
   const ids = top.operations.map((o) => o.id);
-  assert.deepEqual(ids, ['run', 'compare', 'sweep', 'capacity', 'calibrate', 'backtest', 'share', 'schema', 'init', 'check', 'help', 'case.list', 'case.run', 'case.record', 'case.check', 'case.new', 'skill.install']);
+  assert.deepEqual(ids, ['run', 'compare', 'sweep', 'capacity', 'review', 'calibrate', 'backtest', 'share', 'schema', 'init', 'check', 'help', 'case.list', 'case.run', 'case.record', 'case.check', 'case.new', 'skill.install']);
   const capacity = top.operations.find((o) => o.id === 'capacity');
   assert.equal(capacity.topic, 'command.capacity');
   assert.equal(typeof capacity.summary, 'string');
@@ -71,6 +71,32 @@ test('schema --json answers briefly with the contract version, the build and eve
   // Brief: no parameter or flag lists on the first answer, details come by topic.
   assert.equal(/"fields"|"flags"/.test(r.stdout), false);
   assert.ok(Buffer.byteLength(r.stdout) < 6000, `the first answer stays brief: ${Buffer.byteLength(r.stdout)} bytes`);
+});
+
+test('an installed agent discovers the review contract and replays its example without checking out the repo', () => {
+  const c = topic('command.review');
+  assert.deepEqual(c.agent.exitCodes, { pass: 0, fail: 1, error: 2, missing: 3 });
+  assert.ok(c.agent.inputs.some((set) => set.includes('--demo')));
+  const plan = json(ask(official.bin, ['review', '--demo', '--export-plan']));
+  for (const contract of [c, topic('command.review', 'ru')]) {
+    assert.deepEqual(contract.agent.demo, { slug: 'gpu-burst-to-api', loads: plan.run.loads, stress: plan.run.stress });
+    assert.match(contract.flags.find((f) => f.flag === '--demo').description, /\$25.*1[.,]5×/);
+  }
+  assert.ok(c.agent.inputs.some((set) => set.includes('--add-replica')));
+  assert.ok(c.flags.some((f) => f.flag === '--add-replica'));
+  assert.equal(c.agent.replay.derive['--add-replica'], 'add-replica');
+  assert.equal(c.agent.replay.from, 'error.replay');
+  assert.equal(c.agent.optionalResult.link, '--link');
+  assert.deepEqual(c.agent.points.passed, ['a', 'b']);
+  const args = ['review', '--demo', '--seed', '10', '--seeds', '1', '--loads', '1.5', '--format', 'agent-v1'];
+  const result = ask(official.bin, args);
+  assert.equal(result.status, 1, result.stderr);
+  const answer = JSON.parse(result.stdout);
+  assert.equal(answer.status, 'failed');
+  assert.deepEqual(answer.recipe.argv, args);
+  assert.equal(answer.error.replay.seed, 10);
+  assert.deepEqual(Object.keys(answer.result).sort(), [...c.agent.result].sort());
+  assert.equal(answer.result.points[0].checks[1].worst.toFixed(2), '46.75');
 });
 
 test('command.capacity describes its inputs, defaults, units, conditions, formats and writes', () => {
@@ -111,7 +137,7 @@ test('writes are discoverable: case record and case new always write, --apply, -
   assert.deepEqual(ops.backtest.writeFlags, ['--mark', '-o']);
   for (const id of ['sweep', 'schema']) assert.deepEqual([ops[id].writes, ops[id].writeFlags], ['on-flag', ['-o']], id);
   // The commands that answer with --format agent-v1 also write the report it names with --report-file.
-  for (const id of ['run', 'compare', 'check', 'case.run', 'capacity']) assert.deepEqual([ops[id].writes, ops[id].writeFlags], ['on-flag', ['-o', '--report-file']], id);
+  for (const id of ['run', 'compare', 'check', 'case.run', 'capacity', 'review']) assert.deepEqual([ops[id].writes, ops[id].writeFlags], ['on-flag', ['-o', '--report-file']], id);
   assert.ok(topic('command.case.record').writes.some((w) => w.always === true));
   assert.ok(topic('command.backtest').writes.some((w) => w.flag === '--mark'));
 });
@@ -188,7 +214,7 @@ test('the catalog is immutable: a caller changing one answer does not change the
 // commands with --json now names schema, and schema lists its two new flags.
 test('the legacy interface keeps its text, except where schema now takes --json and --topic', () => {
   const r = (lang, ...args) => { const x = ask(official.bin, args, lang); return [x.status, x.stderr]; };
-  const json = 'run, compare, sweep, capacity, calibrate, backtest, schema, case list, case run, case record, case check';
+  const json = 'run, compare, sweep, capacity, review, calibrate, backtest, schema, case list, case run, case record, case check';
   assert.deepEqual(r('en', 'help', '--json'), [2, `Error: Flag --json does not apply to help. Supported commands: ${json}\n`]);
   assert.deepEqual(r('en', 'check', 'x.json', '--json'), [2, `Error: Flag --json does not apply to check. Supported commands: ${json}\n`]);
   assert.deepEqual(r('ru', 'help', '--json'), [2, `Ошибка: Флаг --json не действует в команде help. Он есть у: ${json}\n`]);
@@ -198,7 +224,7 @@ test('the legacy interface keeps its text, except where schema now takes --json 
   assert.deepEqual(r('ru', 'run', 'x', '--topic', 'a'), [2, 'Ошибка: Флаг --topic не действует в команде run. Он есть у: schema\n']);
   // Unchanged: the flags of other commands, inapplicable flags and the --topic of schema without --json.
   assert.deepEqual(r('en', 'run', 'x', '--bogus'), [2, 'Error: Unknown flag --bogus. Flags for run: --duration, --warmup, --seed, --seeds, --set, --event, --json, -o.\n']);
-  assert.deepEqual(r('en', 'run', 'x', '--slo', 'a'), [2, 'Error: Flag --slo does not apply to run. Supported commands: compare, sweep, capacity\n']);
+  assert.deepEqual(r('en', 'run', 'x', '--slo', 'a'), [2, 'Error: Flag --slo does not apply to run. Supported commands: compare, sweep, capacity, review\n']);
   // The installed command names itself where the checkout says node cli.js.
   assert.deepEqual(r('en', 'schema', '--topic', 'node.llm'), [2, 'Error: --topic needs --json, e.g. drylay schema --json --topic node.llm\n']);
   assert.deepEqual(r('ru', 'schema', '--topic', 'node.llm'), [2, 'Ошибка: --topic работает только с --json, например drylay schema --json --topic node.llm\n']);
@@ -275,7 +301,7 @@ test('every command and flag the help text names is in the catalog, and the cata
 test('the help names --format agent-v1, --report-file and --node-range in both languages', () => {
   const ops = Object.fromEntries(JSON.parse(schema().stdout).operations.map((o) => [o.id, o]));
   const agentCommands = Object.values(ops).filter((o) => o.formats.includes('agent-v1')).map((o) => o.id.replace('.', ' '));
-  assert.deepEqual(agentCommands, ['run', 'compare', 'capacity', 'check', 'case run']);
+  assert.deepEqual(agentCommands, ['run', 'compare', 'capacity', 'review', 'check', 'case run']);
   for (const lang of ['en', 'ru']) {
     const help = ask(official.bin, ['help'], lang).stdout;
     const format = /\n {2}--format agent-v1 {3,}(\S.*)\n/.exec(help);
@@ -336,11 +362,14 @@ test('every drylay command of the English and Russian READMEs runs on the instal
     const cwd = temp('drylay-readme-'), seen = new Set();
     for (const args of commands) {
       const r = spawnSync(official.bin, args, { cwd, encoding: 'utf8', env: { ...process.env, DRYLAY_LANG: lang } });
-      assert.equal(r.status, 0, `${file}: drylay ${args.join(' ')}\n${r.stderr}`);
-      const [name] = args[0] === '--lang' ? args.slice(2) : args;
+      const command = args[0] === '--lang' ? args.slice(2) : args;
+      const demo = command.join(' ') === 'review --demo';
+      assert.equal(r.status, demo ? 1 : 0, `${file}: drylay ${args.join(' ')}\n${r.stderr}`);
+      if (demo) assert.match(r.stdout, /1[.,]5× .*seed 10 .*46[.,]75/);
+      const [name] = command;
       seen.add(name);
     }
-    for (const name of ['case', 'schema', 'init', 'capacity']) assert.ok(seen.has(name), `${file} shows ${name}`);
+    for (const name of ['case', 'schema', 'init', 'capacity', 'review']) assert.ok(seen.has(name), `${file} shows ${name}`);
     assert.ok(commands.some((args) => args.includes('timestamp-in-prompt') && args.length <= 5), `${file} runs the bundled case by its short name`);
   }
 });

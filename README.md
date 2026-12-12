@@ -42,6 +42,19 @@ npx @ser_no/drylay case run timestamp-in-prompt
 
 With a stable prefix, three rented replicas serve 69.8% of prompt tokens from cache. Put a fresh timestamp first and the cache drops to 0%. Across the same five seeds, p95 time to first token rises from **0.28 s to 2.57 s**. Both variants cost $15/hour, but peak load jumps past the 75% sizing target to 97.4%, requiring at least a fourth replica. The case uses assumed node speeds and prices. [Scenario and results](cases/timestamp-in-prompt) · [Open in the simulator](https://drylay.tech/?case=timestamp-in-prompt)
 
+## Will $25 an hour cover 50% more traffic?
+
+When the GPU fills up, you can wait or send new requests straight to an external API. At today’s load, the second option cuts mean p95 time to first token **from 2.58 s to 0.45 s** across five runs. The closest of those five runs comes within $0.68/h of the limit. With 50% more traffic, **all five runs go over budget**.
+
+On the [board](https://drylay.tech/), choose **A/B under load → GPU → API demo**. In the terminal, the first command checks today’s load (5/5, exit 0). The second also requires 1.5× (0/5, exit 1) and shows how the design behaves at 2×.
+
+```sh
+npx @ser_no/drylay review --demo --loads 1
+npx @ser_no/drylay review --demo
+```
+
+Use **Copy Markdown** for a PR and **Save plan** to keep both diagrams and the test settings. [Try your own change and run it in CI](docs/REVIEW.md).
+
 ## Give your agent the skill
 
 Run this once in the project where you use Claude Code, Codex or Cursor (works on Node.js 18+ without a separate installer and writes `.claude/skills/drylay/SKILL.md` and `.agents/skills/drylay/SKILL.md`):
@@ -50,9 +63,9 @@ Run this once in the project where you use Claude Code, Codex or Cursor (works o
 npx @ser_no/drylay skill install
 ```
 
-Ask your agent: *“What happens to p95 latency if we drop the timestamp from the prompt prefix and switch the router to `affinity`? And how many replicas do we need at twice the traffic?”*
+> “Edit a copy of `platform.json` to send requests to the external API as soon as all GPU slots fill. At 1× and 1.5×, can we stay within $25/h and one second p95 time to first token with at least 99% success? Link the comparison.”
 
-The agent edits the platform JSON, runs the dry test in the CLI and brings back before/after numbers plus a clickable A/B browser link (`share --set-b`) before you touch prod. CLI catalog: `npx @ser_no/drylay schema --json`. [Read the skill](.claude/skills/drylay/SKILL.md)
+The agent edits the JSON and runs `review` with `--format agent-v1 --link`. Its PR comment identifies the load that broke the budget and links to both diagrams. A teammate can open the board and rerun the same plan. [Read the skill](.claude/skills/drylay/SKILL.md) or inspect the contract with `npx @ser_no/drylay schema --json --topic command.review`.
 
 ## Test a change on your platform
 

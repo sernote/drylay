@@ -10,7 +10,7 @@ if (hasLanguageOption) {
     const text = process.env.DRYLAY_LANG === 'ru' ? `Для ${LANGUAGE} укажите en или ru.` : `Expected en or ru after ${LANGUAGE}.`;
     console.error(text);
     const agentFormat = require('./cli/agent-format.js'), rest = process.argv.slice(4);
-    if (agentFormat.requested(rest)) require('fs').writeSync(1, JSON.stringify(agentFormat.formatError(rest[0] === undefined || rest[0].startsWith('-') ? null : rest[0], { code: 'invalid_language', field: LANGUAGE }, text), null, 1) + '\n');
+    if (agentFormat.requested(rest)) require('fs').writeSync(1, JSON.stringify(agentFormat.formatError(rest[0] === undefined || rest[0].startsWith('-') ? null : rest[0], { code: 'invalid_language', field: LANGUAGE }, text), null, rest[0] === 'review' ? 0 : 1) + '\n');
     process.exit(2);
   }
   process.env.DRYLAY_LANG = lang;
@@ -38,7 +38,7 @@ const { OPERATIONS, GLOBAL } = require('./cli/operations.js');
 const { describe, near } = require('./cli/schema.js');
 const agentFormat = require('./cli/agent-format.js');
 const { makeRecipe } = require('./cli/recipe.js');
-const { renderHelp } = require('./cli/help.js');
+const { renderHelp, renderReviewHelp } = require('./cli/help.js');
 const { fixed, pair, change, short } = require('./cli/format.js');
 const { documentName } = require('./cli/program.js');
 const shareLink = require('./cli/share.js');
@@ -70,6 +70,7 @@ function parseArgs(argv, cmd, extra = []) {
     if (!isFlag(a)) { pos.push(a); where.push(i); continue; }
     const k = ALIAS.has(a) ? ALIAS.get(a) : a.slice(2);
     if (!(ALIAS.has(a) || (a.startsWith('--') && (KNOWN.has(k) || ANY.includes(k) || extra.includes(k))))) die(msg("Unknown flag {0}.", a) + (FLAGS[cmd] ? msg(" Flags for {0}: {1}.", cmd, flagList(FLAGS[cmd])) : msg(" See node cli.js help for all flags.")), { code: 'unknown_flag', field: a });
+    if (cmd === 'review' && seen.includes(k) && !MULTI.has(k)) die(msg("Use --{0} only once.", k), { code: 'duplicate_flag', field: '--' + k });
     seen.push(k);
     if (BOOL.has(k)) { opt[k] = true; continue; }
     const v = argv[++i];
@@ -99,6 +100,7 @@ const dumpScenario = (g) => JSON.stringify(T.exportScenario(g), null, 1);
 /* ---------- выбор узлов и правки ---------- */
 // Выбор узлов и правки живут в experiments/variants.js. Ошибку правки он отдаёт кодом, текст на языке вывода — здесь.
 const find = V.selectNodes;
+const { serialCallers } = require('./experiments/review-replicas.js');
 const quote = (text) => locale.t(`"${text}"`, `«${text}»`);
 const names = (g) => g.nodes.map((n) => quote(n.name)).join(', ');
 const nameList = (list) => list.map(quote).join(', ');
@@ -109,6 +111,7 @@ const INPUT = {
   override_syntax: (d) => msg("Invalid override \"{0}\". Use \"node.parameter=value\"", d.spec),
   traffic_factor: () => msg("traffic must be a multiplier greater than zero"),
   expected_number: (d) => msg("{0}: expected a number", d.target),
+  override_range: (d) => msg("Set {0} between {1} and {2}.", d.target, d.min, d.max),
   override_target: (d) => msg("Invalid override \"{0}\". Use \"node.parameter=value\", \"traffic=1.5\", \"pool:@llm=6\" or \"cfg.thr=80\"", d.spec),
   node_not_found: (d) => msg("Node \"{0}\" was not found. Available: {1}. You can also select by type, e.g. @llm, @source or @router", d.selector, nameList(d.available)),
   ambiguous_node: (d) => msg("{0}: {1} nodes are named \"{2}\". Use one of their IDs: {3}", d.target, d.ids.length, d.name, d.ids.join(', ')),
@@ -217,17 +220,28 @@ function testedEvents(base, events, sel, tested) {
 }
 const quoted = (warn) => warn.map((w) => '> ' + w);
 const unique = (...lists) => [...new Set(lists.flat())];
+function serialWarning(g, side = '') {
+  const callers = serialCallers(g);
+  if (!callers.length) return [];
+  const message = side + msg("Multiple LLMs are called in sequence. To split traffic, use a router.");
+  return [{ callers, message }];
+}
 // capacity --find nodes grows a pool with copies of its first node and shrinks it to its first nodes in scenario order.
 // Nodes of the pool that differ from the first in type or parameters, names and positions aside → a warning, or none
 const canonical = (p) => JSON.stringify(Object.keys(p).sort().map((k) => [k, p[k]]));
 function mixedPool(g, sel) {
   const [first, ...rest] = find(g, sel), differ = rest.filter((n) => n.type !== first.type || canonical(n.p) !== canonical(first.p));
-  return differ.length ? [msg("Pool {0} mixes nodes with different types or parameters. Differing from {2}: {1}. Growing the pool adds copies of {2}; shrinking it keeps the first nodes in scenario order.", sel, nameList(differ.map((n) => n.name)), quote(first.name))] : [];
+  const warn = [];
+  if (first && serialCallers(g, first).length)
+    warn.push(msg("Growing pool {0} copies connections. The caller will invoke LLMs in sequence. Use a router to split traffic.", sel));
+  if (differ.length) warn.push(msg("Pool {0} mixes nodes with different types or parameters. Differing from {2}: {1}. Growing the pool adds copies of {2}; shrinking it keeps the first nodes in scenario order.", sel, nameList(differ.map((n) => n.name)), quote(first.name)));
+  return warn;
 }
-function parseEvents(list) {                  // --event "120:kill:LLM-2" или "60:spike:Клиент:30"
+function parseEvents(list, { strict = false } = {}) {                  // --event "120:kill:LLM-2" или "60:spike:Клиент:30"
   return (list || []).map((s) => {
     const bad = { code: 'invalid_event', field: '--event' };
-    const p = s.split(':'); if (p.length < 3) die(msg("Invalid event \"{0}\". Use \"second:action:node[:seconds]\". Actions: {1}", s, Object.keys(T.EVENTS).join(', ')), bad);
+    const p = s.split(':');
+    if (p.length < 3 || (strict && (p.length > 4 || (p.length === 4 && (p[1] !== 'spike' || !/^\d+(\.\d+)?$/.test(p[3])))))) die(msg("Invalid event \"{0}\". Use \"second:action:node[:seconds]\". Actions: {1}", s, Object.keys(T.EVENTS).join(', ')), bad);
     if (!T.EVENTS[p[1]]) die(msg("Unknown action \"{0}\". Available: {1}", p[1], Object.keys(T.EVENTS).join(', ')), bad);
     // Digits alone can still overflow to Infinity, which no run reaches
     if (!/^\d+(\.\d+)?$/.test(p[0].trim()) || !Number.isFinite(+p[0])) die(msg("Event \"{0}\": time \"{1}\" must be a number of seconds", s, p[0]), bad);
@@ -404,7 +418,7 @@ const searched = (base, events, traffic, values, cur) => withEvents({ ...base, l
 function cmdRun(pos, opt, agent) {
   if (!pos[0]) die(msg("Supply a scenario file, e.g. node cli.js run scenarios/gateway.json"), missing('scenario'));
   const { g: g0, warn } = loadMeasured(pos[0]), o = common(opt), g = withEvents(withSets(g0, opt.set), o.events);
-  warn.push(...inspectEvents([g], o.events), ...standbyProblems(g).map((x) => x.message));
+  warn.push(...inspectEvents([g], o.events), ...standbyProblems(g).map((x) => x.message), ...serialWarning(g).map((x) => x.message));
   const r = runSeeds(g, o), nodes = nodeMeans(r.runs), standby = standbyMeans(r.runs), even = evenMeans(r.runs);
   const bySrc = bySourceDoc(g, r), agentBySrc = agentBySource(g, r), runs = r.runs.map((x) => summaryOut(x.s, g));
   const doc = () => ({ command: 'run', scenario: pos[0], set: opt.set || [], duration: r.duration, warmup: r.warmup, seeds: o.seeds, basis: basisOf(g), warnings: warn, needAtLeast: r.needAtLeast, ...(r.kvUnfit ? { kvUnfit: true } : {}), mean: r.mean, min: r.min, max: r.max, errors: r.errs, ...(bySrc ? { bySource: bySrc } : {}), nodes, ...(standby ? { standby } : {}), runs });
@@ -446,6 +460,7 @@ function cmdCompare(pos, opt, agent) {
   const gA = withEvents(withSets(A0.g, opt.set), o.events), gB = withEvents(withSets(B0.g, setsB, () => { try { V.withSets(B0.g, opt.set); return '--set-b'; } catch (e) { return '--set'; } }), o.events);
   const sideless = (e, lacking) => { const [no, yes] = lacking[0] === 0 ? ['A', 'B'] : ['B', 'A']; return msg("Variant {0} has no node \"{1}\", so the event at {2} s applies only to variant {3}.", no, e.node, e.t, yes); };
   const evWarn = unique(A0.warn, B0.warn, inspectEvents([gA, gB], o.events, { partial: sideless }));
+  evWarn.push(...[...serialWarning(gA, 'A · '), ...serialWarning(gB, 'B · ')].map((x) => x.message));
   const rawSlo = parseSlo(opt.slo);
   const slo = local(() => resolveSlo(rawSlo, gA), '--slo'); local(() => resolveSlo(rawSlo, gB), '--slo');
   const res = local(() => X.compare.compare(gA, gB, o, rawSlo), '--slo'), { a, b } = res;
@@ -1077,6 +1092,7 @@ function cmdSchema(pos, opt) {
     '- `run`: `{ duration, seeds, warmup, seed }`.',
     msg("- `variants`: `{ a: { label, set[], events[] }, b: { ... } }`. Use the same syntax as `--set` and `--event`. Variant B is optional."),
     msg("- `claims[]`: `{ metric, on, min?, max?, text }`. Set `on` to `a`, `b`, `ratio` (B/A) or `diff` (B − A). Use fractions for shares, e.g. 0.99 for 99 %."),
+    msg("- `reviewSlo` sets the initial A/B targets in the editor and in `review --demo`. It is optional outside the demo. Use `--slo` syntax, e.g. `hit>=70,okShare>=99`. A case can reproduce a failure and pass its `claims` while B misses these targets."),
     msg("- `golden`: reference values and tolerances, generated by `case record`."),
     msg("- `calibration`: `{ obs, node }` and `observed` point to files in the case directory that substantiate `calibrated` and `validated` evidence."), '');
   L.push(msg("## Backtest observations"), '', msg("JSON object: `{ duration?, metrics?, replicas? }`. See `examples/observed-replicas.json`."), '',
@@ -1145,6 +1161,7 @@ function cmdCheck(pos, opt, agent) {
     note('cascade-middle', msg("Cascade \"{0}\" has {1} outputs. The small model is \"{2}\" and the large model is \"{3}\" in diagram order ({4}). The middle outputs ({5}) only receive traffic when an endpoint goes down. Keep two outputs or attach the middle nodes to another router.", n.name, ks.length, ks[0].name, ks[ks.length - 1].name, g.dir === 'v' ? msg("left to right") : msg("top to bottom"), mid), [n]);
   }
   for (const x of standbyProblems(g)) note('standby-roles', x.message, [x.node]);
+  for (const x of serialWarning(g)) note('serial-llm', x.message, x.callers);
   for (const n of src) if (Array.isArray(n.trace)) {
     const label = n.traceFile || msg("embedded trace");
     if (n.trace.length) out.push(msg("Client \"{0}\": {1}, requests: {2}, last arrival: {3} s.", n.name, label, n.trace.length, n.trace[n.trace.length - 1].t));
@@ -1162,7 +1179,18 @@ function cmdCheck(pos, opt, agent) {
 
 const help = () => renderHelp(OPERATIONS, GLOBAL, LANGUAGE);
 
-const CMDS = { case: cmdCase, skill: cmdSkill, run: cmdRun, compare: cmdCompare, sweep: cmdSweep, capacity: cmdCapacity, calibrate: cmdCalibrate, backtest: cmdBacktest, share: cmdShare, schema: cmdSchema, init: cmdInit, check: cmdCheck };
+function cmdReview(pos, opt, agent) {
+  const helpers = {
+    dur, edition: currentEdition(),
+    parseEvents: (list) => parseEvents(list, { strict: true }),
+    withSets: (g, sets, field) => local(() => V.withSets(g, sets, { strict: true }), field),
+  };
+  const result = local(() => require('./cli/review.js').command(pos, opt, agent, helpers), '--slo');
+  exitCode = result.exit;
+  return result.out;
+}
+
+const CMDS = { case: cmdCase, skill: cmdSkill, run: cmdRun, compare: cmdCompare, sweep: cmdSweep, capacity: cmdCapacity, review: cmdReview, calibrate: cmdCalibrate, backtest: cmdBacktest, share: cmdShare, schema: cmdSchema, init: cmdInit, check: cmdCheck };
 
 /* ---------- --format agent-v1 ---------- */
 // Явная пара --format agent-v1 включает ответ одним JSON и для ошибок. Сначала без чтения файлов отказываем командам,
@@ -1247,6 +1275,7 @@ function agentMain(argv) {
     const report = opt['report-file'];
     // Аргументы, которые называют входы: файлы сценариев, а у case run — каталог кейса (в том числе поставляемый)
     const named = cmd === 'case' ? [[where[1], caseDirectory(pos[1] || '')]] : pos.map((f, i) => [where[i], f]);
+    if (cmd === 'review' && opt.spec != null) named.push([argv.indexOf('--spec'), opt.spec]);
     const files = new Map(named.filter(([i, f]) => i != null && f).map(([i, f]) => [i + 1, path.resolve(f)]));
     if (report != null) refuseCollision(report, [...files.values()].map((file) => ({ file })));
     const outcome = CMDS[cmd](pos, opt, true);
@@ -1260,10 +1289,10 @@ function agentMain(argv) {
         die(msg("Could not write the report {0}: {1}", report, e.code || e.message), { code: 'report_unwritable', field: '--report-file' });
       }
     }
-    return JSON.stringify(answer, null, 1);
+    return JSON.stringify(answer, null, operation === 'review' ? 0 : 1);
   } catch (e) {
     if (!(e instanceof Fail)) throw e;
-    throw new Fail(e.message, JSON.stringify(agentFormat.formatError(operation, e.info, e.message), null, 1), e.info);
+    throw new Fail(e.message, JSON.stringify(agentFormat.formatError(operation, e.info, e.message), null, operation === 'review' ? 0 : 1), e.info);
   } finally { track(null); }
 }
 
@@ -1275,7 +1304,9 @@ function main(argv) {
   if (!asked && cmd !== 'help' && !CMDS[cmd]) die(msg("Unknown command \"{0}\".\n\n{1}", cmd, help()));
   const { pos, opt, seen } = parseArgs(argv.slice(1), cmd);
   checkFlags(cmd === 'case' || cmd === 'skill' ? cmd + ' ' + pos[0] : cmd, seen);   // сначала флаги: неприменимый — ошибка и рядом с --help
-  const out = cmd === 'help' || opt.help ? help() : CMDS[cmd](pos, opt);
+  const explainReview = (opt.help && cmd === 'review') || (cmd === 'help' && pos.length === 1 && pos[0] === 'review');
+  const out = explainReview ? renderReviewHelp(OPERATIONS.find((op) => op.name === 'review'), GLOBAL)
+    : cmd === 'help' || opt.help ? help() : CMDS[cmd](pos, opt);
   if (opt.out && opt.newFile) { if (!createDocument(opt.out, out + '\n')) die(opt.newFile); return msg("Wrote {0}", opt.out); }
   if (opt.out) { writeOutput(opt.out, out + '\n', opt.protectedReportInputs); return msg("Wrote {0}", opt.out); }
   return out;

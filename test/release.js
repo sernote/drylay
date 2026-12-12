@@ -11,7 +11,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const repo = path.join(__dirname, '..');
 const SITE = 'https://drylay.tech/'; // rename: keep
 // Versions already on npm. A published version is immutable, so the next release needs a new number.
-const PUBLISHED = ['0.0.0-stage', '0.1.0', '0.2.0', '0.2.1', '0.2.2'];
+const PUBLISHED = ['0.0.0-stage', '0.1.0', '0.2.0', '0.2.1', '0.2.2', '0.2.3'];
 const read = (file) => fs.readFileSync(path.join(repo, file), 'utf8');
 const pkg = JSON.parse(read('package.json'));
 const [, owner, name] = /github\.com\/([^/]+)\/([^/.]+)\.git$/.exec(pkg.repository.url);
@@ -50,6 +50,8 @@ test('the package names its author, issue tracker and site from the repository',
 test('the version is new on npm and has release notes in English and Russian', () => {
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
   assert.equal(PUBLISHED.includes(pkg.version), false, `${pkg.version} is already on npm and cannot be published again`);
+  assert.deepEqual(field('Version').match(/\d+\.\d+\.\d+(?:-stage)?/g).slice(2), PUBLISHED.filter((v) => !v.endsWith('-stage')),
+    'release instructions list the same published stable versions as the guard');
   const en = read(`docs/releases/v${pkg.version}.md`), ru = read(`docs/releases/v${pkg.version}.ru.md`);
   assert.equal(en.split('\n')[0], `# ${PRODUCT} ${pkg.version}`);
   assert.equal(ru.split('\n')[0], `# ${PRODUCT} ${pkg.version}`);
@@ -153,6 +155,9 @@ test('the archive installed offline elsewhere ships the tracked distribution and
   const want = [...new Set([...tracked.filter(packaged), 'README.md', 'LICENSE', 'package.json', 'drylay.html', 'edition.js'])].sort();
   assert.deepEqual(shipped, want);
   // The READMEs in the archive link the glossary, so the archive carries it in both languages.
+  for (const file of ['docs/REVIEW.md', 'docs/REVIEW.ru.md', 'review/portable.js', 'review/report.js', 'experiments/review.js']) {
+    assert.ok(shipped.includes(file), file + ' must ship with the review command');
+  }
   assert.ok(shipped.includes('docs/GLOSSARY.md'), 'the archive ships docs/GLOSSARY.md');
   assert.ok(shipped.includes('docs/GLOSSARY.ru.md'), 'the archive ships docs/GLOSSARY.ru.md');
   for (const prefix of ['test/', 'private/', 'ui/', 'scripts/', '.github/', 'docs/social-preview', 'docs/showreel', 'docs/screenshot']) {

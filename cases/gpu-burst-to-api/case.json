@@ -3,6 +3,7 @@
  "question": "Wait for GPU queue failure, or spill to an external API as soon as GPU slots fill?",
  "answer": "Both policies keep 100% of requests succeeding by falling back to an unthrottled external API, but spilling early when GPU slots fill cuts p95 TTFT by ~5.7× (−82%) for ~12% more spend. Note that burst triggers on instantaneous slot/KV saturation, so a few requests can spill even outside the spike.",
  "scenario": "scenario.json",
+ "reviewSlo": "ttft95<=1,perHour<=25,okShare>=99",
  "run": {
   "duration": 120,
   "warmup": 0,

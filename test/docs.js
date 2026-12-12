@@ -12,7 +12,14 @@ const repo = path.join(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(repo, file), 'utf8');
 function cli(cwd, lang, args) {
   const r = spawnSync(process.execPath, [path.join(repo, 'cli.js'), ...args], { cwd, encoding: 'utf8', env: { ...process.env, DRYLAY_LANG: lang } });
-  assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
+  // The unmodified demo deliberately fails at 1.5×. The 1×-only command before it must still pass.
+  const demo = (args[0] === '--lang' ? args.slice(2) : args).join(' ') === 'review --demo';
+  assert.equal(r.status, demo ? 1 : 0, `${args.join(' ')}: ${r.stderr}`);
+  if (demo) {
+    assert.match(r.stdout, /1× .* 5\/5 /);
+    assert.match(r.stdout, /1[.,]5× .* 0\/5 .* 0\/5 /);
+    assert.match(r.stdout, /seed 10 .*46[.,]75.*21[.,]75/);
+  }
   return r.stdout;
 }
 // The fenced blocks of a Markdown file with their info string.
@@ -70,7 +77,7 @@ for (const file of ['README.md', 'README.ru.md', 'cases/README.md', 'cases/READM
 
 // GitHub's anchor for a Markdown heading.
 const slug = (heading) => heading.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s/g, '-');
-const DOCS = ['README.md', 'README.ru.md', 'cases/README.md', 'cases/README.ru.md', 'docs/MODEL.md', 'docs/MODEL.ru.md', 'docs/ROADMAP.md', 'docs/ROADMAP.ru.md', 'docs/GLOSSARY.md', 'docs/GLOSSARY.ru.md', 'cases/timestamp-in-prompt/README.md'];
+const DOCS = ['README.md', 'README.ru.md', 'cases/README.md', 'cases/README.ru.md', 'docs/MODEL.md', 'docs/MODEL.ru.md', 'docs/REVIEW.md', 'docs/REVIEW.ru.md', 'docs/ROADMAP.md', 'docs/ROADMAP.ru.md', 'docs/GLOSSARY.md', 'docs/GLOSSARY.ru.md', 'cases/timestamp-in-prompt/README.md'];
 test('local links in the edited documents resolve, including heading anchors', () => {
   for (const file of DOCS) {
     for (const [, target] of read(file).matchAll(/\]\(([^)\s]+)\)/g)) {
