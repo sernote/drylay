@@ -853,16 +853,17 @@ document.addEventListener('keydown', (ev) => {
 });
 
 const languageButton = $('#language');
+const nextLanguage = () => i18n.lang === 'en' ? 'ru' : 'en';
 function labelLanguageButton() {
-  languageButton.lang = i18n.lang === 'en' ? 'ru' : 'en';
-  languageButton.textContent = languageButton.lang.toUpperCase();
-  languageButton.setAttribute('aria-label', languageButton.title);
+  // The spoken action uses the current locale. Keep the visible destination code in the name.
+  languageButton.textContent = nextLanguage().toUpperCase();
+  languageButton.setAttribute('aria-label', languageButton.textContent + ' · ' + languageButton.title);
 }
 labelLanguageButton();
 // The built-in templates, whose names follow the language while the diagram is the template exactly as the editor wrote it.
 const TEMPLATES = ['platform', 'gateway', 'rag', 'agent', 'day'];
 languageButton.addEventListener('click', () => {
-  const lang = languageButton.lang;
+  const lang = nextLanguage();
   // Each built-in template in both directions, in the language before the switch. A diagram renamed below is one of
   // them exactly, the open one or one the undo history keeps; a changed name, value or position keeps every name. A
   // diagram from a link keeps its names too.

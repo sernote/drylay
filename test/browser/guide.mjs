@@ -29,6 +29,31 @@ export const checks = [
     },
   },
   {
+    name: 'toolbar names match their labels and a live card keeps a stable name with a separate reading',
+    async run({ open }) {
+      const { page } = await open();
+      for (const lang of ['en', 'ru']) {
+        if (lang === 'ru') await page.locator('#language').click();
+        for (const id of ['language', 'review']) {
+          const button = page.locator('#' + id);
+          const label = (await button.textContent()).replace(/\s+/g, ' ').trim();
+          assert.ok((await button.getAttribute('aria-label')).includes(label), label);
+        }
+        const node = page.locator('#nodes .node[data-kind="llm"]').first();
+        const name = lang === 'en' ? 'LLM node LLM-1' : 'LLM-нода LLM-1';
+        const byName = page.getByRole('button', { name, exact: true });
+        assert.equal(await byName.count(), 1, name);
+        assert.match(await node.getAttribute('aria-description') || '', /400k/);
+        await page.locator('#run').click();
+        await page.waitForFunction(() => window.__drylay.sim.t > 0.3);
+        await page.locator('#run').click();
+        assert.equal(await byName.count(), 1, 'a new reading does not rename the node');
+        assert.match(await node.getAttribute('aria-description'), /rps/);
+        await page.locator('#reset').click();
+      }
+    },
+  },
+  {
     name: 'the laptop overview keeps a readable name and a short status inside each node',
     async run({ open }) {
       for (const language of ['ru', 'en']) {
@@ -91,6 +116,8 @@ export const checks = [
         await page.keyboard.press('Escape');
         assert.equal(await signal.isVisible(), true);
         assert.match(await signal.textContent(), /LLM-1.*down/i);
+        // A failed node is still actionable. Fading its name with the icon made it illegible.
+        assert.equal(await card.locator('.nm').evaluate((el) => getComputedStyle(el).opacity), '1');
         await signal.focus();
         await page.keyboard.press('Enter');
         assert.equal(await card.evaluate((g) => document.activeElement === g && g.classList.contains('sel')), true);

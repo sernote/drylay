@@ -205,7 +205,7 @@ function createGraphView(ctx) {
     <rect class="tile" x="8" y="6" width="22" height="22" rx="6"/>
     <g class="ico" transform="translate(10,8)"><path d="${esc(TYPES[n.type].icon)}"/></g>
     <text class="nm" x="36" y="22">${esc(displayName(n))}</text>
-    <text class="st brief" x="11" y="43"></text><text class="st stx" x="11" y="40"></text>${extra}${port}`;
+    <g aria-hidden="true"><text class="st brief" x="11" y="43"></text><text class="st stx" x="11" y="40"></text>${extra}</g>${port}`;
   }
   const nodeEl = (id) => gNodes.querySelector(`.node[data-id="${CSS.escape(id)}"]`);
   // The name line: the whole name, at a slightly smaller size if that makes it fit, then with glyphs drawn up to a
@@ -220,12 +220,14 @@ function createGraphView(ctx) {
     const full = t.getComputedTextLength();
     if (full > room && full * 0.75 <= room) { t.setAttribute('textLength', room); t.setAttribute('lengthAdjust', 'spacingAndGlyphs'); }
     else while (s.length > 3 && t.getComputedTextLength() > room) { s = s.slice(0, -1); t.textContent = s.trimEnd() + '…'; }
-    el.setAttribute('aria-label', TYPES[n.type].label + ' ' + label);
+    // Keep the button name stable, even on a live board. Its description holds the changing readings.
+    const type = TYPES[n.type].label, spoken = type === label ? label : type + ' ' + label;
+    t.setAttribute('aria-label', spoken);
     let tip = [...el.children].find((c) => c.tagName === 'title');
     if (s === label) tip?.remove();
     else {
       if (!tip) { tip = document.createElementNS('http://www.w3.org/2000/svg', 'title'); el.prepend(tip); }
-      tip.textContent = label;
+      tip.textContent = spoken;
     }
     fitCacheRow(el);
     fitStatus(el);
@@ -254,7 +256,7 @@ function createGraphView(ctx) {
   }
   function renderNodes() {
     const G = graph();
-    gNodes.innerHTML = G.nodes.map((n) => `<g class="node" data-kind="${esc(kindOf(n.type))}" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(TYPES[n.type].label + ' ' + displayName(n))}" transform="translate(${n.x},${n.y})">${nodeInner(n)}</g>`).join('');
+    gNodes.innerHTML = G.nodes.map((n) => `<g class="node" data-kind="${esc(kindOf(n.type))}" data-id="${esc(n.id)}" tabindex="0" role="button" transform="translate(${n.x},${n.y})">${nodeInner(n)}</g>`).join('');
     for (const n of G.nodes) { n._c = null; fitName(n); }
     markSel(); $('#empty').classList.toggle('show', !G.nodes.length);
   }
@@ -581,7 +583,9 @@ function createGraphView(ctx) {
       }
       const cls = 'node' + (sel && sel.id === n.id ? ' sel' : '') + (r.down ? ' is-down' : '') + (r.asleep && !r.down ? ' is-asleep' : '') + (loading ? ' is-loading' : '') + (err ? ' is-err' : hot ? ' is-hot' : '') + (el.classList.contains('target') ? ' target' : '');
       if (el.getAttribute('class') !== cls) el.setAttribute('class', cls);
-      fitStatus(el, started || r.down || r.slow || r.bust || r.bloat || r.spikeUntil > t ? liveText(n, r, t) : idleText(n));
+      const status = started || r.down || r.slow || r.bust || r.bloat || r.spikeUntil > t ? liveText(n, r, t) : idleText(n);
+      fitStatus(el, status);
+      let description = status;
       if (world.classList.contains('overview')) {
         const brief = el.querySelector('.brief'), text = briefText(n, r, t);
         if (text !== brief.textContent) {
@@ -602,16 +606,17 @@ function createGraphView(ctx) {
         const top = Math.max(r.eSlot, r.ePre, kv || 0);
         const [mark, why] = boundText(!r.down && !r.asleep && top >= BOUND_AT ? bindOf(r.eSlot, r.ePre, kv, n.p.maxBatchedTokens > 0) : '');
         setText(el.querySelector('.bindtx'), mark); setText(el.querySelector('.bind > title'), why);
-        if (!why) el.removeAttribute('aria-description');
-        else if (el.getAttribute('aria-description') !== why) el.setAttribute('aria-description', why);
         const cap = n.p.cacheK * 1000;
         const track = +el.querySelector('.cachebg').getAttribute('width');
         el.querySelector('.cachebar').setAttribute('width', cap > 0 ? Math.min(track, track * r.kvUsed / cap) : 0);
         setText(el.querySelector('.cachelbl'), cacheCaption(n));
-        setText(el.querySelector('.cachetx'), !r.down && !loading && !r.asleep && r.sPrompt > 1 ? tr('hit ', 'попад. ') + pct(r.sCached / r.sPrompt) : '');
+        const hits = !r.down && !loading && !r.asleep && r.sPrompt > 1 ? tr('hit ', 'попад. ') + pct(r.sCached / r.sPrompt) : '';
+        setText(el.querySelector('.cachetx'), hits);
+        description = [status, hits, why].filter(Boolean).join(' · ');
       } else if (k === 'service') {
         el.querySelector('.loadbar').setAttribute('width', Math.min(1, r.busy / Math.max(1, n.p.conc)) * (W - 22));
       }
+      if (el.getAttribute('aria-description') !== description) el.setAttribute('aria-description', description);
     }
     renderSignal(attention);
     const roles = cascadeRoles();

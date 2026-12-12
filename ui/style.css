@@ -180,7 +180,8 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 /* The bound mark takes the pointer so its title explains it. */
 .node .bindtx { fill: var(--warn); font-weight: 700; pointer-events: auto; cursor: help; }
 .node.is-asleep .body { stroke: var(--line); stroke-dasharray: 2 4; }
-.node.is-asleep .ico, .node.is-asleep .nm, .node.is-asleep .slots { opacity: .45; }
+.node.is-asleep .ico, .node.is-asleep .slots { opacity: .45; }
+.node.is-asleep .nm, .node.is-down .nm { fill: var(--ink-2); }
 .node .bar-bg { fill: var(--grid); }
 .node .bar { fill: var(--ink-2); }
 .node .cachebar { fill: var(--cache); }
@@ -191,7 +192,7 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 .node.is-err .body { stroke: var(--bad); stroke-width: 2; }
 .node.is-down .body { stroke: var(--bad); stroke-dasharray: 5 4; stroke-width: 1.6; }
 .node.is-down .st { fill: var(--bad); }
-.node.is-down .ico, .node.is-down .nm { opacity: .5; }
+.node.is-down .ico { opacity: .5; }
 .node.is-loading .body { stroke: var(--warn); stroke-dasharray: 5 4; }
 .node.target .body { stroke: var(--flow); stroke-width: 2.4; }
 

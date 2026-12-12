@@ -201,16 +201,10 @@ function chart(r, selected, index) {
     .map((p, i) => {
       const a = p.a.checks[index],
         b = p.b.checks[index];
-      const title = [
-        decimal(p.load) + '×',
-        loadRole(p.required),
-        'A ' + value(c.metric, a.worst, { atLeast: a.atLeast }) + ' · seed ' + a.seed,
-        'B ' + value(c.metric, b.worst, { atLeast: b.atLeast }) + ' · seed ' + b.seed,
-        transitionLabel(p.transition),
-        p.b.passed + '/' + r.run.seeds,
-      ].join(' · ');
-      return `<button type="button" data-point="${i}" class="rv-point" aria-label="${esc(title)}" aria-pressed="${i === selected}">
-      <span class="rv-load"><strong>${decimal(p.load)}×</strong><small>${loadRole(p.required)}</small></span>
+      // The button gets its name from the visible cells, in reading order.
+      const detail = ['A · seed ' + a.seed, 'B · seed ' + b.seed, 'B · ' + statusLabel(p.b.status)].join(' · ');
+      return `<button type="button" data-point="${i}" class="rv-point" aria-description="${esc(detail)}" aria-pressed="${i === selected}">
+      <span class="rv-load"><strong>${decimal(p.load)}×</strong> <small>${loadRole(p.required)}</small></span>
       <span class="rv-bars" style="--limit:${100 * (c.threshold / scale)}%">${bar(a, c.metric, scale, 'a')}${bar(b, c.metric, scale, 'b')}</span>
       <span class="rv-pair"><strong class="rv-${p.b.status}">${icon(p.b.status)} ${p.b.passed}/${r.run.seeds}</strong><small>${transitionLabel(p.transition)}</small></span>
     </button>`;

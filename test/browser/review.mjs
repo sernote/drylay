@@ -143,6 +143,10 @@ export const checks = [
       await page.locator('#rv-example').click();
       await verdict(page, 'fail');
       assert.equal(await page.locator('[data-point]').count(), 4);
+      const row = page.locator('[data-point="1"]');
+      const name = await row.ariaSnapshot();
+      assert.match(name, /1×.*Required.*A.*22\.87.*B.*24\.32.*3\/5.*Both miss/);
+      assert.match((await row.getAttribute('aria-description')) || '', /A.*seed.*B.*seed 10/);
       assert.equal(await page.locator('#rv-options').isVisible(), false);
       assert.equal(await page.locator('#rv-metric').inputValue(), '1');
       assert.match(await page.locator('.rv-lead h3').textContent(), /\$4\.32/);
