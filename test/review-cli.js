@@ -55,7 +55,17 @@ test('review --add-replica routes the GLM trace once and exports an actual alter
   assert.equal(b.mean.arr, a.mean.arr);
   const answer = ask(args);
   assert.ok(answer.recipe.argv.includes('--add-replica'));
-  assert.ok(answer.result.changes.some((c) => c.node === router.id && c.field === 'strategy' && c.to === 'rr'));
+  assert.equal(answer.recipe.variants[0].derive, undefined);
+  assert.equal(answer.recipe.variants[1].derive, 'add-replica');
+  assert.deepEqual(answer.recipe.variants[1].overrides, []);
+  for (const [field, to] of Object.entries({ strategy: 'rr', burst: false, spill: false, failover: false })) {
+    assert.ok(answer.result.changes.some((c) => c.node === router.id && c.field === field && c.to === to), field);
+  }
+  assert.equal(answer.result.omittedChanges, 0);
+  const shared = ask([...args, '--set', '@llm.costHour=12']);
+  for (const v of shared.recipe.variants) assert.deepEqual(v.overrides, ['@llm.costHour=12']);
+  assert.equal(shared.recipe.variants[1].derive, 'add-replica');
+  assert.deepEqual(JSON.parse(call(shared.recipe.argv.slice(1), 0, path.resolve(path.dirname(bare)))), shared);
   assert.deepEqual(answer.warnings, []);
   assert.equal(answer.result.points[0].checks[0].mean, b.mean.e2e95);
   const routed = JSON.parse(call(['scenarios/gateway.json', '--add-replica', '--slo', 'arr>=1', '--export-plan']));
@@ -94,6 +104,7 @@ test('the bundled example produces a short actionable failure, a full record onl
   );
   assert.deepEqual(answer.result.points[1].passed, [0, 3]);
   assert.deepEqual(answer.recipe.schedule, { loads: [1], stress: [0.5, 1.5, 2] });
+  assert.ok(answer.recipe.variants.every((v) => !Object.hasOwn(v, 'derive')));
   assert.deepEqual(
     answer.recipe.inputs.map((x) => x.role),
     ['case', 'scenario']

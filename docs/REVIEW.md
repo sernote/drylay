@@ -50,7 +50,7 @@ Select a load to make it required. Keep at least one checked. For custom loads, 
 
 In the browser, choose **Pin board as A** before editing. You can pin at time zero. Change the diagram, reopen **A/B under load** and choose your targets. The pin is local to this page until you unpin it or reload. A saved run baseline, a two-variant case or a shared comparison can also supply a pair. A changed case uses the original A and your current board. Reviews start fresh from the diagrams and their scheduled events. Live counters, warmed caches and manual fault buttons stay with the live run.
 
-The starter board offers a shortcut that adds a copy of the first LLM node with the same connections. Here is the equivalent experiment.
+On the starter board the shortcut adds a copy of the first LLM to the existing router. Here is the equivalent experiment.
 
 ```sh
 drylay init platform -o platform.json
@@ -63,7 +63,7 @@ At 1×, mean E2E p95 falls from 19.18 to 14.28 s while hourly spend rises from $
 
 Choose **Edit plan** and check **2×** under **Required loads**. Run it again. The same three misses at 2× now fail B. **Custom multipliers** lets you enter your own lists. The editor requires at least one checked load.
 
-`--add-replica` builds B after common `--set` overrides. For one always-on LLM with one direct caller it inserts a router with failover off. The default is round-robin. When the KV cache is enabled and the path uses sessions, shared prefixes or an agent, the router prefers the same replica for related requests. It may spill to another replica under load.
+`--add-replica` builds B after common `--set` overrides. In `agent-v1`, the B entry in `recipe.variants` includes `"derive":"add-replica"`. Keep the flag in `recipe.argv` when replaying it. For one always-on LLM with one direct caller it inserts a router with failover off. The default is round-robin. When the KV cache is enabled and the path uses sessions, shared prefixes or an agent, the router prefers the same replica for related requests. It may spill to another replica under load.
 
 When all LLMs share the same `rr`, `least` or `affinity` routers, B adds a copy of the first LLM to those routers. For a cascade, standby or separate pools, supply a second file. Choose `--set-b` instead of `--add-replica` for a custom change.
 

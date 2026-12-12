@@ -84,7 +84,8 @@ function readPair(pos, opt, { dur, parseEvents, withSets }) {
     duration: time("duration"),
     warmup: time("warmup"),
   });
-  return { a, b, run, buildId, scenario, overrides, events };
+  const derive = opt["add-replica"] ? { b: "add-replica" } : null;
+  return { a, b, run, buildId, scenario, overrides, events, derive };
 }
 
 function link(plan, opt, edition) {
@@ -176,6 +177,7 @@ function agentResult(r, input) {
       windows,
       scenarios: input.scenario,
       overrides: input.overrides,
+      derive: input.derive,
       events: input.events,
       conditions: r.conditions,
       metrics: r.conditions.map((c) => c.metric),

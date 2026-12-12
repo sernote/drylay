@@ -51,7 +51,8 @@ function diff(a, b) {
       y = B.byId.get(id);
     if (!x || !y || x.type !== y.type) {
       add(id, 'type', x?.type ?? null, y?.type ?? null);
-      if (y && kindOf(y.type) === 'router') add(id, 'strategy', null, y.p.strategy);
+      if (y && kindOf(y.type) === 'router')
+        for (const k of fields.router) if (y.p[k] != null) add(id, k, null, y.p[k]);
       if (client(x) || client(y)) traffic.add('clients');
     } else {
       for (const k of new Set([...Object.keys(x.p), ...Object.keys(y.p)])) {

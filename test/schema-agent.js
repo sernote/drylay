@@ -79,6 +79,7 @@ test('an installed agent discovers the review contract and replays its example w
   assert.ok(c.agent.inputs.some((set) => set.includes('--demo')));
   assert.ok(c.agent.inputs.some((set) => set.includes('--add-replica')));
   assert.ok(c.flags.some((f) => f.flag === '--add-replica'));
+  assert.equal(c.agent.replay.derive['--add-replica'], 'add-replica');
   assert.equal(c.agent.replay.from, 'error.replay');
   assert.deepEqual(c.agent.points.passed, ['a', 'b']);
   const args = ['review', '--demo', '--seed', '10', '--seeds', '1', '--loads', '1', '--format', 'agent-v1'];

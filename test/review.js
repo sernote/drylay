@@ -66,6 +66,14 @@ test('automatic replication respects router strategies, mixed paths, graph limit
   const result = addReplica(occupied);
   assert.equal(new Set(result.nodes.map((n) => n.id)).size, result.nodes.length);
   assert.equal(new Set(result.edges.map((e) => e.id)).size, result.edges.length);
+  const named = withSets(bare, []);
+  named.nodes[0].name = 'Router';
+  const renamed = addReplica(named);
+  assert.equal(new Set(renamed.nodes.map((n) => n.name)).size, renamed.nodes.length);
+  const sparse = withSets(routed, []);
+  sparse.nodes.filter((n) => n.type === 'llm').forEach((n,i) => { n.name = 'LLM-' + [1,2,4][i]; });
+  const appended = addReplica(sparse);
+  assert.equal(new Set(appended.nodes.map((n) => n.name)).size, appended.nodes.length);
   const big = withSets(bare, []);
   for (let i = 2; i < 1023; i++) big.nodes.push({ ...bare.nodes[0], id: 'client' + i });
   assert.equal(replicaOptions(big).grow, false);

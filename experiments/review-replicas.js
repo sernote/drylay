@@ -67,6 +67,18 @@ function place(nodes, n, axis, step) {
   invalid('--add-replica', { en: 'Move the LLM closer to the board origin.', ru: 'Переместите LLM ближе к началу координат.' });
 }
 
+// Names can be used as selectors too. Do not shadow an older node's name or ID.
+function freeName(used, prefix, separator = ' ', k = 0) {
+  let name;
+  do {
+    const suffix = k ? separator + k : '';
+    name = prefix.slice(0, 40 - suffix.length) + suffix;
+    k = k ? k + 1 : 2;
+  } while (used.has(name));
+  used.add(name);
+  return name;
+}
+
 function freeId(used, id) {
   let candidate = id;
   for (let i = 2; used.has(candidate); i++) candidate = id + '~' + i;
@@ -92,7 +104,7 @@ function addReplica(g) {
     // Keep the caller's exit in exactly the same position: coordinates determine call order.
     const sticky = first.p.cacheK > 0 && affinity(b, first);
     const router = {
-      id: freeId(nodeIds, first.id + '~router'), type: 'router', name: 'Router', x: first.x, y: first.y,
+      id: freeId(nodeIds, first.id + '~router'), type: 'router', name: freeName(nodeIds, 'Router'), x: first.x, y: first.y,
       p: { ...defaults('router'), strategy: sticky ? 'affinity' : 'rr', spill: sticky, failover: false, burst: false },
     };
     b.nodes.push(router);
@@ -104,10 +116,9 @@ function addReplica(g) {
   const k = models.length + 1;
   const numbered = first.name.endsWith('-1') && models[1]?.name === first.name.slice(0, -1) + '2';
   const prefix = numbered ? first.name.slice(0, -2) : first.name.replace(/ #\d+$/, '');
-  const suffix = (numbered ? '-' : ' #') + k;
   const twin = {
     ...first, id: freeId(nodeIds, first.id + '~' + k),
-    name: prefix.slice(0, 40 - suffix.length) + suffix,
+    name: freeName(nodeIds, prefix, numbered ? '-' : ' #', k),
     p: { ...first.p }, x: last.x, y: last.y,
   };
   // Leave space for an API fallback already drawn next to the last LLM.
