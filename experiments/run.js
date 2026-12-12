@@ -3,7 +3,7 @@
 // fold across seeds out. The simulator computes every metric; the catalog says how a metric folds across seeds.
 const { Sim, STEP, DAY, kindOf } = require('../sim.js');
 const T = require('../types.js');
-const R = require('../replicas.js');
+const { windowMeter } = require('./window-meter.js');
 const { METRICS, summarizeMetric } = require('../metrics/catalog.js');
 const { InputError } = require('./variants.js');
 
@@ -73,7 +73,7 @@ function* runInChunks(g, o, chunk = 64) {
     return { s: sim.summary(g.cfg.thr, true), nodes: sim.nodeReport(), ...(standby ? { standby } : {}) };
   }
   // Replica windows follow one another in the same run: nothing resets between them, the meter takes a snapshot after each.
-  const rep = o.replicas, meter = R.windowMeter(rep.ids, rep.intervalSeconds, (id) => sim.busySlotSeconds(id));
+  const rep = o.replicas, meter = windowMeter(rep.ids, rep.intervalSeconds, (id) => sim.busySlotSeconds(id));
   for (let w = 0; w < rep.windows.length; w++) { for (let i = 0; i < rep.intervalSteps; i++) sim.step(STEP); meter.snap(); }
   return { s: sim.summary(g.cfg.thr, true), nodes: sim.nodeReport(), replicas: meter.windows };
 }
