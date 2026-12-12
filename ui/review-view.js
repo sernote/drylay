@@ -224,11 +224,18 @@ function metrics(p) {
       const a = p.a.mean[k],
         b = p.b.mean[k];
       const delta = !p.trafficMatched || a === null || b === null ? null : b - a;
-      const good = getMetric(k).better === 'high' ? delta > 0 : delta < 0;
-      const tag =
-        delta == null || delta === 0
-          ? ''
-          : `<small class="rv-${good ? 'pass' : 'fail'}">${k === 'okShare' || !a ? value(k, delta, { delta: true }) : (delta > 0 ? '+' : '') + number((delta * 100) / a, 1) + '%'}</small>`;
+      // Suppress sub-resolution badges only here. A small miss still matters in a target or a run.
+      let tag = '';
+      if (delta) {
+        const relative = k !== 'okShare' && a !== 0;
+        const change = relative ? (delta * 100) / a : delta;
+        const resolution = relative ? 0.1 : k === 'okShare' ? 0.0001 : 0;
+        if (Math.abs(change) >= resolution) {
+          const good = getMetric(k).better === 'high' ? delta > 0 : delta < 0;
+          const text = relative ? (delta > 0 ? '+' : '') + number(change, 1) + '%' : value(k, delta, { delta: true });
+          tag = `<small class="rv-${good ? 'pass' : 'fail'}">${text}</small>`;
+        }
+      }
       return `<div><span>${label(k)}</span>${tag}<strong>${value(k, a)} → ${value(k, b)}</strong></div>`;
     })
     .join('')}</div>`;
@@ -236,6 +243,7 @@ function metrics(p) {
 function samples(p, r, index) {
   const c = r.conditions[index],
     check = p.b.checks[index];
+  const done = tr('B done / in', 'B готово / вход'), goals = tr('All goals B', 'Все цели B');
   const cell = (x) => (x.value == null ? '—' : value(c.metric, x.value, { atLeast: x.atLeast }));
   const order = p.b.runs
     .map((run, i) => ({ run, i }))
@@ -244,14 +252,18 @@ function samples(p, r, index) {
     .map(({ run, i }) => {
       const a = p.a.runs[i].checks[index],
         b = run.checks[index];
-      return `<tr data-seed="${run.seed}" ${check.seed === run.seed ? 'class="rv-worst"' : ''}><th scope="row">${run.seed}</th><td>${cell(a)}</td><td>${cell(b)}</td>
-      <td class="rv-${b.status}">${value(c.metric, b.margin, { delta: true })}</td><td>${run.completed} / ${run.metrics.arr}</td>
-      <td class="rv-${run.status}">${statusLabel(run.status)}</td></tr>`;
+      const worst = check.seed === run.seed;
+      return `<tr data-seed="${run.seed}" ${worst ? 'class="rv-worst"' : ''}>
+      <th scope="row">${run.seed}${worst ? `<span class="rv-sr"> · ${tr('worst B', 'худший B')}</span>` : ''}</th>
+      <td>${cell(a)}</td><td>${cell(b)}</td>
+      <td class="rv-${b.status}">${value(c.metric, b.margin, { delta: true })}</td>
+      <td><span class="rv-subhead" aria-hidden="true">${done}</span>${run.completed} / ${run.metrics.arr}</td>
+      <td class="rv-${run.status}"><span class="rv-subhead" aria-hidden="true">${goals}</span>${icon(run.status)}${statusLabel(run.status)}</td></tr>`;
     })
     .join('');
   return `<details class="rv-samples"><summary>${tr('Runs', 'Прогоны')} · ${esc(target(c))} · ${tr('worst B', 'худший B')} · seed ${check.seed}</summary>
     <div tabindex="0" role="region" aria-label="${tr('Observations', 'Замеры')}"><table><thead><tr>
-    <th>Seed</th><th>A</th><th>B</th><th>${tr('B margin', 'Запас B')}</th><th>${tr('B done / in', 'B готово / вход')}</th><th>${tr('All goals B', 'Все цели B')}</th>
+    <th>Seed</th><th>A</th><th>B</th><th>${tr('B margin', 'Запас B')}</th><th>${done}</th><th>${goals}</th>
     </tr></thead><tbody>${runs}</tbody></table></div>
     <p>${tr(
       'Targets use unrounded values. Success is measured over completed requests. Some requests can cross the warmup boundary, so completions can exceed arrivals.',

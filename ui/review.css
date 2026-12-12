@@ -70,11 +70,12 @@
 #rv-inputs hr { margin: 15px 0; height: 1px; border: 0; background: var(--rv-line); }
 #rv-rules { display: grid; gap: 7px; margin: 6px 0 3px; }
 .rv-rule { display: grid; grid-template-columns: minmax(0,1fr) 48px minmax(78px,.82fr) 20px; gap: 5px; align-items: center; }
-.rv-rule > label { display: flex; align-items: center; position: relative; min-width: 0; }
-.rv-rule > label span { font-size: 12px; pointer-events: none; color: var(--ink-2); position: absolute; right: 6px; }
+.rv-rule > label { display: flex; align-items: center; min-width: 0; border-radius: 6px; background: var(--card); border: 1px solid var(--line); }
+.rv-rule > label:hover { border-color: var(--ink-2); }
+.rv-rule > label span { font-size: 12px; color: var(--ink-2); white-space: nowrap; padding-right: 5px; }
 #rv-inputs .rv-rule select { padding: 5px 3px 5px 6px; font-size: 13px; }
 #rv-inputs .rv-rule [data-op] { font-size: 16px; }
-#rv-inputs .rv-rule input { padding-right: 30px; }
+#rv-inputs .rv-rule input { border: 0; padding-inline: 7px 3px; height: 34px; }
 #rv-inputs .rv-rule button { color: var(--ink-2); font-size: 19px; font-weight: 400; }
 #rv-inputs #rv-slo { display: block; padding: 8px; margin-top: 5px; height: 70px; font: 13px/1.4 ui-monospace, monospace; }
 #rv-points { display: flex; flex-wrap: wrap; gap: 6px; margin: 9px 0 7px; }
@@ -183,12 +184,27 @@
 .rv-stats strong { display: block; color: var(--ink); margin-top: 4px; font-size: 13px; overflow-wrap: anywhere; }
 #dlg-review .rv-stats small { color: var(--rv-status); float: right; font-size: 12px; }
 .rv-samples > div { overflow-x: auto; margin: 9px 0 6px; }
-.rv-samples table { min-width: 100%; text-align: right; font-size: 13px; border-collapse: collapse; white-space: nowrap; }
+.rv-samples table { width: 100%; text-align: right; font-size: 13px; border-collapse: collapse; overflow-wrap: anywhere; }
 .rv-samples :is(th,td) { padding: 4px 6px; border-bottom: 1px solid var(--rv-line); }
 .rv-samples thead { color: var(--ink-2); }
 .rv-samples th { font-weight: 600; }
 .rv-samples th:first-child { text-align: left; }
 .rv-worst { background: var(--rv-soft); }
+.rv-worst th { box-shadow: inset 3px 0 var(--flow); }
+.rv-samples .rv-mark { width: 13px; margin-inline-end: 4px; vertical-align: -2px; }
+.rv-subhead { display: none; }
+/* The narrow results pane on a tablet needs the same two lines per seed as a phone. */
+.rv-samples { container-type: inline-size; }
+@container (max-width: 555px) {
+  .rv-samples :is(table,thead,tbody) { display: block; }
+  .rv-samples tr { display: grid; grid-template-columns: .55fr 1fr 1fr 1.15fr; border-bottom: 1px solid var(--rv-line); }
+  .rv-samples :is(th,td) { min-width: 0; padding: 6px 4px 4px; border: 0; }
+  .rv-samples th:first-child { padding-left: 8px; }
+  .rv-samples thead th:nth-last-child(-n+2) { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .rv-samples td:nth-last-child(-n+2) { grid-column: span 2; padding: 2px 4px 7px; }
+  .rv-samples td:nth-last-child(2) { text-align: left; padding-left: 8px; }
+  .rv-subhead { display: block; font-size: 12px; color: var(--ink-2); }
+}
 #rv-view .rv-samples p, #rv-view .rv-provenance { font-size: 12.5px; color: var(--ink-2); }
 #rv-footer { background: var(--card); border-top: 1px solid var(--rv-line); padding: 12px var(--rv-space); }
 .rv-buttons { flex-wrap: wrap; gap: 7px; }

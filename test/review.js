@@ -14,6 +14,34 @@ const pair = (g = example()) => [g, withSets(g, ['@router.strategy=least'])];
 const opts = { loads: [1], duration: 120, warmup: 0, seed: 7, seeds: 5, slo: 'ttft95<=1,perHour<=20' };
 const short = { ...opts, duration: 30, seeds: 1, slo: 'arr>=1' };
 
+test('every SLO has a readable name in both languages and the assumptions describe the traffic', () => {
+  const i18n = require('../i18n.js'), { METRICS } = require('../metrics/catalog.js');
+  const { label, assumptionsText } = require('../review/report.js');
+  const side = {
+    nodes: [{ id: 'chat', type: 'source', values: { profile: 'flat', rps: 2, prompt: 20, out: 5 } }],
+    events: [{ id: 'chat', m: 'spike', t: 30, a: 20 }],
+  };
+  const old = i18n.lang;
+  try {
+    for (const lang of ['en', 'ru']) {
+      i18n.set(lang);
+      const keys = METRICS.filter((m) => m.slo).map((m) => m.key);
+      assert.deepEqual(keys.filter((k) => !label(k) || label(k) === k), [], lang);
+      assert.equal(new Set(keys.map(label)).size, keys.length, 'distinct goals have distinct names');
+      const text = assumptionsText(side);
+      if (lang === 'ru') {
+        assert.match(label('hit'), /кэш/);
+        const day = assumptionsText({ nodes: [{ ...side.nodes[0], values: { ...side.nodes[0].values, profile: 'day' } }],
+          events: [{ id: 'chat', m: 'flag', a: ['bust', true], t: 5 }, { id: 'llm', m: 'setSlow', a: true, t: 9 }] });
+        assert.match(day, /пик днём.*префикс.*замедление/);
+        assert.doesNotMatch(day, /day|flag|setSlow/);
+        assert.match(text, /ровн.*всплеск.*×3.*20/iu);
+        assert.doesNotMatch(text, /flat|spike/);
+      } else assert.match(text, /steady.*spike.*×3.*20/i);
+    }
+  } finally { i18n.set(old); }
+});
+
 test('replica routing splits every recorded request exactly once and preserves the original graph and evidence', () => {
   const { Sim, STEP } = require('../sim.js');
   const { addReplica } = require('../experiments/review-replicas.js');

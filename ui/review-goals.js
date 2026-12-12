@@ -18,7 +18,7 @@ function row(goal, raw) {
   return `<div class="rv-rule" data-original="${esc(raw)}">
     <select data-metric aria-label="${tr('Metric', 'Метрика')}">${choices}</select>
     <select data-op aria-label="${tr('Comparison', 'Сравнение')}">${ops}</select>
-    <label><input inputmode="decimal" value="${decimal(display)}" aria-label="${esc(label(k) + ' · ' + unit)}"><span title="${esc(unit)}">${esc(unitText(unit))}</span></label>
+    <label><input inputmode="decimal" value="${decimal(display)}" aria-label="${esc(label(k) + ' · ' + unitText(unit))}"><span>${esc(unitText(unit))}</span></label>
     <button class="rv-text" type="button" data-remove aria-label="${tr('Remove target', 'Убрать условие')}">×</button>
   </div>`;
 }
@@ -26,14 +26,14 @@ function unitText(u) {
   return (
     {
       'USD/h': tr('$/h', '$/ч'),
-      'USD/request': '$/req',
-      'USD/1M output tokens': '$/M',
-      'USD/year': '$/yr',
+      'USD/request': tr('$/req', '$/запр.'),
+      'USD/1M output tokens': tr('$/M', '$/млн'),
+      'USD/year': tr('$/yr', '$/год'),
       s: tr('s', 'с'),
       'ms/token': tr('ms', 'мс'),
       requests: tr('req', 'запр.'),
       nodes: tr('nodes', 'нод'),
-      'tokens/s': 't/s',
+      'tokens/s': tr('tok/s', 'ток./с'),
     }[u] || u
   );
 }
@@ -115,9 +115,8 @@ function goalsEditor(el, changed, showError) {
       const k = ev.target.value,
         metric = getMetric(k);
       const u = div.querySelector('label span');
-      u.title = metric.displayUnit;
       u.textContent = unitText(metric.displayUnit);
-      div.querySelector('input').setAttribute('aria-label', label(k) + ' · ' + metric.displayUnit);
+      div.querySelector('input').setAttribute('aria-label', label(k) + ' · ' + u.textContent);
       div.querySelector('[data-op]').value = metric.better === 'high' ? '>=' : '<=';
     }
   });

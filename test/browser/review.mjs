@@ -29,6 +29,10 @@ async function begin(page) {
   await page.locator('#review').click();
   await page.locator('#dlg-review').waitFor();
 }
+async function checkLabels(page) {
+  const choices = page.locator('select[data-metric]').first();
+  assert.deepEqual(await choices.evaluate((s) => [...s.options].filter((o) => o.text === o.value).map((o) => o.value)), []);
+}
 async function close(page) {
   await page.keyboard.press('Escape');
   await page.locator('#dlg-review').waitFor({ state: 'hidden' });
@@ -221,6 +225,7 @@ export const checks = [
       });
       const initial = await board(page);
       await begin(page);
+      await checkLabels(page);
       await page.locator('#rv-example').click();
       await verdict(page, 'fail');
       assert.equal(await page.locator('[data-point]').count(), 4);
@@ -278,6 +283,11 @@ export const checks = [
       await page.locator('[data-review-open]').click();
       await verdict(page, 'pass');
       assert.equal(await page.locator('#rv-metric').inputValue(), '0', 'show the latency trade-off even if success has less headroom');
+      await page.locator('[data-point]').last().click();
+      const success = page.locator('.rv-stats > div').nth(2);
+      assert.match(await success.innerText(), /99\.97% → 99\.96%/);
+      assert.equal(await success.locator('small').count(), 0, 'skip a success delta smaller than 0.01 pp');
+      await page.locator('[data-point]').nth(1).click();
       assert.equal(await page.locator('.rv-samples').evaluate((n) => n.open), false);
       assert.equal(await page.locator('#rv-options').isVisible(), false);
       assert.equal(await page.locator('#rv-report').isVisible(), false);
@@ -488,15 +498,22 @@ export const checks = [
       await page.setViewportSize({ width: 390, height: 844 });
       await begin(page);
       assert.match(await page.locator('#review-heading').textContent(), /под нагрузкой/);
+      await checkLabels(page);
       assert.match(await page.locator('[data-multiplier="0.5"]').textContent(), /0,5×/);
       assert.ok((await overflow('#rv-form')) <= 1);
       await page.locator('#rv-example').click();
       await verdict(page, 'fail');
       assert.match(await page.locator('.rv-lead').textContent(), /24,32/);
+      await page.locator('.rv-samples summary').click();
       for (const width of [320, 360, 390, 430, 768, 800, 900, 1280]) {
         await page.setViewportSize({ width, height: 844 });
-        for (const name of ['#dlg-review', '.rv-body', '#rv-view', '.rv-chart'])
+        for (const name of ['#dlg-review', '.rv-body', '#rv-view', '.rv-chart', '.rv-samples > div'])
           assert.ok((await overflow(name)) <= 1, name + ' ' + width);
+        const row = page.locator('.rv-worst');
+        assert.match(await row.innerText(), /\d+\s*\/\s*\d+/);
+        const verdict = row.locator('td').last();
+        assert.ok(await verdict.isVisible());
+        assert.ok(await verdict.evaluate((el) => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth + 1));
       }
       await page.setViewportSize({ width: 390, height: 844 });
       assert.equal(await page.locator('#rv-options').isVisible(), false);

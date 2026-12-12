@@ -16,9 +16,17 @@ const label = (k) =>
     okShare: t('Success', 'Успех'),
     perHour: t('Cost', 'Расходы'),
     perReq: t('Cost/request', 'Цена запроса'),
-    peak: t('Peak', 'Пик'),
+    perYear: t('Annual cost', 'За год'),
+    perMTok: t('Output cost', 'Цена вывода'),
+    util: t('Utilization', 'Загрузка'),
+    peak: t('Peak load', 'Пик загрузки'),
+    need: t('Nodes needed', 'Нужно нод'),
+    nLlm: t('LLM nodes', 'LLM-ноды'),
     arr: t('Requests', 'Запросы'),
-    hit: t('Cache hits', 'Попадания в кеш'),
+    hit: t('Cache hits', 'Из кэша'),
+    tokPerSec: t('Output rate', 'Скорость выдачи'),
+    bOk: t('Batch done', 'Пакетные · ОК'),
+    bFail: t('Batch failed', 'Пакетные · сбой'),
   })[k] || k;
 
 const transitionLabel = (x) =>
@@ -210,7 +218,7 @@ function warnings(r) {
     list.push(
       t(
         'Some requests do not fit in one node’s KV cache. More replicas alone may not help.',
-        'Есть запросы, которые не помещаются в KV-кеш одного узла. Добавление реплик может не помочь.'
+        'Есть запросы, которые не помещаются в KV-кэш одного узла. Добавление реплик может не помочь.'
       )
     );
   if (r.points.some((p) => [p.a, p.b].some((s) => s.checks.some((c) => c.missing))))
@@ -235,11 +243,28 @@ function windowText(p) {
 function seedText(run) {
   return 'seed ' + run.seed + (run.seeds > 1 ? '–' + (run.seed + run.seeds - 1) : '');
 }
+function eventText(e) {
+  switch (e.m) {
+    case 'spike': return t('spike ×3 for ', 'всплеск ×3 на ') + decimal(e.a) + t(' s', ' с');
+    case 'kill': return t('offline', 'отключение');
+    case 'restore': return t('back online', 'включение');
+    case 'flush': return t('cache flush', 'очистка кэша');
+    case 'setSlow': return e.a ? t('slowdown', 'замедление') : t('normal speed', 'обычная скорость');
+    case 'flag': {
+      const [flag, on] = e.a;
+      if (flag === 'bust') return on ? t('changing prefix', 'меняющийся префикс') : t('stable prefix', 'постоянный префикс');
+      if (flag === 'bloat') return on ? t('longer prompt', 'длинный промпт') : t('normal prompt', 'обычный промпт');
+    }
+  }
+  return e.m;
+}
 function assumptionsText(side) {
   const text = side.nodes
     .filter((n) => n.type === 'source' || n.values.rps != null || n.values.rows != null)
     .map((n) => {
       const v = n.values;
+      const profile = v.profile === 'flat' ? t('steady', 'ровная нагрузка')
+        : v.profile === 'day' ? t('daytime peak', 'пик днём') : v.profile;
       return (
         n.id +
         ' ' +
@@ -251,11 +276,11 @@ function assumptionsText(side) {
             '/' +
             v.out +
             t(' tokens in/out', ' ток. вх./вых.') +
-            (v.profile ? ' · ' + v.profile : ''))
+            (profile ? ' · ' + profile : ''))
       );
     });
   for (const e of side.events)
-    text.push(e.id + ' ' + e.m + ' @ ' + decimal(e.t) + t(' s', ' с') + (e.m === 'spike' ? ' ×3 ' + e.a + t(' s', ' с') : ''));
+    text.push(e.id + ' · ' + decimal(e.t) + t(' s', ' с') + ' · ' + eventText(e));
   return text.join(' / ');
 }
 

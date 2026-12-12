@@ -151,10 +151,10 @@ function choices(ctx, pin, imported) {
     if (n)
       preset(
         'kv',
-        tr('Half the KV cache', 'Вдвое меньше KV-кеша'),
+        tr('Half the KV cache', 'Вдвое меньше KV-кэша'),
         tr(
           'B sets the cache of each LLM node to half the first node’s size.',
-          'В B каждая LLM-нода получит половину размера кеша первой ноды.'
+          'В B каждая LLM-нода получит половину объёма кэша первой ноды.'
         ),
         '@llm.cacheK=' + Math.round(llms[0].p.cacheK / 2)
       );
