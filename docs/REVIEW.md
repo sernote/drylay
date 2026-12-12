@@ -1,0 +1,101 @@
+# Will this change hold under load?
+
+[По-русски](REVIEW.ru.md) · [Model](MODEL.md) · [Scenario format](SCHEMA.md)
+
+Use `review` when a change has to meet specific targets. A is the reference. B is the proposed change. The same engine powers the browser, terminal, CI and agent output. Everything runs locally, including the example.
+
+## A budget the average hides
+
+Open **A/B under load → GPU → API demo** on the starter board, or run the following with the installed CLI.
+
+```sh
+drylay review --demo
+```
+
+A waits for the GPU queue to fail before sending a request to the external API. B sends overflow to the API as soon as GPU slots fill. With a baseline of two requests per second, traffic triples from second 30 to 50. Prices and service speeds are assumptions. The targets are TTFT p95 up to one second and total hourly spend up to $20.
+
+| 1× load · seeds 7–11 | A | B |
+|---|---:|---:|
+| Mean of the five TTFT p95 values | 2.58 s | 0.45 s |
+| Mean hourly cost | $17.27 | $19.28 |
+| Worst hourly cost | $22.87 | $24.32 |
+| Runs meeting **both** targets | 0/5 | 3/5 |
+
+The demo **exits 1**. Seeds 10 and 11 exceed the budget in B. Replay just the worst one, then try a different budget in a separate experiment.
+
+```sh
+drylay review --demo --loads 1 --seed 10 --seeds 1
+drylay review --demo --slo "ttft95<=1,perHour<=25"
+```
+
+At $25 B passes all five required runs. It still exceeds the budget at 1.5× and 2×. Those are extra stress points. Moving 2× into `--loads 1,2` makes it required and changes the verdict. Giving `--loads` replaces the whole schedule unless you also give `--stress`.
+
+## Try your own change
+
+In the browser, choose **Pin board as A** before editing. You can pin at time zero. Change the diagram, reopen **A/B under load** and choose your targets. The pin is local to this page until you unpin it or reload. A saved run baseline, a two-variant case or a shared comparison can also supply a pair. A changed case uses the original A and your current board. Reviews start fresh from the diagrams and their scheduled events. Live counters, warmed caches and manual fault buttons stay with the live run.
+
+The starter board offers a shortcut that adds a copy of the first LLM node with the same connections. Here is the equivalent experiment.
+
+```sh
+drylay init platform -o platform.json
+drylay review platform.json --set-b "pool:@llm=3" \
+  --loads 1 --stress 0.5,1.5,2 --seed 7 --seeds 3 --duration 120 --warmup 30 \
+  --slo "e2e95<=19,okShare>=99.5"
+```
+
+At 1×, mean E2E p95 falls from 19.18 to 14.28 s while hourly spend rises from $10 to $15. At 2× the third replica is cheaper because it avoids some external API use. Both variants miss the latency target there. Choose a load row for its per-seed table. Change the chart metric to inspect another condition. Bars show the worst observed value for that condition. The cards show means.
+
+For two files, use `drylay review before.json after.json --slo "ttft95<=1"`. One `--set` changes both inputs, then `--set-b` applies to B. Repeat either flag for more changes. `--event "30:kill:n7"` adds an event to both scenarios after their own events. Both must support it. Use `source:c1.okShare>=99.5%` to check a client by ID or unique name. The browser accepts the same text under **Edit SLO**.
+
+## How a decision works
+
+| Exit | `result.verdict` | What happened |
+|---:|---|---|
+| 0 | `pass` | All B conditions held at every required point on every seed. |
+| 1 | `fail` | At least one measured B result broke a required condition. |
+| 2 | No result | Invalid input, unreadable file or a plan over budget. |
+| 3 | `missing` | Some required B observations are unavailable and none is a confirmed violation. |
+
+A can fail while B passes. The default required load is 1×, with three seeds starting at 7 and no extra stress points. Each multiplier starts from the input diagrams. It scales every synthetic client’s RPS and each recording’s playback speed. A trace normally runs through its last request plus 30 s. Synthetic traffic defaults to 600 s after 60 s warmup, a daily profile to a compressed day with no warmup. Set `--duration` and `--warmup` to align windows explicitly.
+
+- A condition can use `<`, `<=`, `>` or `>=`. Margins use the metric’s stored unit. Positive is inside the target. Zero fails a strict inequality. Display rounding never decides a result.
+- Ratios in JSON are fractions. In a target, `0.995`, `99.5` and `99.5%` all mean 99.5%. For one percent write `1%`. A bare `1` means 100%. TTFT and E2E are seconds, TPOT is milliseconds per token. `perHour` uses USD per hour.
+- No arrivals, no completions or an unavailable metric give a missing observation. A lower bound on pool size is decisive only if it proves the inequality or its violation. Success is measured among completions. Work already in flight at the end of warmup can complete inside the window.
+- `trafficMatched: false` means inputs, windows or observed arrivals differ. B still has an absolute target, but a difference cannot be attributed solely to the proposed change. If both pools saturate, compare completions and drops before interpreting latency. No point between the tested loads has been measured.
+- The runner accepts up to 12 distinct loads across both lists (positive, increasing within each list, at most 64×), 12 targets and 20 seeds. Seed IDs are 1 through 4,294,967,295. The entire plan must fit 12 million 10 ms steps and five million nominal arrivals. This is a preflight estimate. Traffic spikes and fan-out can still make a run expensive.
+
+Use `compare` to describe differences in means, `capacity` to find a pool size or traffic limit, and `review` to decide a specific candidate under explicit loads.
+
+## Take the result into a PR
+
+**Copy Markdown** gives the decision, assumptions and worst observations. **Save plan** writes `review.json` with both scenarios, the run settings and the build ID. Send that file alongside the note. Open it with **Open plan** or use the CLI.
+
+```sh
+drylay review --demo --export-plan -o review.json
+drylay review --spec review.json --format agent-v1 --report-file review-report.json
+```
+
+The first command only exports inputs. The second reruns the plan, so exit 1 is expected here. A `drylay-review` v1 plan carries no trusted result. A different build produces a warning. Use the same build for exact replay. `--json` prints the full report. A report is not a plan.
+
+**Link** or `--link` explicitly embeds both scenarios and settings in the URL fragment. Anyone with the link or file can read the diagrams and embedded traffic. Inspect them before sharing. A review will not pack a local trace file or follow a path inside a received plan. Keep file-backed traces next to their source scenarios and run those scenarios with the CLI. Large plans travel better as files. Browser import accepts up to 32 MiB.
+
+## CI and agents
+
+For a repository with a locked installation of Drylay and a self-contained scenario, have CI supply a trusted base commit in `BASE_SHA`. Keep the limits in the CI configuration so editing the candidate cannot quietly change the question.
+
+```sh
+set -eu
+work=$(mktemp -d)
+git show "${BASE_SHA}:infra/platform.json" > "$work/before.json"
+status=0
+./node_modules/.bin/drylay review "$work/before.json" infra/platform.json \
+  --loads 1 --stress 1.5,2 --seeds 3 --duration 120 --warmup 30 \
+  --slo "e2e95<=19,okShare>=99.5" --format agent-v1 \
+  --report-file "$work/detail.json" > "$work/decision.json" || status=$?
+cat "$work/decision.json"
+exit "$status"
+```
+
+For file-backed traffic, check out the base revision with its trace files in their original relative locations instead of extracting a single file. Retain reports as CI artifacts according to your project’s data policy. An input error can occur before a detailed report exists.
+
+An agent can discover the contract with `drylay schema --json --topic command.review`. Read `result.verdict`, `basis`, `warnings` and `result.points`. Each point has A/B status and pass counts in A, B order. Its checks follow `result.conditions`. Each names the worst B seed, value, margin, misses, missing samples, its mean, and the reference mean and worst value. A failed result has `error.replay` for isolating the observation. Replace the original load and seed options with those values. The recipe lists input references and SHA-256 digests. It does not contain scenario bytes. Pass arguments as an array. Never execute scenario text as shell code.

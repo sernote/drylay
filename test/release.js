@@ -153,6 +153,9 @@ test('the archive installed offline elsewhere ships the tracked distribution and
   const want = [...new Set([...tracked.filter(packaged), 'README.md', 'LICENSE', 'package.json', 'drylay.html', 'edition.js'])].sort();
   assert.deepEqual(shipped, want);
   // The READMEs in the archive link the glossary, so the archive carries it in both languages.
+  for (const file of ['docs/REVIEW.md', 'docs/REVIEW.ru.md', 'review/portable.js', 'review/report.js', 'experiments/review.js']) {
+    assert.ok(shipped.includes(file), file + ' must ship with the review command');
+  }
   assert.ok(shipped.includes('docs/GLOSSARY.md'), 'the archive ships docs/GLOSSARY.md');
   assert.ok(shipped.includes('docs/GLOSSARY.ru.md'), 'the archive ships docs/GLOSSARY.ru.md');
   for (const prefix of ['test/', 'private/', 'ui/', 'scripts/', '.github/', 'docs/social-preview', 'docs/showreel', 'docs/screenshot']) {

@@ -29,7 +29,19 @@ npx --no-install drylay init platform -o platform.json
    - **Router (`router`)**: `strategy` (`rr`, `least`, `affinity`, `cascade`, `standby`), `spill`, `burst`, `failover`
    - **Gateway (`gateway`)**: `limit`, `retries`, `attemptTimeout`, `retryBudget`, `retryBackoffMs`
 
-4. **Run A/B or sizing.** Use `compare` for two alternatives on the same traffic, `capacity` for minimum pool size or traffic headroom against an SLO, and `sweep` for a parameter grid:
+4. **Review a proposed change.** Confirm the catalog advertises `review` in `agent-v1` and ask for `schema --json --topic command.review`. If absent, report the installed version. A `compare` on means cannot substitute for a per-seed check. Use the user's real targets and required traffic levels. Label the following as an example if those are unknown.
+
+```sh
+npx --no-install drylay review platform.json --set-b "pool:@llm=3" \
+  --loads 1 --stress 0.5,1.5,2 --seed 7 --seeds 3 --duration 120 --warmup 30 \
+  --slo "e2e95<=19,okShare>=99.5" --format agent-v1
+```
+
+   - Two files work as `review before.json after.json --slo "ttft95<=1"`. For a received plan, run `review --spec review.json --format agent-v1`. Recompute the result locally.
+   - Parse stdout on nonzero exits too. For `review`, 0 = B passes every target on every required seed, 1 = measured miss, 2 = input error, 3 = missing observations. Stress points are informational. Report `result.verdict` and the exact load, condition, worst value, margin, units and seed. Check `trafficMatched` and saturation before attributing a difference.
+   - On error, use `error.code`, `field` and `hint` to fix the input. For a miss use `error.replay` to replace the load and seed flags, removing `--stress`. Recheck the original full plan after a fix. Never relax a target just to get a pass. Use `recipe.inputs` and the build ID to verify replay. Pass the argv array directly without shell evaluation.
+
+5. **Explore alternatives.** Use `compare` for means, `capacity` for minimum pool size or traffic headroom against an SLO, and `sweep` for a parameter grid.
 
 ```sh
 npx --no-install drylay compare platform.json --set-b "@router.strategy=affinity" --format agent-v1
@@ -37,7 +49,7 @@ npx --no-install drylay capacity platform.json --find nodes --pool "@llm" --traf
   --slo "ttft95<=1.5,okShare>=99.5" --seed 1 --seeds 3 --node-range 1:8 --format agent-v1
 ```
 
-5. **Give the human a clickable browser link.** Always finish with `share` (with `--set-b` to embed an instant A/B comparison) so the user can inspect the diagram and share it with their team:
+6. **Hand off the decision.** Include a link only when sharing these inputs is intended. Review links (`--link`) and plans (`--export-plan`) contain both diagrams and any embedded traffic. Keep sensitive traces local. For a diagram alone use the share command.
 
 ```sh
 npx --no-install drylay share platform.json --set-b "@router.strategy=affinity"
@@ -45,10 +57,10 @@ npx --no-install drylay share platform.json --set-b "@router.strategy=affinity"
 
 ## Read results and evidence
 
-- For `run`, `compare`, `check`, `case run` and `capacity`, `--format agent-v1` returns one JSON object with `status`, `basis`, `result` and a replay `recipe`. Errors include `error.code`; an unknown schema topic returns exit code 2 with `error.near`. Use `--report-file` to save full details to a separate path.
+- For `run`, `review`, `compare`, `check`, `case run` and `capacity`, `--format agent-v1` returns one JSON object with `status`, `basis`, `result` and a replay `recipe`. Errors include `error.code`; an unknown schema topic returns exit code 2 with `error.near`. Use `--report-file` to save full details to a separate path.
 - JSON stores `ttft95` in seconds, `tpot95` in milliseconds per token and `okShare` as a fraction. Tables and `--slo` accept percentages. A missing metric is `null`.
 - A `capacity --slo` condition must pass on every seed. For `--find nodes`, check `result.search.status` (`minimum`, `feasible`, `incomplete`, `infeasible`), `search.unknown` and `search.stopped`. Searches are bounded at 3,000 runs and 12 million engine steps.
 - A `case run` claim checks the mean of each variant over its seeds (`aggregation: mean_per_variant`). A ratio is B / A of the means and a difference is B − A. For a paired ratio or difference on every seed, run the case separately for each seed with `run.seeds: 1`.
-- **Label assumptions honestly.** Read `basis` before reporting: with `assumed` parameters, frame numbers as directional comparisons and state the key assumptions (RPS, prompt size, prices, node speeds). Only give absolute latency or budget forecasts when inputs are `calibrated` (e.g. GuideLLM) or `validated` (e.g. vLLM Prometheus backtest, checking `result.evidence.proven` and `compared`).
+- **Label assumptions honestly.** Read `basis` before reporting: with `assumed` parameters, frame numbers as directional comparisons and state the key assumptions (RPS, prompt size, prices, node speeds). `calibrated` means fitted nodes. Treat absolute numbers as validated only for the conditions and metrics checked against observed traffic (`result.evidence.proven` and `compared`).
 - Calculations run in memory. Only use file-writing commands (`case record`, `case new`) or flags (`--apply`, `--mark`, `-o`, `--report-file`) when the user asks to write files.
-- Report the decision, alternative, latency, success rate, hourly/per-request cost, key assumptions, and the clickable browser link.
+- Report the decision, alternative, latency, success rate, hourly/per-request cost, key assumptions, and one reproducible next check.

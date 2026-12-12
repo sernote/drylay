@@ -111,7 +111,7 @@ test('writes are discoverable: case record and case new always write, --apply, -
   assert.deepEqual(ops.backtest.writeFlags, ['--mark', '-o']);
   for (const id of ['sweep', 'schema']) assert.deepEqual([ops[id].writes, ops[id].writeFlags], ['on-flag', ['-o']], id);
   // The commands that answer with --format agent-v1 also write the report it names with --report-file.
-  for (const id of ['run', 'compare', 'check', 'case.run', 'capacity']) assert.deepEqual([ops[id].writes, ops[id].writeFlags], ['on-flag', ['-o', '--report-file']], id);
+  for (const id of ['run', 'compare', 'check', 'case.run', 'capacity', 'review']) assert.deepEqual([ops[id].writes, ops[id].writeFlags], ['on-flag', ['-o', '--report-file']], id);
   assert.ok(topic('command.case.record').writes.some((w) => w.always === true));
   assert.ok(topic('command.backtest').writes.some((w) => w.flag === '--mark'));
 });
@@ -340,7 +340,7 @@ test('every drylay command of the English and Russian READMEs runs on the instal
       const [name] = args[0] === '--lang' ? args.slice(2) : args;
       seen.add(name);
     }
-    for (const name of ['case', 'schema', 'init', 'capacity']) assert.ok(seen.has(name), `${file} shows ${name}`);
+    for (const name of ['case', 'schema', 'init', 'capacity', 'review']) assert.ok(seen.has(name), `${file} shows ${name}`);
     assert.ok(commands.some((args) => args.includes('timestamp-in-prompt') && args.length <= 5), `${file} runs the bundled case by its short name`);
   }
 });

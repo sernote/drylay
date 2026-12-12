@@ -8,6 +8,10 @@ Drylay runs the same discrete-time simulation in a browser and in Node.js. The e
 2. The [simulator](core/sim.js) creates a fresh state for each node and owns simulated time, the event queue, random streams and report counters. The [node catalog](nodes/index.js) supplies the definitions. A definition provides field defaults and behavior hooks such as request handling, scheduling and fault recovery.
 3. Each simulation step advances time and processes work. Reports feed the [metric catalog](metrics/catalog.js), [experiment runners](experiments/) and [calibration and backtest tools](evidence/). Given the same scenario, settings, seed and build, the simulated result can be replayed.
 
+## A/B under load
+
+[The review runner](experiments/review.js) validates a complete schedule before it starts. Each side starts from a fresh graph at each load. The runner yields between simulation chunks for the [browser controller](ui/review.js) and runs synchronously for the [CLI adapter](cli/review.js). Both use the same [portable plan](review/portable.js) and [Markdown report](review/report.js). Plans carry inputs, including embedded trace rows. Results are recomputed locally. [Decision rules and replay](docs/REVIEW.md).
+
 ## Entry points
 
 | Reader or caller | Entry point | Where changes belong |

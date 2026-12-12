@@ -42,6 +42,18 @@ npx @ser_no/drylay case run timestamp-in-prompt
 
 With a stable prefix, three rented replicas serve 69.8% of prompt tokens from cache. Put a fresh timestamp first and the cache drops to 0%. Across the same five seeds, p95 time to first token rises from **0.28 s to 2.57 s**. Both variants cost $15/hour, but peak load jumps past the 75% sizing target to 97.4%, requiring at least a fourth replica. The case uses assumed node speeds and prices. [Scenario and results](cases/timestamp-in-prompt) · [Open in the simulator](https://drylay.tech/?case=timestamp-in-prompt)
 
+## Does the change pass on every seed?
+
+Open **A/B under load** on the [board](https://drylay.tech/) to compare two LLM nodes with three. Choose **GPU → API demo** to see why a passing mean can hide a budget miss. Early spill cuts mean TTFT p95 from **2.58 to 0.45 s**. The mean cost is **$19.28/h**, yet two of five runs cost more than $20/h. Seed 10 reaches **$24.32/h**.
+
+The example `review --demo` therefore exits 1. Test a $25 budget to see B pass at 1× while 2× still exceeds the budget.
+
+```sh
+npx @ser_no/drylay review --demo --slo "ttft95<=1,perHour<=25"
+```
+
+Use **Copy Markdown** for a PR and **Save plan** for exact replay with `drylay review --spec review.json`. [Review your own change, set required loads and run in CI](docs/REVIEW.md).
+
 ## Give your agent the skill
 
 Run this once in the project where you use Claude Code, Codex or Cursor (works on Node.js 18+ without a separate installer and writes `.claude/skills/drylay/SKILL.md` and `.agents/skills/drylay/SKILL.md`):
@@ -52,7 +64,7 @@ npx @ser_no/drylay skill install
 
 Ask your agent: *“What happens to p95 latency if we drop the timestamp from the prompt prefix and switch the router to `affinity`? And how many replicas do we need at twice the traffic?”*
 
-The agent edits the platform JSON, runs the dry test in the CLI and brings back before/after numbers plus a clickable A/B browser link (`share --set-b`) before you touch prod. CLI catalog: `npx @ser_no/drylay schema --json`. [Read the skill](.claude/skills/drylay/SKILL.md)
+The agent can return the verdict, worst seed, margin and replay recipe. Discover the contract with `npx @ser_no/drylay schema --json --topic command.review`. Ask for a link only if the diagrams and embedded traffic can be shared. [Read the skill](.claude/skills/drylay/SKILL.md)
 
 ## Test a change on your platform
 
