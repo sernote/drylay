@@ -1,0 +1,83 @@
+'use strict';
+// The browser and CLI share one transfer format, independently of the file or URL carrying it.
+const { t } = require('../i18n.js');
+const { registry } = require('../nodes/index.js');
+const { inspectDocument, exportScenario } = require('../scenario/document.js');
+const { settings, prepare, basis, invalid, checkGraph } = require('../experiments/review-plan.js');
+const object = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+// Runtime trace speed is not an ordinary scenario parameter. Keep it in this format only.
+// File-backed traces are never packed implicitly, even when the CLI has resolved the path.
+function snapshot(g) {
+  if (g.nodes.some((n) => n.traceFile || typeof n.trace === 'string'))
+    invalid(
+      'trace',
+      t(
+        'Plan export needs embedded trace rows. Local traffic files stay private.',
+        'Для экспорта плана встройте строки трафика в JSON. Локальные файлы не пересылаются.'
+      ),
+      'trace_unavailable'
+    );
+  const doc = exportScenario(g);
+  doc.basis = basis(g);
+  if (doc.basis === 'assumed') delete doc.basisNote;
+  for (const [i, n] of g.nodes.entries()) if (n.trace && n.traceRate && n.traceRate !== 1) doc.nodes[i].traceRate = n.traceRate;
+  return doc;
+}
+function restore(doc, field) {
+  if (!object(doc) || !Array.isArray(doc.nodes) || !Array.isArray(doc.edges))
+    invalid(field, t('Expected two scenario documents.', 'Нужны две схемы.'));
+  if (doc.nodes.some((n) => typeof n?.trace === 'string' || n?.traceFile != null))
+    invalid(
+      field,
+      t('A portable plan cannot read a local traffic file.', 'План для повтора не может читать локальные файлы.'),
+      'trace_unavailable'
+    );
+  if (doc.cfg?.thr != null && (!Number.isFinite(doc.cfg.thr) || doc.cfg.thr < 10 || doc.cfg.thr > 100))
+    invalid(field, t('Invalid utilization target.', 'Некорректная цель по загрузке.'));
+  let input;
+  try {
+    input = inspectDocument(doc, registry);
+  } catch (e) {
+    invalid(field, e.message);
+  }
+  const { graph, diagnostics } = input;
+  if (diagnostics.length) invalid(field, diagnostics[0].message || diagnostics[0].path, 'invalid_scenario');
+  for (const [i, n] of graph.nodes.entries()) {
+    const rate = doc.nodes[i].traceRate;
+    if (rate === undefined) continue;
+    if (!Array.isArray(n.trace) || !Number.isFinite(rate) || rate <= 0)
+      invalid(field, t('Invalid trace speed.', 'Неверная скорость повтора трафика.'));
+    n.traceRate = rate;
+  }
+  checkGraph(graph, field);
+  return graph;
+}
+function makePlan(a, b, options, buildId) {
+  const doc = { kind: 'drylay-review', v: 1, ...(buildId ? { buildId } : {}), a: snapshot(a), b: snapshot(b), run: settings(options) };
+  // Refuse a lossy export, e.g. an override that exceeded the portable scenario bounds.
+  readPlan(doc);
+  return doc;
+}
+function readPlan(doc) {
+  if (doc?.kind !== 'drylay-review' || doc.v !== 1 || !object(doc.run) || (doc.buildId != null && typeof doc.buildId !== 'string')) {
+    invalid('plan', t('Expected a drylay-review v1 file.', 'Ожидается файл drylay-review v1.'));
+  }
+  const a = restore(doc.a, 'a'),
+    b = restore(doc.b, 'b'),
+    run = settings(doc.run);
+  prepare(a, b, run);
+  return { a, b, run, buildId: doc.buildId || null };
+}
+
+// A regular board link can open the two graphs too. Only a receiver that knows v1 can run a review.
+function linkDocument(plan) {
+  const { a, b, v, buildId, run } = plan;
+  return { ...a, ab: { graphB: b, review: { v, buildId, run } } };
+}
+function fromLink(doc) {
+  const { ab, ...a } = doc;
+  const { v, buildId, run } = ab.review;
+  return readPlan({ kind: 'drylay-review', v, buildId, run, a, b: ab.graphB });
+}
+module.exports = { makePlan, readPlan, linkDocument, fromLink };

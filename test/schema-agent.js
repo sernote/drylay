@@ -59,7 +59,7 @@ test('schema --json answers briefly with the contract version, the build and eve
   assert.equal(top.buildId, edition.buildId);
   assert.match(top.buildId, /^[0-9a-f]{64}$/);
   const ids = top.operations.map((o) => o.id);
-  assert.deepEqual(ids, ['run', 'compare', 'sweep', 'capacity', 'calibrate', 'backtest', 'share', 'schema', 'init', 'check', 'help', 'case.list', 'case.run', 'case.record', 'case.check', 'case.new', 'skill.install']);
+  assert.deepEqual(ids, ['run', 'compare', 'sweep', 'capacity', 'review', 'calibrate', 'backtest', 'share', 'schema', 'init', 'check', 'help', 'case.list', 'case.run', 'case.record', 'case.check', 'case.new', 'skill.install']);
   const capacity = top.operations.find((o) => o.id === 'capacity');
   assert.equal(capacity.topic, 'command.capacity');
   assert.equal(typeof capacity.summary, 'string');
@@ -188,7 +188,7 @@ test('the catalog is immutable: a caller changing one answer does not change the
 // commands with --json now names schema, and schema lists its two new flags.
 test('the legacy interface keeps its text, except where schema now takes --json and --topic', () => {
   const r = (lang, ...args) => { const x = ask(official.bin, args, lang); return [x.status, x.stderr]; };
-  const json = 'run, compare, sweep, capacity, calibrate, backtest, schema, case list, case run, case record, case check';
+  const json = 'run, compare, sweep, capacity, review, calibrate, backtest, schema, case list, case run, case record, case check';
   assert.deepEqual(r('en', 'help', '--json'), [2, `Error: Flag --json does not apply to help. Supported commands: ${json}\n`]);
   assert.deepEqual(r('en', 'check', 'x.json', '--json'), [2, `Error: Flag --json does not apply to check. Supported commands: ${json}\n`]);
   assert.deepEqual(r('ru', 'help', '--json'), [2, `Ошибка: Флаг --json не действует в команде help. Он есть у: ${json}\n`]);
@@ -198,7 +198,7 @@ test('the legacy interface keeps its text, except where schema now takes --json 
   assert.deepEqual(r('ru', 'run', 'x', '--topic', 'a'), [2, 'Ошибка: Флаг --topic не действует в команде run. Он есть у: schema\n']);
   // Unchanged: the flags of other commands, inapplicable flags and the --topic of schema without --json.
   assert.deepEqual(r('en', 'run', 'x', '--bogus'), [2, 'Error: Unknown flag --bogus. Flags for run: --duration, --warmup, --seed, --seeds, --set, --event, --json, -o.\n']);
-  assert.deepEqual(r('en', 'run', 'x', '--slo', 'a'), [2, 'Error: Flag --slo does not apply to run. Supported commands: compare, sweep, capacity\n']);
+  assert.deepEqual(r('en', 'run', 'x', '--slo', 'a'), [2, 'Error: Flag --slo does not apply to run. Supported commands: compare, sweep, capacity, review\n']);
   // The installed command names itself where the checkout says node cli.js.
   assert.deepEqual(r('en', 'schema', '--topic', 'node.llm'), [2, 'Error: --topic needs --json, e.g. drylay schema --json --topic node.llm\n']);
   assert.deepEqual(r('ru', 'schema', '--topic', 'node.llm'), [2, 'Ошибка: --topic работает только с --json, например drylay schema --json --topic node.llm\n']);
@@ -275,7 +275,7 @@ test('every command and flag the help text names is in the catalog, and the cata
 test('the help names --format agent-v1, --report-file and --node-range in both languages', () => {
   const ops = Object.fromEntries(JSON.parse(schema().stdout).operations.map((o) => [o.id, o]));
   const agentCommands = Object.values(ops).filter((o) => o.formats.includes('agent-v1')).map((o) => o.id.replace('.', ' '));
-  assert.deepEqual(agentCommands, ['run', 'compare', 'capacity', 'check', 'case run']);
+  assert.deepEqual(agentCommands, ['run', 'compare', 'capacity', 'review', 'check', 'case run']);
   for (const lang of ['en', 'ru']) {
     const help = ask(official.bin, ['help'], lang).stdout;
     const format = /\n {2}--format agent-v1 {3,}(\S.*)\n/.exec(help);

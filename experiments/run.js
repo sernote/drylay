@@ -49,13 +49,26 @@ function standbyCounts(sim, g) {
 // One seed in an explicit window. Events count from the start of measurement. The warmup steps the same simulator and
 // then resets only its meters; queues, caches, timers and random numbers carry on.
 function runOnce(g, o) {
+  // An infinite chunk never yields. Browser reviews can pause the identical run between chunks.
+  return runInChunks(g, o, Infinity).next().value;
+}
+
+function* runInChunks(g, o, chunk = 64) {
+  if (!(chunk >= 1)) throw new RangeError('Expected a positive step count');
   const sim = new Sim(g, o.seed);
   sim.plan = T.planOf(g, o.events).map((a) => ({ ...a, t: a.t + o.warmup }));
   const warm = Math.round(o.warmup / STEP), steps = Math.round(o.duration / STEP);
-  for (let i = 0; i < warm; i++) sim.step(STEP);
+  function* advance(count) {
+    for (let i = 0; i < count;) {
+      const end = Math.min(count, i + chunk);
+      while (i < end) { sim.step(STEP); i++; }
+      if (i < count) yield;
+    }
+  }
+  yield* advance(warm);
   if (warm) sim.resetStats();
   if (!o.replicas) {
-    for (let i = 0; i < steps; i++) sim.step(STEP);
+    yield* advance(steps);
     const standby = standbyCounts(sim, g);
     return { s: sim.summary(g.cfg.thr, true), nodes: sim.nodeReport(), ...(standby ? { standby } : {}) };
   }
@@ -135,4 +148,4 @@ const violations = (conditions, target) => conditions.filter((c) => !holds(c, me
   k: c.k, op: c.op, v: c.v, value: metricValue(target, c),
 }));
 
-module.exports = { KEYS, SOURCE_KEYS, parseDuration, plan, runOnce, standbyCounts, aggregate, runSeeds, resolveSlo, metricValue, violations };
+module.exports = { KEYS, SOURCE_KEYS, parseDuration, plan, runOnce, runInChunks, standbyCounts, aggregate, runSeeds, resolveSlo, metricValue, violations };

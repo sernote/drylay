@@ -17,6 +17,11 @@ const requested = (argv) => argv.some((a, i) => a === '--format' && argv[i + 1] 
 const SCHEMA = msg("Run node cli.js schema --json: each command lists its formats, and its topic lists its flags.");
 const OVERRIDE = msg("Use \"node.parameter=value\", \"traffic=1.5\", \"pool:@llm=6\" or \"cfg.thr=80\". Select a node by name, ID, wildcard or type, e.g. @llm.");
 const HINT = {
+  invalid_loads: msg("Use increasing, disjoint lists, e.g. --loads 1 --stress 1.5,2."),
+  missing_metric: msg("Inspect arrivals and completions in --report-file. Check the window and whether the metric exists for this graph."),
+  review_limit: msg("Reduce seeds, the number of loads or the window. See node cli.js schema --json --topic command.review."),
+  trace_unavailable: msg("Run review on the original scenario files or explicitly embed the traffic before export."),
+  invalid_review: msg("Use --demo or supply A, B and --slo. A saved plan must be drylay-review v1."),
   missing_command: msg("Name a command first, e.g. node cli.js run scenarios/gateway.json --format agent-v1."),
   unknown_command: SCHEMA, unknown_flag: SCHEMA, missing_value: SCHEMA, flag_not_applicable: SCHEMA, missing_argument: SCHEMA,
   unsupported_format: SCHEMA,

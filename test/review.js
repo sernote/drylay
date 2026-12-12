@@ -1,0 +1,193 @@
+'use strict';
+// A change review judges each observation, never a mean of percentiles.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { loadMeasured } = require('../cli/load-scenario.js');
+const { withSets } = require('../experiments/variants.js');
+const { review, reviewSteps, transition } = require('../experiments/review.js');
+const { makePlan, readPlan } = require('../review/portable.js');
+const { parseGoals, parseLoads } = require('../experiments/review-plan.js');
+const { runSeeds } = require('../experiments/run.js');
+
+const example = () => loadMeasured('cases/gpu-burst-to-api/scenario.json').g;
+const pair = (g = example()) => [g, withSets(g, ['@router.strategy=least'])];
+const opts = { loads: [1], duration: 120, warmup: 0, seed: 7, seeds: 5, slo: 'ttft95<=1,perHour<=20' };
+const short = { ...opts, duration: 30, seeds: 1, slo: 'arr>=1' };
+
+test('the cheaper-looking mean hides two budget misses and the exact seed is reproducible', () => {
+  const [a, b] = pair();
+  const x = review(a, b, opts);
+  const point = x.points[0];
+  assert.equal(x.verdict, 'fail');
+  assert.equal(point.b.passed, 3);
+  assert.equal(point.a.passed, 0);
+  assert.equal(point.b.mean.perHour.toFixed(2), '19.28');
+  const budget = point.b.checks[1];
+  assert.equal(budget.misses, 2);
+  assert.equal(budget.seed, 10);
+  assert.equal(budget.worst.toFixed(2), '24.32');
+  assert.equal(budget.worst, runSeeds(b, { ...opts, seed: 10, seeds: 1 }).mean.perHour);
+  assert.deepEqual(
+    point.b.runs.filter((r) => r.violations.length).map((r) => r.seed),
+    [10, 11]
+  );
+});
+
+test('a broken baseline does not block a good candidate, and loads start from the original graphs', () => {
+  const [a, b] = pair(),
+    before = JSON.stringify([a, b]),
+    progress = [];
+  const x = review(a, b, { ...opts, loads: [0.5, 1], slo: 'ttft95<=1,perHour<=25' }, (p) => progress.push(p));
+  assert.equal(x.verdict, 'pass');
+  assert.equal(x.points[1].a.passed, 0);
+  assert.equal(x.points[1].b.passed, 5);
+  assert.equal(x.points[1].b.mean.ttft95, runSeeds(b, opts).mean.ttft95);
+  assert.equal(JSON.stringify([a, b]), before);
+  assert.equal(progress.at(-1).done, 20);
+  assert.equal(progress.at(-1).total, 20);
+});
+
+test('typed limits reject bad data before running the simulator', () => {
+  for (const s of ['', '0', '-1', '1,,2', '1,1.0', '1,0.5', 'Infinity', '2x', '1e100', '.'])
+    assert.throws(() => parseLoads(s), { code: 'invalid_loads' }, s);
+  for (const s of ['', 'ttft95<..', 'ttft95<=1.2.3', 'foo<5', 'okShare>=120%', 'ttft95<=2%', 'okShare>=Infinity', 'source:foo.peak<1'])
+    assert.throws(() => parseGoals(s), { code: 'invalid_condition' }, s);
+  assert.equal(parseGoals('okShare>=0.5%')[0].v, 0.005);
+  assert.equal(parseGoals('okShare>=0.5')[0].v, 0.5);
+  assert.equal(parseGoals('okShare>=99.5')[0].v, 0.995);
+  for (const extra of [
+    { seeds: 0 },
+    { seed: 0 },
+    { seeds: 1.5 },
+    { duration: 0 },
+    { warmup: -1 },
+    { duration: 1e12 },
+    { seed: NaN },
+    { loads: [Infinity] },
+  ]) {
+    let called = false;
+    assert.throws(() =>
+      review(...pair(), { ...short, ...extra }, () => {
+        called = true;
+      })
+    );
+    assert.equal(called, false);
+  }
+});
+
+test('stress points are informative, even when the candidate misses a target there', () => {
+  const x = review(...pair(), { ...opts, stress: [0.5, 1.5], slo: 'ttft95<=1,perHour<=25' });
+  assert.equal(x.verdict, 'pass');
+  assert.deepEqual(
+    x.points.map((p) => [p.load, p.required, p.transition]),
+    [
+      [0.5, false, 'fixed'],
+      [1, true, 'fixed'],
+      [1.5, false, 'both_fail'],
+    ]
+  );
+  assert.equal(x.points[2].checks[1], 'both_fail');
+  assert.equal(x.points[1].b.checks[1].margin, 25 - x.points[1].b.checks[1].worst);
+  assert.deepEqual(
+    [
+      ['pass', 'pass'],
+      ['fail', 'pass'],
+      ['pass', 'fail'],
+      ['fail', 'fail'],
+      ['missing', 'fail'],
+    ].map((p) => transition(...p, true)),
+    ['both_pass', 'fixed', 'regression', 'both_fail', 'missing']
+  );
+});
+
+test('a tiny sample, no client or cost alone never fabricates a pass', () => {
+  const [a, b] = pair();
+  const x = review(a, b, { ...short, duration: 0.01, slo: 'perHour<=500' });
+  assert.equal(x.verdict, 'missing');
+  assert.equal(x.points[0].b.checks[0].missing, 1);
+  assert.equal(x.points[0].b.checks[0].margin, null);
+  assert.throws(() => review({ ...a, nodes: [] }, b, short), { code: 'no_source' });
+  assert.throws(() => review(a, b, { ...short, stress: [1] }), { code: 'invalid_loads' });
+  assert.throws(() => review(a, b, { ...short, duration: 9e6 }), { code: 'review_limit' });
+  assert.throws(() => review(a, b, { ...short, slo: 'source:typo.okShare>0' }), { code: 'unknown_source' });
+});
+
+test('structural matching, client targets and the effective branch order matter', () => {
+  const [a, b] = pair();
+  const x = review(a, b, { ...short, slo: 'source:c1.okShare>=99' });
+  assert.equal(x.trafficMatched, true);
+  assert.equal(x.verdict, 'pass');
+  assert.deepEqual(x.changes, [{ node: 'r1', field: 'strategy', from: 'standby', to: 'least' }]);
+  const moved = withSets(a, []);
+  for (const n of moved.nodes) {
+    n.x += 1024;
+    n.y += 21;
+  }
+  assert.deepEqual(review(a, moved, short).changes, []);
+  moved.nodes.find((n) => n.id === 'a1').y = -500;
+  assert.equal(review(a, moved, short).changes[0].field, 'calls');
+  for (const set of ['@source.out=128', '@source.prompt=777', 'traffic=0.5']) {
+    const y = review(a, withSets(a, [set]), short);
+    assert.equal(y.trafficMatched, false, set);
+    assert.equal(y.points[0].transition, 'different_workloads');
+    if (set !== 'traffic=0.5') assert.equal(y.points[0].a.mean.arr, y.points[0].b.mean.arr);
+  }
+  const other = withSets(a, []);
+  other.nodes[0].id = 'somebody-else';
+  other.edges[0].from = 'somebody-else';
+  assert.throws(() => review(a, other, short), { code: 'invalid_event' });
+  for (const e of other.events) if (e.node === 'c1') e.node = other.nodes[0].id;
+  assert.ok(review(a, other, short).points[0].trafficReasons.includes('clients'));
+  const spiked = withSets(a, []);
+  spiked.events.push({ t: 2, do: 'spike', node: 'c1', sec: 2 });
+  assert.ok(review(a, spiked, short).points[0].trafficReasons.includes('events'));
+});
+
+test('portable replay and chunked stepping reproduce every observation without carrying the verdict', () => {
+  const [a, b] = pair();
+  const run = { ...short, seeds: 2, loads: [0.75, 1], warmup: 2, duration: 12 };
+  const spec = JSON.parse(JSON.stringify(makePlan(a, b, run, 'test-build')));
+  assert.equal(spec.verdict, undefined);
+  const restored = readPlan(spec);
+  const job = reviewSteps(restored.a, restored.b, restored.run, 17);
+  let next,
+    chunks = 0;
+  do {
+    next = job.next();
+    chunks++;
+  } while (!next.done);
+  assert.ok(chunks > 500);
+  assert.deepEqual(next.value, review(a, b, run));
+  assert.throws(() => readPlan({ ...spec, v: 2 }), { code: 'invalid_review' });
+  spec.b.nodes[0].p.rps = '4rps';
+  assert.throws(() => readPlan(spec), { code: 'invalid_scenario' });
+});
+
+test('trace multipliers change the window and evidence, not the original rows', () => {
+  const g = example(),
+    client = g.nodes[0];
+  delete g.events;
+  client.trace = [
+    { t: 0, prompt: 50, out: 10, session: 'sensitive' },
+    { t: 4, prompt: 40, out: 10 },
+  ];
+  g.basis = 'validated';
+  const b = withSets(g, ['traffic=2']);
+  const spec = makePlan(g, b, { ...short, loads: [0.5, 1], duration: null });
+  const restored = readPlan(spec);
+  const r = review(restored.a, restored.b, restored.run);
+  assert.equal(r.trafficMatched, false);
+  assert.deepEqual(
+    r.points.map((p) => [p.a.duration, p.b.duration, p.a.basis, p.b.basis]),
+    [
+      [38, 34, 'assumed', 'assumed'],
+      [34, 32, 'validated', 'assumed'],
+    ]
+  );
+  assert.ok(!JSON.stringify(r).includes('sensitive'));
+  assert.equal(client.trace[1].t, 4);
+  assert.throws(() => makePlan({ ...g, nodes: [{ ...client, traceFile: 'raw.secret' }] }, b, short), { code: 'trace_unavailable' });
+  assert.throws(() => readPlan({ ...spec, a: { ...spec.a, nodes: [{ ...client, trace: 'local.secret' }] } }), {
+    code: 'trace_unavailable',
+  });
+});

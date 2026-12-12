@@ -141,6 +141,7 @@ function makeRecipe(r) {
     conditions: r.conditions || null,
     metrics: r.metrics || null,
     basis: r.basis != null ? r.basis : null,
+    ...(r.schedule ? { schedule: r.schedule } : {}),
     ...(r.budget ? { budget: r.budget } : {}),
   };
 }

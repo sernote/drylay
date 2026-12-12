@@ -70,6 +70,7 @@ function parseArgs(argv, cmd, extra = []) {
     if (!isFlag(a)) { pos.push(a); where.push(i); continue; }
     const k = ALIAS.has(a) ? ALIAS.get(a) : a.slice(2);
     if (!(ALIAS.has(a) || (a.startsWith('--') && (KNOWN.has(k) || ANY.includes(k) || extra.includes(k))))) die(msg("Unknown flag {0}.", a) + (FLAGS[cmd] ? msg(" Flags for {0}: {1}.", cmd, flagList(FLAGS[cmd])) : msg(" See node cli.js help for all flags.")), { code: 'unknown_flag', field: a });
+    if (cmd === 'review' && seen.includes(k) && !MULTI.has(k)) die(msg("Use --{0} only once.", k), { code: 'duplicate_flag', field: '--' + k });
     seen.push(k);
     if (BOOL.has(k)) { opt[k] = true; continue; }
     const v = argv[++i];
@@ -1162,7 +1163,14 @@ function cmdCheck(pos, opt, agent) {
 
 const help = () => renderHelp(OPERATIONS, GLOBAL, LANGUAGE);
 
-const CMDS = { case: cmdCase, skill: cmdSkill, run: cmdRun, compare: cmdCompare, sweep: cmdSweep, capacity: cmdCapacity, calibrate: cmdCalibrate, backtest: cmdBacktest, share: cmdShare, schema: cmdSchema, init: cmdInit, check: cmdCheck };
+function cmdReview(pos, opt, agent) {
+  const helpers = { dur, parseEvents, withSets, edition: currentEdition() };
+  const result = local(() => require('./cli/review.js').command(pos, opt, agent, helpers), '--slo');
+  exitCode = result.exit;
+  return result.out;
+}
+
+const CMDS = { case: cmdCase, skill: cmdSkill, run: cmdRun, compare: cmdCompare, sweep: cmdSweep, capacity: cmdCapacity, review: cmdReview, calibrate: cmdCalibrate, backtest: cmdBacktest, share: cmdShare, schema: cmdSchema, init: cmdInit, check: cmdCheck };
 
 /* ---------- --format agent-v1 ---------- */
 // Явная пара --format agent-v1 включает ответ одним JSON и для ошибок. Сначала без чтения файлов отказываем командам,
@@ -1247,6 +1255,7 @@ function agentMain(argv) {
     const report = opt['report-file'];
     // Аргументы, которые называют входы: файлы сценариев, а у case run — каталог кейса (в том числе поставляемый)
     const named = cmd === 'case' ? [[where[1], caseDirectory(pos[1] || '')]] : pos.map((f, i) => [where[i], f]);
+    if (cmd === 'review' && opt.spec != null) named.push([argv.indexOf('--spec'), opt.spec]);
     const files = new Map(named.filter(([i, f]) => i != null && f).map(([i, f]) => [i + 1, path.resolve(f)]));
     if (report != null) refuseCollision(report, [...files.values()].map((file) => ({ file })));
     const outcome = CMDS[cmd](pos, opt, true);

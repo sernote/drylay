@@ -1,0 +1,288 @@
+'use strict';
+// The same labels, numeric evidence and copyable PR note for the editor and the command line.
+// Round only for reading. Where rounding would hide a miss, show the size of the miss separately.
+const { t } = require('../i18n.js');
+const { BASIS } = require('../types.js');
+const { getMetric, toDisplay } = require('../metrics/catalog.js');
+
+const label = (k) =>
+  ({
+    ttft95: 'TTFT p95',
+    ttft50: 'TTFT p50',
+    tpot95: 'TPOT p95',
+    tpot50: 'TPOT p50',
+    e2e95: 'E2E p95',
+    e2e50: 'E2E p50',
+    okShare: t('Success', 'Успех'),
+    perHour: t('Cost/h', 'Цена/ч'),
+    perReq: t('Cost/request', 'Цена запроса'),
+    peak: t('Peak', 'Пик'),
+    arr: t('Requests', 'Запросы'),
+    hit: t('Cache hits', 'Попадания в кеш'),
+  })[k] || k;
+
+const transitionLabel = (x) =>
+  ({
+    different_workloads: t('Different traffic', 'Разный трафик'),
+    fixed: t('Fixed in B', 'B исправил'),
+    regression: t('Regression', 'Регрессия'),
+    both_pass: t('Both pass', 'Оба прошли'),
+    both_fail: t('Both miss', 'Оба не прошли'),
+    missing: t('No measurement', 'Нет замера'),
+  })[x];
+
+const statusLabel = (x) =>
+  ({
+    pass: t('Pass', 'Пройдено'),
+    fail: t('Fail', 'Не пройдено'),
+    missing: t('Inconclusive', 'Недостаточно данных'),
+  })[x];
+const verdictLabel = (x) =>
+  ({
+    pass: t('B meets every required target', 'B проходит все обязательные проверки'),
+    fail: t('B misses a required target', 'B не проходит проверку'),
+    missing: t('Not enough data to judge B', 'Недостаточно данных для вывода о B'),
+  })[x];
+
+function number(x, digits = 2) {
+  if (!Number.isFinite(x)) return '—';
+  return String(x !== 0 && Math.abs(x) < 10 ** -digits ? Number(x.toPrecision(3)) : Number(x.toFixed(digits)));
+}
+function value(k, x, { delta = false, precise = false, atLeast = false } = {}) {
+  if (!Number.isFinite(x)) return '—';
+  const sign = x < 0 ? '−' : x > 0 && delta ? '+' : '';
+  const raw = Math.abs(toDisplay(k, x)),
+    unit = getMetric(k).displayUnit;
+  const n =
+    (atLeast ? '≥' : '') +
+    sign +
+    (unit.startsWith('USD/') ? '$' : '') +
+    (precise ? String(Number(raw.toPrecision(15))) : number(raw, k === 'perReq' ? 5 : 2));
+  const u = {
+    '%': delta ? t(' pp', ' п. п.') : '%',
+    s: t(' s', ' с'),
+    'ms/token': t(' ms/tok', ' мс/ток.'),
+    'USD/h': t('/h', '/ч'),
+    'USD/request': t('/req', '/запр.'),
+    'USD/year': t('/yr', '/год'),
+    'USD/1M output tokens': t('/M out', '/млн вых.'),
+    'tokens/s': t(' tok/s', ' ток./с'),
+    requests: '',
+    nodes: '',
+  };
+  return n + (u[unit] ?? ' ' + unit);
+}
+function target(c) {
+  const op = { '<=': '≤', '>=': '≥' }[c.op] || c.op;
+  return (c.source ? c.source + ' · ' : '') + label(c.metric) + ' ' + op + ' ' + value(c.metric, c.threshold, { precise: true });
+}
+
+function changeText(x) {
+  const val = (v) => (v == null ? '∅' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+  const id = x.node == null ? '' : x.node + '.';
+  return id + x.field + '  ' + val(x.from) + ' → ' + val(x.to);
+}
+function focus(r) {
+  const point = r.points.find((p) => p.required && p.b.status === r.verdict);
+  const index = point.b.checks.findIndex((c) => c.status === r.verdict);
+  return { point, index, check: point.b.checks[index], condition: r.conditions[index] };
+}
+function witness(c, check) {
+  const result = value(c.metric, check.worst, { atLeast: check.atLeast });
+  const gap =
+    check.margin == null
+      ? statusLabel('missing')
+      : check.margin === 0 && check.status === 'fail'
+        ? t('strict boundary', 'строгая граница')
+        : t('margin ', 'запас ') + value(c.metric, check.margin, { delta: true });
+  return 'seed ' + check.seed + ' · ' + result + ' · ' + gap;
+}
+function headline(r) {
+  const { point, check, condition } = focus(r);
+  return point.load + '× · ' + target(condition) + ' · ' + witness(condition, check);
+}
+
+function warnings(r) {
+  const list = [];
+  if (!r.trafficMatched)
+    list.push(
+      t(
+        'The inputs, windows or arrivals differ. Do not attribute the delta to the change alone.',
+        'Различаются входные данные, окна или число запросов. Разницу нельзя объяснить только изменением схемы.'
+      )
+    );
+  if (r.points.some((p) => p.a.saturated || p.b.saturated))
+    list.push(
+      t(
+        'A GPU pool saturated in at least one run. The estimated size there is a lower bound.',
+        'Хотя бы в одном прогоне пул GPU перегружен. Оценка размера пула там даёт нижнюю границу.'
+      )
+    );
+  if (r.points.some((p) => p.a.kvUnfit || p.b.kvUnfit))
+    list.push(
+      t(
+        'Some requests do not fit in one node’s KV cache. More replicas alone may not help.',
+        'Есть запросы, которые не помещаются в KV-кеш одного узла. Добавление реплик может не помочь.'
+      )
+    );
+  if (r.points.some((p) => [p.a, p.b].some((s) => s.checks.some((c) => c.missing))))
+    list.push(
+      t(
+        'Some targets lack samples. Check arrivals, completions and the measurement window.',
+        'Для части целей нет замеров. Проверьте число входящих и завершённых запросов и длину окна.'
+      )
+    );
+  return list;
+}
+
+function windowText(p) {
+  const window = (side) => number(side.duration) + t(' s + warmup ', ' с + прогрев ') + number(side.warmup) + t(' s', ' с');
+  return window(p.a) === window(p.b) ? window(p.a) : 'A ' + window(p.a) + ' / B ' + window(p.b);
+}
+function seedText(run) {
+  return 'seed ' + run.seed + (run.seeds > 1 ? '–' + (run.seed + run.seeds - 1) : '');
+}
+function assumptionsText(side) {
+  const text = side.nodes
+    .filter((n) => n.type === 'source' || n.values.rps != null || n.values.rows != null)
+    .map((n) => {
+      const v = n.values;
+      return (
+        n.id +
+        ' ' +
+        (v.rows != null
+          ? v.rows + t(' rows', ' строк') + ' ×' + v.traceRate
+          : v.rps + ' RPS · ' + v.prompt + '/' + v.out + t(' tokens in/out', ' ток. вх./вых.') + (v.profile ? ' · ' + v.profile : ''))
+      );
+    });
+  for (const e of side.events)
+    text.push(e.id + ' ' + e.m + ' @ ' + e.t + t(' s', ' с') + (e.m === 'spike' ? ' ×3 ' + e.a + t(' s', ' с') : ''));
+  return text.join(' / ');
+}
+
+// Keep scenario strings inert on a PR, including pipes, HTML, hard breaks and code spans.
+const safe = (v) =>
+  String(v)
+    .replace(/[\x00-\x1f\x7f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/([\\|\x60*_[\]~])/g, '\\$1')
+    .replace(/@/g, '&#64;');
+const brief = (s) => safe(s.length <= 220 ? s : s.slice(0, 217) + '…');
+function markdown(r) {
+  const out = ['## Drylay · ' + verdictLabel(r.verdict), '', '**' + safe(headline(r)) + '**', ''];
+  if (r.changes.length) {
+    for (const x of r.changes.slice(0, 6)) out.push('- ' + brief(changeText(x)));
+    if (r.changes.length > 6) out.push('- +' + (r.changes.length - 6) + t(' more changes', ' других изменений'));
+  } else out.push(t('No effective differences detected.', 'Различий в параметрах и вызовах нет.'));
+  out.push(
+    '',
+    t(
+      'B must meet every target on every seed at each required load. Stress points are informational.',
+      'На обязательных нагрузках B должен выполнить все условия в каждом прогоне. Дополнительные точки на итог не влияют.'
+    ),
+    r.conditions.map((c) => safe(target(c))).join(' · '),
+    '',
+    t(
+      '| Load | Role | Outcome | A passed | B passed | TTFT p95 | E2E p95 | Success | Cost/h |',
+      '| Нагрузка | Роль | Итог | Прошли A | Прошли B | TTFT p95 | E2E p95 | Успех | Цена/ч |'
+    ),
+    '|---:|---|---|---:|---:|---:|---:|---:|---:|'
+  );
+  for (const p of r.points) {
+    const pair = (k) => value(k, p.a.mean[k]) + ' → ' + value(k, p.b.mean[k]);
+    const passed = (side) => side.passed + '/' + r.run.seeds;
+    out.push(
+      '| ' +
+        [
+          p.load + '×',
+          p.required ? t('Required', 'Обяз.') : t('Stress', 'Доп.'),
+          transitionLabel(p.transition),
+          passed(p.a),
+          passed(p.b),
+          ...['ttft95', 'e2e95', 'okShare', 'perHour'].map(pair),
+        ].join(' | ') +
+        ' |'
+    );
+  }
+  out.push(
+    '',
+    t(
+      'A → B shows means across measured seeds. Success counts completed requests. Decisions use unrounded values.',
+      'A → B показывает средние по прогонам с данными. Доля успеха считается среди завершённых запросов. Проверка идёт до округления.'
+    ),
+    '',
+    t('### Worst observations for B', '### Худшие результаты B'),
+    ''
+  );
+  const windows = new Set(r.points.map(windowText));
+  for (const p of r.points) {
+    for (const [i, c] of r.conditions.entries()) {
+      const x = p.b.checks[i];
+      if (!p.required && x.status === 'pass') continue;
+      out.push(
+        '- ' +
+          [
+            p.load + '×',
+            p.required ? '' : t('stress', 'доп.'),
+            safe(target(c)),
+            statusLabel(x.status),
+            witness(c, x),
+            windows.size > 1 ? windowText(p) : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+      );
+    }
+  }
+  out.push(
+    '',
+    ...(r.warnings || warnings(r)).map((s) => '> ' + s + '\n'),
+    t('### Reproduce', '### Как повторить'),
+    '',
+    [
+      seedText(r.run),
+      windows.size === 1 ? [...windows][0] : '',
+      r.budget.runs + t(' simulations', ' прогонов'),
+      'A ' + BASIS[r.basis.a] + ' / B ' + BASIS[r.basis.b],
+      r.buildId ? 'build ' + safe(r.buildId.slice(0, 12)) : '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  );
+  const a = assumptionsText(r.assumptions.a),
+    b = assumptionsText(r.assumptions.b);
+  if (a) out.push('', (a === b ? 'A/B ' : 'A ') + brief(a));
+  if (b && a !== b) out.push('', 'B ' + brief(b));
+  if (r.link)
+    out.push('', '[' + t('Open this plan', 'Открыть план') + '](' + r.link.replace(/\(/g, '%28').replace(/\)/g, '%29') + ')');
+  if (r.replay) out.push('', r.replay);
+  out.push(
+    '',
+    t(
+      'Simulation under the listed assumptions. Validate against measurements before rollout.',
+      'Это симуляция при указанных допущениях. Перед выкладкой сверьте прогноз с замерами.'
+    )
+  );
+  return out.join('\n');
+}
+
+module.exports = {
+  label,
+  transitionLabel,
+  statusLabel,
+  verdictLabel,
+  number,
+  value,
+  target,
+  changeText,
+  focus,
+  witness,
+  headline,
+  warnings,
+  windowText,
+  seedText,
+  assumptionsText,
+  markdown,
+};
