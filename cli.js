@@ -110,6 +110,7 @@ const INPUT = {
   override_syntax: (d) => msg("Invalid override \"{0}\". Use \"node.parameter=value\"", d.spec),
   traffic_factor: () => msg("traffic must be a multiplier greater than zero"),
   expected_number: (d) => msg("{0}: expected a number", d.target),
+  override_range: (d) => msg("Set {0} between {1} and {2}.", d.target, d.min, d.max),
   override_target: (d) => msg("Invalid override \"{0}\". Use \"node.parameter=value\", \"traffic=1.5\", \"pool:@llm=6\" or \"cfg.thr=80\"", d.spec),
   node_not_found: (d) => msg("Node \"{0}\" was not found. Available: {1}. You can also select by type, e.g. @llm, @source or @router", d.selector, nameList(d.available)),
   ambiguous_node: (d) => msg("{0}: {1} nodes are named \"{2}\". Use one of their IDs: {3}", d.target, d.ids.length, d.name, d.ids.join(', ')),
@@ -225,10 +226,11 @@ function mixedPool(g, sel) {
   const [first, ...rest] = find(g, sel), differ = rest.filter((n) => n.type !== first.type || canonical(n.p) !== canonical(first.p));
   return differ.length ? [msg("Pool {0} mixes nodes with different types or parameters. Differing from {2}: {1}. Growing the pool adds copies of {2}; shrinking it keeps the first nodes in scenario order.", sel, nameList(differ.map((n) => n.name)), quote(first.name))] : [];
 }
-function parseEvents(list) {                  // --event "120:kill:LLM-2" или "60:spike:Клиент:30"
+function parseEvents(list, { strict = false } = {}) {                  // --event "120:kill:LLM-2" или "60:spike:Клиент:30"
   return (list || []).map((s) => {
     const bad = { code: 'invalid_event', field: '--event' };
-    const p = s.split(':'); if (p.length < 3) die(msg("Invalid event \"{0}\". Use \"second:action:node[:seconds]\". Actions: {1}", s, Object.keys(T.EVENTS).join(', ')), bad);
+    const p = s.split(':');
+    if (p.length < 3 || (strict && (p.length > 4 || (p.length === 4 && (p[1] !== 'spike' || !/^\d+(\.\d+)?$/.test(p[3])))))) die(msg("Invalid event \"{0}\". Use \"second:action:node[:seconds]\". Actions: {1}", s, Object.keys(T.EVENTS).join(', ')), bad);
     if (!T.EVENTS[p[1]]) die(msg("Unknown action \"{0}\". Available: {1}", p[1], Object.keys(T.EVENTS).join(', ')), bad);
     // Digits alone can still overflow to Infinity, which no run reaches
     if (!/^\d+(\.\d+)?$/.test(p[0].trim()) || !Number.isFinite(+p[0])) die(msg("Event \"{0}\": time \"{1}\" must be a number of seconds", s, p[0]), bad);
@@ -1164,7 +1166,11 @@ function cmdCheck(pos, opt, agent) {
 const help = () => renderHelp(OPERATIONS, GLOBAL, LANGUAGE);
 
 function cmdReview(pos, opt, agent) {
-  const helpers = { dur, parseEvents, withSets, edition: currentEdition() };
+  const helpers = {
+    dur, edition: currentEdition(),
+    parseEvents: (list) => parseEvents(list, { strict: true }),
+    withSets: (g, sets, field) => local(() => V.withSets(g, sets, { strict: true }), field),
+  };
   const result = local(() => require('./cli/review.js').command(pos, opt, agent, helpers), '--slo');
   exitCode = result.exit;
   return result.out;

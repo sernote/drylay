@@ -191,3 +191,29 @@ test('trace multipliers change the window and evidence, not the original rows', 
     code: 'trace_unavailable',
   });
 });
+
+test('a client name can move to a different source without changing the arrivals', () => {
+  const a = withSets(example(), ['pool:@source=2']);
+  const b = withSets(a, []);
+  const client = b.nodes.find((n) => n.id === 'c1~2');
+  [client.name, b.nodes[0].name] = [b.nodes[0].name, client.name];
+  const r = review(a, b, { ...short, slo: 'source:Chat.arr>=1' });
+  assert.equal(r.trafficMatched, false);
+  assert.equal(r.points[0].transition, 'different_workloads');
+  assert.ok(r.points[0].trafficReasons.includes('sourceTarget'));
+  assert.deepEqual(r.conditions[0].sourceIds, { a: 'c1', b: 'c1~2' });
+  assert.equal(review(a, b, { ...short, slo: 'source:c1.arr>=1' }).trafficMatched, true);
+});
+
+test('an equality on the strict side is a real regression even when its displayed margin is zero', () => {
+  const [a, b] = pair();
+  const options = { ...opts, seed: 10, seeds: 1 };
+  const cost = review(a, b, options).points[0].b.mean.perHour;
+  const exact = review(a, b, { ...options, slo: 'perHour<' + cost });
+  assert.equal(exact.points[0].transition, 'regression');
+  assert.equal(exact.verdict, 'fail');
+  assert.equal(exact.points[0].b.checks[0].margin, 0);
+  const incl = review(a, b, { ...options, slo: 'perHour<=' + cost });
+  assert.equal(incl.points[0].transition, 'both_pass');
+  assert.equal(incl.verdict, 'pass');
+});

@@ -168,3 +168,43 @@ test('the Markdown describes B, preserves units and shows the worst seed in eith
   assert.match(en, /B misses/);
   assert.match(ru, /B не проходит/);
 });
+
+test('review refuses silent override repairs, including edits after a pool resize', () => {
+  for (const [flag, spec] of [
+    ['--set-b', '@llm.costHour='],
+    ['--set-b', 'cfg.typo=9'],
+    ['--set-b', '@llm.costHour=0x10'],
+    ['--set-b', 'l1~2.maxSeqs=-1'],
+    ['--set', 'cfg.thr=101'],
+    ['--set', 'traffic=Infinity'],
+    ['--event', '0:spike:c1:5:unexpected'],
+    ['--event', '0:spike:c1:'],
+    ['--event', '0:kill:l1:5'],
+  ]) {
+    const a = ask([file, ...fast, ...change, '--set-b', 'pool:@llm=2', flag, spec], 2);
+    assert.equal(a.error.field, flag, spec);
+  }
+  const result = ask([file, ...fast, ...change, '--set', '@llm.costHour=2e-1', '--set-b', '@llm.costHour=0']);
+  assert.equal(result.result.verdict, 'pass');
+});
+
+test('a malformed event or utilization target cannot disappear on a review input path', (t) => {
+  const dir = temp(t),
+    name = path.join(dir, 'input.json');
+  const doc = JSON.parse(fs.readFileSync(file));
+  const plan = JSON.parse(call(['--demo', '--export-plan', ...fast]));
+  for (const edit of [
+    { cfg: { thr: 999 } },
+    { events: 'not a list' },
+    { events: [{ t: 1, do: 'spkie', node: 'c1' }] },
+    { events: [{ t: 0, do: 'spike', node: 'c1', sec: 0 }] },
+    { events: [{ do: 'spike', node: 'c1' }] },
+    { events: [{ t: null, do: 'spike', node: 'c1' }] },
+    { events: [{ t: 1, do: 'kill', node: 'l1', sec: 1 }] },
+  ]) {
+    fs.writeFileSync(name, JSON.stringify({ ...doc, ...edit }));
+    assert.equal(ask([file, name, ...fast, '--slo', 'arr>=1'], 2).error.field, 'b');
+    fs.writeFileSync(name, JSON.stringify({ ...plan, a: { ...plan.a, ...edit } }));
+    assert.equal(ask(['--spec', name], 2).error.field, 'a');
+  }
+});

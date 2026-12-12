@@ -8,7 +8,7 @@ const { loadMeasured, readJSON, track } = require("./load-scenario.js");
 const share = require("./share.js");
 const { DEMO, ReviewError, settings, invalid } = require("../experiments/review-plan.js");
 const { review } = require("../experiments/review.js");
-const { readPlan, makePlan, linkDocument } = require("../review/portable.js");
+const { readPlan, makePlan, linkDocument, validateScenario } = require("../review/portable.js");
 const { markdown, warnings, headline, focus } = require("../review/report.js");
 
 function readPair(pos, opt, { dur, parseEvents, withSets }) {
@@ -21,17 +21,22 @@ function readPair(pos, opt, { dur, parseEvents, withSets }) {
   let defaults = {},
     buildId = null;
   const variant = (g, id, base = {}) => {
-    const sets = [...(base.set || []), ...(opt.set || []), ...(id === "b" ? opt["set-b"] || [] : [])];
-    for (const s of sets) {
-      const key = s.split("=")[0].trim();
-      if (key.startsWith("cfg.") && key !== "cfg.thr")
-        invalid("--set", msg("The only supported cfg override is cfg.thr."), "unknown_parameter");
-    }
-    const result = withSets(g, sets, id === "a" ? "--set" : "--set-b");
+    const common = [...(base.set || []), ...(opt.set || [])];
+    const edits = id === "b" ? opt["set-b"] || [] : [];
+    const apply = (graph, list, field) => {
+      for (const s of list) {
+        const key = s.split("=")[0].trim();
+        if (key.startsWith("cfg.") && key !== "cfg.thr")
+          invalid(field, msg("The only supported cfg override is cfg.thr."), "unknown_parameter");
+      }
+      return withSets(graph, list, field);
+    };
+    let result = apply(g, common, "--set");
+    if (edits.length) result = apply(result, edits, "--set-b");
     const extra = [...(base.events || []), ...parseEvents(opt.event)];
     result.events.push(...extra);
     if (extra.length && result.basis === "validated") result.lowered = true;
-    overrides[id] = sets;
+    overrides[id] = common.concat(edits);
     events[id] = extra;
     return result;
   };
@@ -54,7 +59,7 @@ function readPair(pos, opt, { dur, parseEvents, withSets }) {
     if (!pos.length || (!pos[1] && !opt["set-b"]))
       invalid("scenario", msg("Give two scenarios or change B with --set-b. Try node cli.js review --demo."), "missing_argument");
     const read = (f, id) => {
-      const { g, warn } = loadMeasured(f, { input: pos[1] ? { variant: id } : {} });
+      const { g, warn } = loadMeasured(f, { input: pos[1] ? { variant: id } : {}, validate: (doc) => validateScenario(doc, id) });
       if (warn.length) invalid(id, warn.join("\n"), "invalid_scenario");
       return g;
     };

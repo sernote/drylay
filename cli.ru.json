@@ -1,4 +1,5 @@
 {
+  "Set {0} between {1} and {2}.": "Укажите {0} в диапазоне от {1} до {2}.",
   "Use --{0} only once.": "Укажите --{0} один раз.",
   "Use increasing, disjoint lists, e.g. --loads 1 --stress 1.5,2.": "Задайте два возрастающих списка без общих точек, например --loads 1 --stress 1.5,2.",
   "Inspect arrivals and completions in --report-file. Check the window and whether the metric exists for this graph.": "Сверьте число входящих и завершённых запросов в --report-file. Проверьте окно и доступность метрики для этой схемы.",

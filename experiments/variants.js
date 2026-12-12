@@ -90,11 +90,21 @@ function nodeRef(g, target, raw) {
 // One override in place: "node.parameter=value", "traffic=1.5", "pool:@llm=6" or "cfg.thr=80". An override that changes
 // the graph lowers its evidence to assumed when the evidence covers what it changes: validated evidence holds only for the
 // scenario as measured, calibrated evidence for the calibration fields of its nodes.
-function applySet(g, spec) {
+function applySet(g, spec, { strict = false } = {}) {
   const eq = spec.indexOf('='); if (eq < 1) fail('override_syntax', { spec });
   const lhs = spec.slice(0, eq).trim(), raw = spec.slice(eq + 1).trim(), measured = g.basis === 'validated';
+  // Review uses the literal proposed value. Existing commands still clamp interactive overrides.
+  const number = (limits) => {
+    const x = +raw;
+    if (!Number.isFinite(x) || (strict && !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)))
+      fail('expected_number', { target: lhs });
+    if (!limits) return x;
+    const v = T.clamp(x, limits);
+    if (strict && v !== x) fail('override_range', { target: lhs, min: limits.min ?? 0, max: limits.max ?? 1e9 });
+    return v;
+  };
   if (lhs === 'traffic') {
-    const f = +raw; if (!(f > 0)) fail('traffic_factor', { value: raw });
+    const f = strict ? number() : +raw; if (!(f > 0)) fail('traffic_factor', { value: raw });
     for (const n of g.nodes) if (kindOf(n.type) === 'source') { if (n.trace) n.traceRate = (n.traceRate || 1) * f; else n.p.rps *= f; }
     if (measured && f !== 1) g.lowered = true;
     return;
@@ -105,7 +115,7 @@ function applySet(g, spec) {
     return;
   }
   if (lhs.startsWith('cfg.')) {
-    const v = +raw, k = lhs.slice(4); if (!isFinite(v)) fail('expected_number', { target: lhs });
+    const k = lhs.slice(4), v = number(strict ? { min: 10, max: 100 } : null);
     if (measured && g.cfg[k] !== v) g.lowered = true;
     g.cfg[k] = v; return;
   }
@@ -119,14 +129,14 @@ function applySet(g, spec) {
     if (f.ref !== undefined) v = nodeRef(g, lhs, raw);
     else if (f.bool) { if (raw !== 'true' && raw !== 'false') fail('expected_boolean', { target: lhs }); v = raw === 'true'; }
     else if (f.options) { if (!f.options.some((o) => o[0] === raw)) fail('allowed_values', { target: lhs, allowed: f.options.map((o) => o[0]) }); v = raw; }
-    else { const x = +raw; if (!isFinite(x)) fail('expected_number', { target: lhs }); v = T.clamp(x, f); }
+    else v = number(f);
     if (v !== n.p[key] && (measured || f.calibration)) g.lowered = true;
     n.p[key] = v;
   }
 }
 
 // A copy of the prepared graph with the overrides applied in order.
-const withSets = (g, sets) => { const c = cloneGraph(g); for (const s of sets || []) applySet(c, s); return c; };
+const withSets = (g, sets, options) => { const c = cloneGraph(g); for (const s of sets || []) applySet(c, s, options); return c; };
 
 // The nodes the overrides leave, as withSets would, without their parameters, edges or state: only the pool: changes
 // rename or add nodes, so each is applied by setPool to nodes that keep their id, name and type. sized(selector, n)

@@ -2,7 +2,7 @@
 // The browser and CLI share one transfer format, independently of the file or URL carrying it.
 const { t } = require('../i18n.js');
 const { registry } = require('../nodes/index.js');
-const { inspectDocument, exportScenario } = require('../scenario/document.js');
+const { inspectDocument, exportScenario, EVENTS } = require('../scenario/document.js');
 const { settings, prepare, basis, invalid, checkGraph } = require('../experiments/review-plan.js');
 const object = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -24,6 +24,34 @@ function snapshot(g) {
   for (const [i, n] of g.nodes.entries()) if (n.trace && n.traceRate && n.traceRate !== 1) doc.nodes[i].traceRate = n.traceRate;
   return doc;
 }
+// The regular editor can recover inputs by dropping a malformed event or clamping thr.
+// In a decision we must catch those repairs before the scenario reader normalizes them.
+function validateScenario(doc, field) {
+  const bad = (en, ru) => invalid(field, t(en, ru), 'invalid_scenario');
+  if (!object(doc) || !Array.isArray(doc.nodes) || (doc.edges !== undefined && !Array.isArray(doc.edges)))
+    bad('Check the scenario nodes and edges.', 'Проверьте списки узлов и связей.');
+  if (doc.cfg !== undefined && !object(doc.cfg)) bad('Expected an object in cfg.', 'В cfg должен быть объект.');
+  const target = doc.cfg?.thr;
+  if (target !== undefined && (!Number.isFinite(target) || target < 10 || target > 100))
+    bad('Set cfg.thr between 10 and 100.', 'Задайте cfg.thr в диапазоне от 10 до 100.');
+  if (doc.events === undefined) return;
+  if (!Array.isArray(doc.events)) bad('Expected a list of events.', 'В events должен быть список событий.');
+  for (const [i, e] of doc.events.entries()) {
+    if (
+      !object(e) ||
+      !Number.isFinite(e.t) ||
+      e.t < 0 ||
+      typeof e.do !== 'string' ||
+      !Object.hasOwn(EVENTS, e.do) ||
+      e.node == null ||
+      (e.sec !== undefined && (e.do !== 'spike' || !Number.isFinite(e.sec) || e.sec <= 0))
+    )
+      bad(
+        'Check t, do, node and sec in events[' + i + ']. Only spike accepts a duration in seconds.',
+        'Проверьте t, do, node и sec в events[' + i + ']. Длительность в секундах задаётся только для spike.'
+      );
+  }
+}
 function restore(doc, field) {
   if (!object(doc) || !Array.isArray(doc.nodes) || !Array.isArray(doc.edges))
     invalid(field, t('Expected two scenario documents.', 'Нужны две схемы.'));
@@ -33,8 +61,7 @@ function restore(doc, field) {
       t('A portable plan cannot read a local traffic file.', 'План для повтора не может читать локальные файлы.'),
       'trace_unavailable'
     );
-  if (doc.cfg?.thr != null && (!Number.isFinite(doc.cfg.thr) || doc.cfg.thr < 10 || doc.cfg.thr > 100))
-    invalid(field, t('Invalid utilization target.', 'Некорректная цель по загрузке.'));
+  validateScenario(doc, field);
   let input;
   try {
     input = inspectDocument(doc, registry);
@@ -80,4 +107,4 @@ function fromLink(doc) {
   const { v, buildId, run } = ab.review;
   return readPlan({ kind: 'drylay-review', v, buildId, run, a, b: ab.graphB });
 }
-module.exports = { makePlan, readPlan, linkDocument, fromLink };
+module.exports = { makePlan, readPlan, linkDocument, fromLink, validateScenario };

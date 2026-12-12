@@ -114,6 +114,8 @@ function pointOf(slot, a, b, structural) {
 function* reviewSteps(a, b, options, chunk = 64) {
   const { run, goals, sides, slots, budget } = prepare(a, b, options);
   const { changes, trafficReasons } = diff(a, b);
+  // A selector by name may silently move to another client when two clients are renamed.
+  if (sides.a.some((c, i) => c.src !== sides.b[i].src)) trafficReasons.push('sourceTarget');
   const keys = [...new Set([...METRICS, ...goals.filter((c) => !c.source).map((c) => c.k)])];
   const points = [];
   let done = 0;
@@ -138,12 +140,12 @@ function* reviewSteps(a, b, options, chunk = 64) {
   points.sort((x, y) => x.load - y.load);
   const required = points.filter((p) => p.required);
   const verdict = outcome(required.map((p) => p.b.status));
-  const conditions = goals.map((c) => ({
+  const conditions = goals.map((c, i) => ({
     metric: c.k,
     op: c.op,
     threshold: c.v,
     unit: getMetric(c.k).unit,
-    ...(c.source ? { source: c.source } : {}),
+    ...(c.source ? { source: c.source, sourceIds: { a: sides.a[i].src, b: sides.b[i].src } } : {}),
   }));
   const evidence = (id) => (points.some((p) => p[id].basis === 'assumed') ? 'assumed' : points[0][id].basis);
   return {

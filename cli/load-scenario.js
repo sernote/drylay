@@ -59,6 +59,7 @@ function loadTrace(file, input) {
 // o.explain words each of them for the check report. o.input describes the scenario file in the list of inputs.
 function read(file, o) {
   const input = { role: 'scenario', ...o.input }, raw = readJSON(file, input); let g, diagnostics;
+  if (o.validate) o.validate(raw);
   try { ({ graph: g, diagnostics } = inspectDocument(raw, registry)); } catch (e) { die(`${file}: ${e.message}`, { code: 'invalid_scenario', field: 'scenario' }); }
   const errors = userInputErrors(diagnostics), id = (d) => (d.nodeId != null ? d.nodeId : '—');
   if (o.strict && errors.length) die(errors.map((d) => msg("{0}: node \"{1}\" at {2} has type \"{3}\", which this build does not include. Run it with a build that includes this type, or remove the node.", file, id(d), d.path, d.type)).join('\n'), { code: 'unsupported_node_type', field: errors[0].path });
@@ -82,7 +83,7 @@ function read(file, o) {
 const loadScenario = (file, o = {}) => { const { g, warn } = read(file, { noTraces: o.noTraces }); return { g, warn }; };
 // For run, compare, sweep, capacity, backtest, calibrate --apply and the case commands: no number and no write
 // from a scenario that lost a node.
-const loadMeasured = (file, o = {}) => { const { g, warn } = read(file, { noTraces: o.noTraces, strict: true, input: o.input }); return { g, warn }; };
+const loadMeasured = (file, o = {}) => { const { g, warn } = read(file, { noTraces: o.noTraces, strict: true, input: o.input, validate: o.validate }); return { g, warn }; };
 // For check: the same report as loadScenario, with a line naming each node the measuring commands refuse.
 const checkScenario = (file) => read(file, { explain: true });
 
