@@ -119,9 +119,19 @@ function createReview(ctx) {
     for (const key of ['seed', 'seeds', 'duration', 'warmup']) $('#rv-' + key).value = o[key] ?? '';
     rules.write(o.slo);
   }
+  // Keep one copy, outside the selected load, even if the window changes width mid-review.
+  const narrow = matchMedia('(max-width: 780px)');
+  function placeNotes() {
+    const note = $('.rv-notes');
+    if (!note) return;
+    if (!result) return note.remove();
+    $(narrow.matches || !$('#rv-options').hidden ? '#rv-view' : '#rv-form').append(note);
+  }
+  narrow.addEventListener('change', placeNotes);
   function expand(on) {
     $('#rv-expand').setAttribute('aria-expanded', String(on));
     $('#rv-options').hidden = !on;
+    placeNotes();
     $('#rv-form').classList.toggle('rv-read', !!result);
     $('#rv-summary').hidden = on || !result;
     $('#rv-expand b').textContent = result
@@ -242,7 +252,7 @@ function createReview(ctx) {
           'План создан в другой сборке. Числа пересчитаны в текущей.'
         )
       );
-    $('#rv-view').innerHTML = view.lead(result) + '<div id="rv-plot"></div><div id="rv-drill"></div>';
+    $('#rv-view').innerHTML = view.lead(result) + '<div id="rv-plot"></div><div id="rv-drill"></div>' + view.notes(result);
     draw();
     $('#rv-view').scrollTop = 0;
     $('.rv-body').scrollTop = 0;

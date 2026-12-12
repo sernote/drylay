@@ -258,14 +258,21 @@ function samples(p, r, index) {
       'Проверяем до округления. Доля успеха считается среди завершённых запросов. Из-за запросов, начатых при прогреве, завершений бывает больше, чем входящих.'
     )}</p></details>`;
 }
+// These apply across the experiment and do not change with the load selected in the chart.
+function notes(r) {
+  const issues = r.warnings.slice(cautions(r).length);
+  if (!issues.length) return '';
+  return `<aside class="rv-notes" aria-labelledby="rv-notes-title">
+    <h4 id="rv-notes-title">${tr('Review notes', 'Что учесть')}</h4>
+    ${issues.map((s) => `<p>${esc(s)}</p>`).join('')}
+  </aside>`;
+}
 function detail(r, selected, index) {
   const p = r.points[selected];
-  const issues = r.warnings.slice(cautions(r).length);
   return `<div class="rv-detail">
     <div class="rv-chart-top"><h4>${decimal(p.load)}× · ${tr('Means across runs', 'Средние по прогонам')}</h4><small>${esc(windowText(p))}</small></div>
     ${metrics(p)}
     ${samples(p, r, index)}
-    ${issues.map((s) => `<p class="rv-note">${esc(s)}</p>`).join('')}
     ${differences(r.changes)}
     <details class="rv-diff"><summary>${tr('Assumptions', 'Допущения')}</summary>
       <p class="rv-provenance">${esc([seedText(r.run), 'A ' + BASIS[p.a.basis] + ' / B ' + BASIS[p.b.basis], 'build ' + r.buildId.slice(0, 12)].join(' · '))}</p>
@@ -276,4 +283,4 @@ function detail(r, selected, index) {
       )}</p></details>
   </div>`;
 }
-module.exports = { preview, lead, chart, detail, loadRole, summary, initialChart };
+module.exports = { preview, lead, chart, detail, notes, loadRole, summary, initialChart };

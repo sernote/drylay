@@ -225,6 +225,18 @@ export const checks = [
       assert.equal(await page.locator('#rv-metric').inputValue(), '1');
       assert.match(await page.locator('.rv-lead h3').textContent(), /\$4\.32/);
       assert.match(await page.locator('#rv-summary').textContent(), /TTFT p95/);
+      // Saturation at 2× belongs to the experiment. It should never look like a result for the selected 1× row.
+      assert.doesNotMatch(await page.locator('.rv-detail').textContent(), /Both pools saturated/);
+      await page.setViewportSize({ width: 1344, height: 852 });
+      const wide = page.locator('#rv-form .rv-notes');
+      assert.match(await wide.textContent(), /2×.*Both pools saturated/);
+      const fit = await page.locator('#rv-view').evaluate((n) => n.scrollHeight - n.clientHeight);
+      assert.ok(fit <= 2, 'All default sections fit in the desktop example, extra pixels ' + fit);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator('#rv-view .rv-notes').waitFor();
+      assert.equal(await page.locator('.rv-notes').count(), 1);
+      await page.setViewportSize({ width: 1344, height: 852 });
+      await wide.waitFor();
       assert.equal(await page.locator('.rv-samples').evaluate((n) => n.open), false);
       assert.match(await page.locator('.rv-lead').textContent(), /seed 10.*24\.32/);
       assert.equal(await page.locator('.rv-worst').getAttribute('data-seed'), '10');
@@ -242,6 +254,7 @@ export const checks = [
       await page.locator('#rv-expand').click();
       await page.locator('#rv-rules input').nth(1).fill('25');
       assert.equal(await page.locator('[data-verdict]').count(), 0, 'an edit removes the old result');
+      assert.equal(await page.locator('.rv-notes').count(), 0);
       assert.equal(await page.locator('#rv-markdown').isVisible(), false);
       await page.locator('#rv-run').click();
       await verdict(page, 'pass');

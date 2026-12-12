@@ -124,6 +124,9 @@
 .rv-boxes b { color: var(--ink-2); border-style: dashed; background: var(--card); font-size: 11px; }
 .rv-traffic { overflow-wrap: anywhere; }
 #rv-view .rv-note { margin: 12px 0; padding: 10px 12px; border-radius: 6px; background: var(--board); color: var(--ink-2); line-height: 1.42; }
+.rv-notes { margin-top: 22px; padding-top: 15px; border-top: 1px solid var(--rv-line); color: var(--ink-2); overflow-wrap: anywhere; }
+#dlg-review .rv-notes h4 { margin: 0; font: 600 13px/1.4 var(--sans); letter-spacing: 0; color: var(--ink); }
+.rv-notes p { margin: 6px 0 0; font-size: 13.5px; line-height: 1.45; }
 .rv-diff { border-top: 1px solid var(--rv-line); padding: 9px 0; }
 .rv-diff summary, .rv-samples summary { font-size: 13px; font-weight: 600; color: var(--ink-2); overflow-wrap: anywhere; }
 #rv-view .rv-diff ul { margin: 9px 0 0; max-width: 100%; font: 12.5px/1.4 ui-monospace, monospace; color: var(--ink-2); overflow-wrap: anywhere; }
