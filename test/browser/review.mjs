@@ -61,6 +61,61 @@ const fast = async (page) => {
 
 export const checks = [
   {
+    name: 'review events count completed work, not cancellation, restoration, previews or refused copies',
+    async run({ open }) {
+      const { page } = await open({
+        init: () => {
+          window.goals = [];
+          for (const event of ['open', 'complete', 'share'])
+            window.addEventListener('drylay:review-' + event, (e) => window.goals.push([event, e.detail]));
+          Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {
+            if (!window.acceptCopy) throw new Error('denied');
+          } } });
+        },
+      });
+      const goals = () => page.evaluate(() => window.goals);
+      await begin(page);
+      assert.deepEqual(await goals(), [['open', null]]);
+      await page.evaluate(() => {
+        document.querySelector('#rv-run').click();
+        document.querySelector('#rv-cancel').click();
+      });
+      await fast(page);
+      await page.locator('#rv-mode').click();
+      await page.locator('#rv-slo').fill('arr>=0');
+      await page.locator('#rv-run').click();
+      await verdict(page, 'pass');
+      await close(page);
+      await begin(page);
+      await verdict(page, 'pass');
+      const done = [['open', null], ['complete', { verdict: 'pass', preset: 'grow' }], ['open', null]];
+      assert.deepEqual(await goals(), done);
+      await page.locator('#rv-markdown').click();
+      await page.locator('#rv-copy-value').waitFor();
+      assert.deepEqual(await goals(), done, 'denied copy is just a preview');
+      await page.evaluate(() => { window.acceptCopy = true; });
+      await page.locator('#rv-copy-button').click();
+      done.push(['share', { kind: 'markdown' }]);
+      await more(page);
+      await page.locator('#rv-cli').click();
+      await page.locator('#rv-copy-button').click();
+      await reportOf(page);
+      await page.evaluate(() => document.addEventListener('click', function block(e) {
+        if (e.target.download === 'review.json') { e.preventDefault(); document.removeEventListener('click', block); }
+      }));
+      await page.locator('#rv-export').click();
+      assert.deepEqual(await goals(), done, 'CLI, raw report and blocked plan are not shares');
+      await planOf(page);
+      done.push(['share', { kind: 'plan' }]);
+      await more(page);
+      await page.locator('#rv-link').click();
+      await page.waitForFunction(() => document.querySelector('#rv-copy-value').value.includes('#s=1'));
+      assert.deepEqual(await goals(), done, 'link creation alone does not count');
+      await page.locator('#rv-copy-button').click();
+      assert.deepEqual(await goals(), [...done, ['share', { kind: 'link' }]]);
+    },
+  },
+  {
     name: 'a direct LLM gets a router and one call per request when adding a replica',
     async run({ open, repo }) {
       const { page } = await open({

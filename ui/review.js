@@ -30,15 +30,26 @@ function reason(e) {
   return e?.message || String(e);
 }
 const fingerprint = (g) => JSON.stringify([exportScenario(g), g.lowered, g.nodes.map((n) => n.traceRate)]);
+// Local notifications only. No graphs, names, targets, measurements or URLs leave the dialog here.
+function notify(name, detail = null) {
+  window.dispatchEvent(new CustomEvent(name, { detail }));
+}
 function download(name, doc) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(doc, null, 1) + '\n'], { type: 'application/json' }));
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
   document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  // The browser exposes the handoff, not the user's subsequent choice in the Save dialog.
+  let request;
+  a.addEventListener('click', (e) => { request = e; });
+  try {
+    a.click();
+    return !!request && !request.defaultPrevented;
+  } finally {
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
 }
 function createReview(ctx) {
   const dlg = document.querySelector('#dlg-review'),
@@ -58,6 +69,7 @@ function createReview(ctx) {
     queue = null,
     rules,
     loads,
+    copyKind = null,
     opener = null,
     last = null;
   const card = () => (ctx.embed ? '' : entryCard(ctx, pin));
@@ -78,11 +90,13 @@ function createReview(ctx) {
   }
   function clearCopy() {
     more(false);
+    copyKind = null;
     $('#rv-copy').hidden = true;
     $('#rv-copy-value').value = '';
     status('');
   }
-  function showCopy(text, label) {
+  function showCopy(text, label, kind = null) {
+    copyKind = kind;
     $('#rv-copy').hidden = false;
     $('#rv-copy-label').textContent = label;
     const f = $('#rv-copy-value');
@@ -91,14 +105,18 @@ function createReview(ctx) {
     f.select();
     f.scrollIntoView({ block: 'nearest' });
   }
-  async function copy(text, title) {
+  async function copy(text, title, kind) {
     const id = generation;
     try {
       await navigator.clipboard.writeText(text);
-      if (id === generation) status(tr('Copied', 'Скопировано'));
     } catch {
-      if (id === generation) showCopy(text, title || tr('Copy selection', 'Скопируйте выделенный текст'));
+      if (id === generation && dlg.open)
+        showCopy(text, title || tr('Copy selection', 'Скопируйте выделенный текст'), kind);
+      return;
     }
+    if (id !== generation || !dlg.open) return;
+    status(tr('Copied', 'Скопировано'));
+    if (kind) notify('drylay:review-share', { kind });
   }
   function read() {
     const get = (k) => $('#rv-' + k).value.trim();
@@ -147,15 +165,11 @@ function createReview(ctx) {
     $('#rv-link').hidden = !base;
     $('#rv-more').disabled = !run;
     const trace = pair && [pair.a, pair.b].some((g) => g.nodes.some((n) => n.trace));
-    $('#rv-privacy').textContent = trace
-      ? tr(
-          'The plan and link include embedded traffic rows. Share with care.',
-          'В план и ссылку попадут встроенные записи трафика. Учитывайте это при передаче.'
-        )
-      : tr(
-          'The plan and link contain both diagrams and settings. No data is uploaded.',
-          'План и ссылка содержат обе схемы и настройки. Данные остаются в браузере.'
-        );
+    $('#rv-privacy').hidden = !trace;
+    if (trace) $('#rv-privacy').textContent = tr(
+      'Plans and links include the traffic records. Check them before sharing.',
+      'План и ссылка содержат записи трафика. Проверьте их перед отправкой.'
+    );
   }
   function validate() {
     run = null;
@@ -323,6 +337,7 @@ function createReview(ctx) {
             stop();
             ready();
             $('#rv-metric').focus({ preventScroll: true });
+            notify('drylay:review-complete', { verdict: result.verdict, preset: item.id });
             return;
           }
           if (p?.point) {
@@ -402,7 +417,7 @@ function createReview(ctx) {
       }
       case 'markdown':
         clearCopy();
-        await copy(markdown(result, { planCommand: ctx.cli }), tr('Markdown report', 'Отчёт Markdown'));
+        await copy(markdown(result, { planCommand: ctx.cli }), tr('Markdown report', 'Отчёт Markdown'), 'markdown');
         return;
       case 'report':
         more(false);
@@ -410,8 +425,10 @@ function createReview(ctx) {
         download('review-report.json', result);
         return;
       case 'export':
-        download('review.json', plan());
-        status(tr('Plan saved as review.json', 'План сохранён как review.json'));
+        if (download('review.json', plan())) {
+          status(tr('Downloading review.json', 'Скачивается review.json'));
+          notify('drylay:review-share', { kind: 'plan' });
+        } else status(tr('Download blocked', 'Скачивание заблокировано'));
         return;
       case 'cli':
         more(false);
@@ -435,13 +452,14 @@ function createReview(ctx) {
           url.href,
           tr(
             'The recipient will see both diagrams and can rerun the plan.',
-            'Получатель увидит обе схемы и сможет повторить проверку.'
-          )
+            'Получатель увидит обе схемы и сможет повторить проверку.'
+          ),
+          'link'
         );
         return;
       }
       case 'copy-button':
-        await copy($('#rv-copy-value').value);
+        await copy($('#rv-copy-value').value, null, copyKind);
         return;
     }
   }
@@ -526,6 +544,7 @@ function createReview(ctx) {
     bind();
     menu(undefined, quick ? null : last);
     dlg.showModal();
+    notify('drylay:review-open');
     $(result ? '#rv-metric' : '#rv-variant').focus({ preventScroll: true });
     // A generic entry on a custom graph must not silently run an unrelated fallback.
     const ready = ['pin', 'baseline', 'case', 'demo', 'grow'].includes(item.id) || (item.id === 'shared' && !ctx.pair?.reviewIssue);

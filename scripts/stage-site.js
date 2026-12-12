@@ -50,6 +50,17 @@ function metrikaSnippet() {
     if (e.detail && e.detail.case) goal('case_run_complete', { case: e.detail.case });
   });
   window.addEventListener('drylay:share-copied', function() { goal('share_copy_success'); });
+  window.addEventListener('drylay:review-open', function() { goal('review_open'); });
+  window.addEventListener('drylay:review-complete', function(e) {
+    var d = e.detail;
+    if (!d || !['pass', 'fail', 'missing'].includes(d.verdict)) return;
+    if (!['pin', 'shared', 'baseline', 'demo', 'case', 'grow', 'shrink', 'route', 'kv', 'traffic', 'import'].includes(d.preset)) return;
+    goal('review_complete', { verdict: d.verdict, preset: d.preset });
+  });
+  window.addEventListener('drylay:review-share', function(e) {
+    var d = e.detail;
+    if (d && ['markdown', 'plan', 'link'].includes(d.kind)) goal('review_share', { kind: d.kind });
+  });
   window.addEventListener('drylay:case-edited', function(e) {
     if (!caseEdited) { caseEdited = true; goal('case_edit', e.detail && e.detail.case ? { case: e.detail.case } : undefined); }
   });
@@ -74,7 +85,10 @@ function metrikaSnippet() {
 }
 
 function withMetrika(html) {
-  return html.replace(/<\/head>/, () => `${metrikaSnippet()}\n</head>`);
+  // Keep Webvisor out of the review, including its input fields and generated link.
+  const dialog = '<dialog id="dlg-review"';
+  if (!html.includes(dialog)) throw new Error('Missing review dialog in the staged editor');
+  return html.replace(dialog, dialog + ' class="ym-hide-content"').replace(/<\/head>/, () => `${metrikaSnippet()}\n</head>`);
 }
 
 function casePage(html, record, siteBase = 'https://drylay.tech/') { // rename: keep
