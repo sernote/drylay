@@ -274,6 +274,35 @@ const rerun = (session, drain) => { session.rerun(); drain(); };
 const events = (sim) => sim.script.map((a) => [Math.round(a.t / STEP) * STEP, a.m, a.id]);
 const first = +STEP.toFixed(2);
 
+ok('a diagram edited after the run started cannot inherit earlier measurements', () => {
+  const { session, drain } = queued(queue());
+  session.editInputs((g) => { g.nodes[1].p.ms = 40; });
+  stepUntil(session, () => session.sim.t > 1);
+  session.editInputs((g) => { g.cfg.thr = 70; }, { layoutOnly: true });
+  session.undo();
+  session.redo();
+  assert.equal(session.saveBaseline(), true, 'the sizing threshold is applied to the summary');
+  assert.equal(session.baseline.graph.cfg.thr, 70);
+  session.dropBaseline();
+  session.editInputs((g) => { g.nodes[1].p.ms = 100; });
+  assert.equal(session.saveBaseline(), false, 'the time so far belongs to a different model');
+  assert.equal(session.baseline, null);
+  session.startReplay(60);
+  session.setRunning(false);
+  drain();
+  assert.equal(session.saveBaseline(), false, 'cancelling cannot make a mixed run reproducible');
+  session.startReplay(10);
+  drain();
+  assert.equal(session.saveBaseline(), true);
+  assert.equal(session.baseline.graph.nodes[1].p.ms, 100);
+  session.undo();
+  session.dropBaseline();
+  assert.equal(session.saveBaseline(), false, 'undo also changes a live model');
+  session.restart();
+  stepUntil(session, () => session.sim.t > 1);
+  assert.equal(session.saveBaseline(), true, 'reset starts a clean interval');
+});
+
 ok('Run for the same duration replays a fault injected after the baseline, at 0 s when it came at or after the baseline end', () => {
   const { session, drain } = queued(flow());
   stepUntil(session, () => session.sim.t >= 10);

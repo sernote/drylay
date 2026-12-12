@@ -188,7 +188,13 @@ function createResults(ctx) {
   function renderAB(s) {
     const base = session.baseline;
     let h, b;
-    if (!base) {
+    if (!base && session.runEdited && !session.fast.busy) {
+      h = `<p class="note">${tr(
+        'The diagram changed during this run. Run the current version from zero before saving.',
+        'Схема изменилась во время прогона. Перед сохранением запустите текущую схему с нуля.'
+      )}</p>`;
+      b = `<button class="btn" data-ab="refresh">${tr('Run for the same duration', 'Прогнать столько же')}</button>`;
+    } else if (!base) {
       h = `<p class="note">${tr('Save this run to test a change on the same traffic.', 'Сохраните прогон, чтобы проверить изменение на том же трафике.')}</p>`;
       // A busy fast-forward is partial: it cannot become the baseline.
       b = `<button class="btn" data-ab="save" ${session.sim.t > 0 && !session.fast.busy ? '' : 'disabled'}>${tr('Save this run', 'Запомнить прогон')}</button>`;
@@ -314,6 +320,7 @@ function createResults(ctx) {
       if (entry) entry.outerHTML = ctx.reviewCard();
       return renderStandLive(true);
     }
+    if (b.dataset.ab === 'refresh' && !session.fast.busy) return fastRun(() => session.startReplay(session.sim.t));
     if (b.dataset.ab === 'rerun') return fastRun(() => session.rerun());
     if (b.dataset.ab === 'share') return ctx.onShareAB?.();
   });

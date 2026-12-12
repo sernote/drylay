@@ -752,6 +752,26 @@ export const checks = [
     },
   },
   {
+    name: 'a model edit before saving offers a clean repeat before comparing the saved diagram',
+    async run({ open }) {
+      const { page } = await open();
+      await importJSON(page, REPLAY);
+      await stand(page);
+      await page.locator(TEN_MINUTES).click();
+      await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
+      await node(page, 'b').click();
+      await page.locator('#insp [data-k="costHour"]').fill('1');
+      await stand(page);
+      assert.equal(await page.locator('[data-ab="save"]:enabled').count(), 0);
+      assert.match(await page.locator('#st-ab').textContent(), /diagram changed/);
+      await page.locator('[data-ab="refresh"]').click();
+      await page.locator('[data-ab="save"]:enabled').click();
+      assert.equal(await page.locator('#st-ab-btn [data-review-open="baseline"]').count(), 1);
+      assert.equal(await page.locator('#st-ab [class="note"]').count(), 1);
+      assert.ok(Math.abs(await page.evaluate(() => window.__drylay.sim.t) - 600) < 0.01);
+    },
+  },
+  {
     name: 'editing the diagram marks a saved baseline stale with dashes and no fake savings, and replay restores honest money verdicts',
     async run({ open }) {
       const { page } = await open();

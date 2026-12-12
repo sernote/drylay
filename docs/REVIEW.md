@@ -67,6 +67,8 @@ Before editing, choose **A/B under load → Pin board as A**. You can pin at tim
 
 If the simulation has already started, choose **Save this run** in the run summary. After editing, **Run for the same duration** replays one interval with its recorded events. **Test under load** opens the saved run’s diagram as A and the current board as B. Both start from zero with their scheduled events. Live counters, warmed caches and manual faults stay with the live run.
 
+If you edited the model during the run, choose **Run for the same duration** before saving. This keeps the old measurements out of the new diagram. Renaming a node or changing the sizing threshold needs no repeat.
+
 A shared comparison or a case can also supply both diagrams. An edited case compares the original A with your current board.
 
 On the starter board the shortcut adds a copy of the first LLM to the existing router. Here is the equivalent experiment.

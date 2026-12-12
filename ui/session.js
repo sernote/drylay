@@ -44,7 +44,13 @@ function createEditorSession(graph, makeSim, options = {}) {
   // 'fault' for a fault injected into the run after it started. faults: the faults injected into the session's run,
   // as its script recorded them; a repeat of the baseline replays them on top of the baseline's events.
   let sim = makeSim(graph), running = false, baseline = null, stale = null, faults = [];
-  const markStale = (why) => { if (baseline && stale !== 'edit') stale = why; };
+  // The live clock keeps advancing through edits. Measurements from more than one
+  // diagram cannot be saved as if a single snapshot had produced them.
+  let runEdited = false;
+  const markStale = (why) => {
+    if (why === 'edit' && sim.t > 0) runEdited = true;
+    if (baseline && stale !== 'edit') stale = why;
+  };
   // A fast-forward job: a new run of the diagram of its own, stepped in chunks. Its token names the one job that may
   // go on; the run it replaces stays the session's until the job finishes. finished: the duration of the last job
   // that finished, for the progress line. stopped: an input edit or closing the page cancelled the job.
@@ -64,7 +70,7 @@ function createEditorSession(graph, makeSim, options = {}) {
   function install(next) {
     graph = next;
     end();
-    baseline = null; stale = null; running = false; faults = [];
+    baseline = null; stale = null; running = false; faults = []; runEdited = false;
     sim = makeSim(graph);
   }
   // Puts the diagram of a step back: in place for an input edit, so the run goes on; as a new diagram for a replacement.
@@ -78,7 +84,7 @@ function createEditorSession(graph, makeSim, options = {}) {
     cancelReplay();
     restore(graph, state);
     sim.touch();
-    markStale('edit');
+    if (!step.layoutOnly) markStale('edit');
     return { replaced: false };
   }
   return {
@@ -87,6 +93,7 @@ function createEditorSession(graph, makeSim, options = {}) {
     get sim() { return shown(); },
     get running() { return running; },
     get baseline() { return baseline; },
+    get runEdited() { return runEdited; },
     get baselineStale() { return stale != null; },
     get staleReason() { return stale; },
     get fast() { return { busy: !!job, target: job ? job.target : finished, stopped }; },
@@ -98,8 +105,9 @@ function createEditorSession(graph, makeSim, options = {}) {
       cancelReplay();
       const out = change(graph, sim);
       sim.touch();
-      if (!layoutOnly) markStale('edit');
-      lastStep = steps.record(before, snapshot(graph), { key }) || lastStep;
+      const step = steps.record(before, snapshot(graph), { key, layoutOnly });
+      if (step && !layoutOnly) markStale('edit');
+      lastStep = step || lastStep;
       return out;
     },
     // Whether the open diagram calls its nodes in another order than the state before: a moved card can reorder a
@@ -169,7 +177,7 @@ function createEditorSession(graph, makeSim, options = {}) {
       return lastStep;
     },
     // Reset: a new run of the same diagram. The baseline stays.
-    restart() { end(); sim = makeSim(graph); stale = null; faults = []; },
+    restart() { end(); sim = makeSim(graph); stale = null; faults = []; runEdited = false; },
     // Playing or pausing ends a busy job and clears the finished one.
     setRunning(value) { end(); running = !!value; },
     reading(id) {
@@ -181,7 +189,7 @@ function createEditorSession(graph, makeSim, options = {}) {
     // The observed run, its events and the evidence level of the diagram become the baseline. A busy job is partial:
     // it is refused.
     saveBaseline() {
-      if (job) return false;
+      if (job || runEdited) return false;
       baseline = { s: sim.summary(graph.cfg.thr, true), script: sim.script.map((a) => ({ ...a })), basis: graph.basis || 'assumed', graph: snapshot(graph) };
       stale = null; faults = [];
       return true;
@@ -212,7 +220,7 @@ function createEditorSession(graph, makeSim, options = {}) {
         const t0 = now();
         while (run.t < T - 1e-6 && now() - t0 < budget) for (let i = 0; i < 100 && run.t < T - 1e-6; i++) run.step(STEP);
         if (run.t < T - 1e-6) { notify('progress'); schedule(chunk); return; }
-        sim = run; job = null; finished = T; stale = null;
+        sim = run; job = null; finished = T; stale = null; runEdited = false;
         notify('done');
       };
       chunk();

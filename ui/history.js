@@ -37,15 +37,16 @@ function restore(g, state) {
 function createHistory(limit = 100) {
   let done = [], undone = [], open = null;
   return {
-    record(before, after, { key = null, replace = false } = {}) {
+    record(before, after, { key = null, replace = false, layoutOnly = false } = {}) {
       const top = done[done.length - 1];
       if (key != null && open === key && top && !top.replace) {
         top.after = after; undone = [];
+        top.layoutOnly &&= layoutOnly;
         if (sameState(top.before, after)) { done.pop(); open = null; }
         return top;
       }
       if (!replace && sameState(before, after)) return null;
-      const step = { before, after, replace };
+      const step = { before, after, replace, layoutOnly };
       done.push(step); undone = []; open = key;
       if (done.length > limit) done.shift();
       return step;
