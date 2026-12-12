@@ -554,10 +554,12 @@ export const checks = [
       await page.evaluate(() => window.__drylay.select({ kind: 'stand' }));
       assert.equal(await page.locator('#insp [data-ab="save"]').isDisabled(), false);
       await page.locator('#insp [data-ab="save"]').click();
-      assert.deepEqual(await page.locator('#st-ab-btn button').allTextContents(), ['Run for the same duration', 'Clear baseline']);
+      assert.match(await page.locator('.review-entry').innerText(), /saved run/);
+      assert.deepEqual(await page.locator('#st-ab-btn button').allTextContents(), ['Run for the same duration', 'Test under load', 'Forget run']);
       assert.equal(await page.locator('#st-ab table.ab tbody tr').count(), 9);
       await page.locator('#insp [data-ab="drop"]').click();
-      assert.deepEqual(await page.locator('#st-ab-btn button').allTextContents(), ['Save baseline']);
+      assert.doesNotMatch(await page.locator('.review-entry').innerText(), /saved run/);
+      assert.deepEqual(await page.locator('#st-ab-btn button').allTextContents(), ['Save this run']);
     },
   },
   ...[['h', { width: 1280, height: 800 }], ['v', { width: 390, height: 844 }]].map(([dir, viewport]) => ({
@@ -639,7 +641,7 @@ export const checks = [
       const save = page.locator('#insp [data-ab="save"]');
       assert.equal(await save.isDisabled(), true, 'refused while the job is busy');
       await page.evaluate(() => { const b = document.querySelector('#insp [data-ab="save"]'); b.disabled = false; b.click(); });
-      assert.deepEqual(await page.locator('#st-ab-btn button').allTextContents(), ['Save baseline'], 'a forced click saves nothing');
+      assert.deepEqual(await page.locator('#st-ab-btn button').allTextContents(), ['Save this run'], 'a forced click saves nothing');
       await page.evaluate(() => { window.__hold = false; });
       await page.locator(TEN_MINUTES).click();
       await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
@@ -649,7 +651,7 @@ export const checks = [
     },
   },
   {
-    name: 'Save baseline is disabled from the first chunk of a fast-forward, after live results or a finished one, until it is cancelled or finishes',
+    name: 'Save this run is disabled from the first chunk of a fast-forward, after live results or a finished one, until it is cancelled or finishes',
     async run({ open }) {
       const { page } = await open({ init: HOLD });
       const enabled = () => page.locator('#insp [data-ab="save"]:enabled').count();
@@ -837,7 +839,7 @@ export const checks = [
       await node(page, 'b').click();
       await page.locator('#insp [data-chaos="down"]').click();
       await stand(page);
-      assert.match(await page.locator('#st-ab .note').textContent(), /A fault was injected after the baseline run/);
+      assert.match(await page.locator('#st-ab .note').textContent(), /A fault was injected after you saved the run/);
       await page.locator('#insp [data-ab="rerun"]').click();
       await page.waitForFunction(() => /^Finished/.test(document.querySelector('#st-prog').textContent));
       const got = await page.evaluate(() => window.__drylay.sim.script.map((a) => `${a.t.toFixed(2)} ${a.m} ${a.id}`));

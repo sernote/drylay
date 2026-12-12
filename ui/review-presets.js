@@ -59,8 +59,8 @@ function choices(ctx, pin, imported) {
       id,
       name,
       tr(
-        'A is the saved diagram. B is the board now. Live faults and counters stay out of both runs.',
-        'A — сохранённая схема, B — текущая. Ручные сбои и счётчики живого прогона не учитываются.'
+        'Both diagrams start from zero, without live counters or manually injected faults.',
+        'Обе схемы стартуют с нуля, без счётчиков и ручных сбоев из прогона.'
       ),
       () => ({ a: cloneGraph(graph), b: board })
     );
@@ -85,7 +85,7 @@ function choices(ctx, pin, imported) {
     );
   }
   if (session.baseline?.graph)
-    saved('baseline', tr('Saved baseline → current board', 'Сохранённая база → текущая схема'), session.baseline.graph);
+    saved('baseline', tr('Saved run’s diagram → current board', 'Схема из прогона → текущая схема'), session.baseline.graph);
   const demo = (slug, edited = false) => {
     const c = cases.copy(slug);
     if (!c || (!edited && !Object.hasOwn(c.variants, 'b'))) return;
@@ -205,6 +205,9 @@ function entryCard(ctx, pin) {
           ? tr('Test a router + second LLM', 'Проверить роутер и вторую LLM')
           : message('Test {0} vs {1} LLM nodes', 'Ноды LLM · сравнить {0} и {1}', n, n + 1)
         : tr('Check A/B under load', 'Проверить A/B под нагрузкой');
-  return `<button type="button" class="review-entry" data-review-open aria-haspopup="dialog"><strong>${esc(title)}<span aria-hidden="true">↗</span></strong><span>${tr('Latency, success and hourly cost', 'Задержка, успех и расходы за час')}</span></button>`;
+  const label = !pin && !pair && session.baseline?.graph
+    ? tr('Compare with the saved run’s diagram', 'Сравнить со схемой из прогона')
+    : title;
+  return `<button type="button" class="review-entry" data-review-open aria-haspopup="dialog"><strong>${esc(label)}<span aria-hidden="true">↗</span></strong><span>${tr('Latency, success and hourly cost', 'Задержка, успех и расходы за час')}</span></button>`;
 }
 module.exports = { sharedReview, sharedGraph, choices, entryCard };

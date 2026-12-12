@@ -226,6 +226,7 @@ function createReview(ctx) {
     $('#rv-variant').value = item.id;
     $('#rv-example').hidden = item.id === 'demo' || !items.some((x) => x.id === 'demo');
     $('#rv-pin').textContent = pin ? tr('Unpin A', 'Открепить A') : tr('Pin board as A', 'Закрепить схему как A');
+    $('#rv-pin').title = pin ? '' : tr('Keep this diagram until reload', 'Сохранить схему до перезагрузки страницы');
     try {
       pair = item.get();
       const same = restore && restore.id === item.id && restore.a === fingerprint(pair.a) && restore.b === fingerprint(pair.b);
@@ -411,7 +412,7 @@ function createReview(ctx) {
         ctx.refresh();
         dlg.close();
         ctx.toast(() =>
-          tr('A pinned in this tab. Edit B, then open A/B.', 'A закреплена в этой вкладке. Измените схему и откройте A/B.')
+          tr('A pinned until reload. Edit the board, then open A/B.', 'A закреплена до перезагрузки страницы. Измените схему и откройте A/B.')
         );
         return;
       }
@@ -535,14 +536,14 @@ function createReview(ctx) {
     (opener?.isConnected ? opener : nav).focus({ preventScroll: true });
     opener = null;
   });
-  function open(trigger, quick = false) {
+  function open(trigger, { quick = false, preset } = {}) {
     if (ctx.embed || dlg.open) return;
     // Safari does not focus buttons on a pointer click. Remember the actual trigger.
     opener = trigger;
     ctx.beforeOpen();
     dlg.innerHTML = shell();
     bind();
-    menu(undefined, quick ? null : last);
+    menu(preset, quick ? null : last);
     dlg.showModal();
     notify('drylay:review-open');
     $(result ? '#rv-metric' : '#rv-variant').focus({ preventScroll: true });
@@ -553,7 +554,9 @@ function createReview(ctx) {
   nav.addEventListener('click', () => open(nav));
   document.querySelector('#insp').addEventListener('click', (ev) => {
     const trigger = ev.target.closest('[data-review-open]');
-    if (trigger) open(trigger, true);
+    if (!trigger) return;
+    const preset = trigger.dataset.reviewOpen;
+    open(trigger, preset ? { preset } : { quick: true });
   });
   return { card };
 }

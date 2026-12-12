@@ -22,7 +22,7 @@ function shell() {
         <label for="rv-variant">${tr('Compare', 'Что сравниваем')}</label>
         <select id="rv-variant"></select>
         <div class="rv-links">
-          ${button('pin', tr('Pin board as A', 'Закрепить схему как A'), 'rv-text')}
+          ${button('pin', '', 'rv-text')}
           ${button('example', tr('GPU → API demo', 'Пример GPU → API'), 'rv-text')}
         </div>
         <hr>

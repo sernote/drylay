@@ -465,6 +465,44 @@ export const checks = [
     },
   },
   {
+    name: 'a saved live run opens its own diagram under load without overwriting pinned A',
+    async run({ open }) {
+      const { page } = await open();
+      const change = async (value) => {
+        await page.locator('#cfg-thr').fill(value);
+        await page.locator('#cfg-thr').blur();
+      };
+      await begin(page);
+      await page.locator('#rv-pin').click();
+      await page.locator('#dlg-review').waitFor({ state: 'hidden' });
+      await change('70');
+      await page.locator('#run').click();
+      await page.waitForFunction(() => window.__drylay.sim.t > 1);
+      await page.locator('#run').click();
+      await page.locator('[data-ab="save"]').click();
+      const saved = page.locator('#st-ab-btn [data-review-open]');
+      assert.equal(await saved.count(), 1);
+      await change('65');
+      const snapshot = await board(page);
+      await saved.click();
+      assert.equal(await page.locator('#rv-variant').inputValue(), 'baseline');
+      assert.match(await page.locator('.rv-preview').innerText(), /from zero/);
+      assert.equal(await page.locator('#rv-progress, [data-verdict]').count(), 0);
+      const spec = await planOf(page);
+      assert.deepEqual([spec.a.cfg.thr, spec.b.cfg.thr], [70, 65]);
+      await close(page);
+      assert.equal(await saved.evaluate((b) => b === document.activeElement), true);
+      assert.deepEqual(await board(page), snapshot);
+      await begin(page);
+      await page.locator('#rv-variant').selectOption('pin');
+      const pinned = await planOf(page);
+      assert.deepEqual([pinned.a.cfg.thr, pinned.b.cfg.thr], [75, 65]);
+      await close(page);
+      await page.locator('[data-ab="drop"]').click();
+      assert.equal(await saved.count(), 0);
+    },
+  },
+  {
     name: 'pin at time zero, edit the board and review the actual before/after pair with scoped targets',
     async run({ open }) {
       const { page } = await open();

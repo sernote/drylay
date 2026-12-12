@@ -359,7 +359,7 @@ const reviews = createReview({
   refresh() { if ($('#insp .review-entry')) inspector.render(); },
 });
 const results = createResults({
-  reviewCard: reviews.card,
+  reviewCard: reviews.card, embed: isEmbed,
   session, setRunning, blocked: traceFilesBlock, renderLive, save, caseCard, toast,
   displayName: (name) => caseNodeLabel(name, !!openCase),
   caseSlug: () => (openCase ? openCase.slug : null),
