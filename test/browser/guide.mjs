@@ -71,11 +71,14 @@ export const checks = [
           };
         }));
         assert.ok(cards.length > 1);
+        assert.equal(await page.locator('.node .slots:visible').count(), 0, 'slot grids need a closer zoom');
         for (const c of cards) assert.ok(c.title >= 12 && c.value >= 11 && c.inside, JSON.stringify(c));
         await page.locator('[data-z="in"]').click();
         assert.equal(await page.locator('.stx').first().isVisible(), true);
+        assert.equal(await page.locator('.node .slots:visible').count(), 2);
         await page.locator('[data-z="fit"]').click();
         assert.equal(await page.locator('.brief').first().isVisible(), true);
+        assert.equal(await page.locator('.node .slots:visible').count(), 0);
       }
     },
   },
