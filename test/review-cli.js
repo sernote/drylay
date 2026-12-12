@@ -159,7 +159,7 @@ test('the Markdown describes B, preserves units and shows the worst seed in eith
   const en = call(args, 1),
     ru = call(args, 1, root, 'ru');
   for (const s of [en, ru]) {
-    assert.match(s, /seed 10 .*24\.32.*4\.32/);
+    assert.match(s, s === ru ? /seed 10 .*24,32.*4,32/ : /seed 10 .*24\.32.*4\.32/);
     assert.match(s, /3\/5/);
     assert.match(s, /TTFT p95/);
     assert.match(s, /r1.strategy.*standby → least/);

@@ -15,7 +15,8 @@ function shell() {
   </header>
   <div class="rv-body">
     <form id="rv-form" autocomplete="off">
-      <button type="button" id="rv-expand" aria-controls="rv-options" aria-expanded="true">${tr('Review settings', 'Настройки проверки')}<span>⌄</span></button>
+      <div id="rv-summary" hidden></div>
+      <button type="button" id="rv-expand" aria-controls="rv-options" aria-expanded="true"><b></b><span aria-hidden="true">⌄</span></button>
       <div id="rv-options">
       <fieldset id="rv-inputs">
         <label for="rv-variant">${tr('Compare', 'Что сравниваем')}</label>
@@ -32,12 +33,17 @@ function shell() {
         <small id="rv-slo-help" hidden>${tr('Client example', 'Пример для клиента')}  <code>source:c1.ttft95&lt;=1</code></small>
         ${button('add', tr('+ Add target', '+ Добавить цель'), 'rv-text')}
         <hr>
-        <strong>${tr('Traffic multipliers', 'Множители трафика')}</strong>
-        <div class="rv-pair-fields">
-          ${field('loads', tr('Required', 'Обязательные'), '1', 'text')}
-          ${field('stress', tr('Stress only', 'Дополнительные'), '1.5,2', 'text')}
-        </div>
-        <small>${tr('1 = original load. Separate values with commas.', '1 = исходная нагрузка. Значения через запятую.')}</small>
+        <strong id="rv-choose">${tr('Required loads', 'Обязательные нагрузки')}</strong>
+        <div id="rv-points" role="group" aria-labelledby="rv-choose"></div>
+        <small>${tr('Only checked loads decide the result.', 'На итог влияют только отмеченные нагрузки.')}</small>
+        <details id="rv-custom">
+          <summary>${tr('Custom multipliers', 'Свои значения')}</summary>
+          <div class="rv-pair-fields">
+            ${field('loads', tr('Required', 'Обязательные'), '1', 'text')}
+            ${field('stress', tr('Optional', 'Дополнительные'), '1.5,2', 'text')}
+          </div>
+          <small>${tr('1 = original load. Separate numbers with commas, e.g. 0.5,1,2.', '1 = исходная нагрузка. Разделите числа запятыми, например 0.5,1,2.')}</small>
+        </details>
         <details id="rv-window">
           <summary>${tr('Seeds and window', 'Прогоны и окно')} <span id="rv-window-summary"></span></summary>
           <div class="rv-pair-fields">
@@ -59,9 +65,12 @@ function shell() {
         <div class="rv-buttons">
           ${button('markdown', tr('Copy Markdown', 'Копировать Markdown'))}
           ${button('export', tr('Save plan', 'Скачать план'))}
-          ${button('cli', tr('CLI command', 'Команда CLI'))}
-          ${button('link', tr('Link', 'Ссылка'))}
-          ${button('report', tr('Report JSON', 'Отчёт JSON'), 'rv-text')}
+          <button class="btn" id="rv-more" type="button" aria-expanded="false" aria-controls="rv-extras">${tr('More', 'Ещё')} <span aria-hidden="true">⌄</span></button>
+          <div id="rv-extras" hidden>
+            ${button('cli', tr('CLI command', 'Команда CLI'), 'rv-text')}
+            ${button('link', tr('Link', 'Ссылка'), 'rv-text')}
+            ${button('report', tr('Report JSON', 'Отчёт JSON'), 'rv-text')}
+          </div>
         </div>
         <small id="rv-privacy"></small>
         <div id="rv-copy" hidden>

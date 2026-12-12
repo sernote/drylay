@@ -45,9 +45,11 @@ const verdictLabel = (x) =>
     missing: t('Not enough data to judge B', 'Недостаточно данных для вывода о B'),
   })[x];
 
+// Keep command arguments and the plan in machine syntax. Only display numbers use a locale.
+const decimal = (x) => String(x).replace('.', t('.', ','));
 function number(x, digits = 2) {
   if (!Number.isFinite(x)) return '—';
-  return String(x !== 0 && Math.abs(x) < 10 ** -digits ? Number(x.toPrecision(3)) : Number(x.toFixed(digits)));
+  return decimal(x !== 0 && Math.abs(x) < 10 ** -digits ? Number(x.toPrecision(3)) : Number(x.toFixed(digits)));
 }
 function value(k, x, { delta = false, precise = false, atLeast = false } = {}) {
   if (!Number.isFinite(x)) return '—';
@@ -58,7 +60,7 @@ function value(k, x, { delta = false, precise = false, atLeast = false } = {}) {
     (atLeast ? '≥' : '') +
     sign +
     (unit.startsWith('USD/') ? '$' : '') +
-    (precise ? String(Number(raw.toPrecision(15))) : number(raw, k === 'perReq' ? 5 : 2));
+    (precise ? decimal(Number(raw.toPrecision(15))) : number(raw, k === 'perReq' ? 5 : 2));
   const u = {
     '%': delta ? t(' pp', ' п. п.') : '%',
     s: t(' s', ' с'),
@@ -115,7 +117,7 @@ function witness(c, check) {
 }
 function headline(r) {
   const { point, check, condition } = focus(r);
-  return point.load + '× · ' + target(condition) + ' · ' + witness(condition, check);
+  return decimal(point.load) + '× · ' + target(condition) + ' · ' + witness(condition, check);
 }
 
 // The dialog and PR note surface these cautions next to the verdict, before any averages.
@@ -132,7 +134,7 @@ function cautions(r) {
         c.metric === 'okShare' && c.op.startsWith('>') && c.source === (condition == null ? undefined : r.conditions[condition].source)
     );
     list.push(
-      loss.load +
+      decimal(loss.load) +
         '× · seed ' +
         seed +
         scope +
@@ -157,7 +159,7 @@ function warnings(r) {
   const list = cautions(r);
   const both = r.points
     .filter((p) => p.bothSaturated)
-    .map((p) => p.load + '×')
+    .map((p) => decimal(p.load) + '×')
     .join(', ');
   if (both)
     list.push(
@@ -212,12 +214,18 @@ function assumptionsText(side) {
         n.id +
         ' ' +
         (v.rows != null
-          ? v.rows + t(' rows', ' строк') + ' ×' + v.traceRate
-          : v.rps + ' RPS · ' + v.prompt + '/' + v.out + t(' tokens in/out', ' ток. вх./вых.') + (v.profile ? ' · ' + v.profile : ''))
+          ? v.rows + t(' rows', ' строк') + ' ×' + decimal(v.traceRate)
+          : decimal(v.rps) +
+            ' RPS · ' +
+            v.prompt +
+            '/' +
+            v.out +
+            t(' tokens in/out', ' ток. вх./вых.') +
+            (v.profile ? ' · ' + v.profile : ''))
       );
     });
   for (const e of side.events)
-    text.push(e.id + ' ' + e.m + ' @ ' + e.t + t(' s', ' с') + (e.m === 'spike' ? ' ×3 ' + e.a + t(' s', ' с') : ''));
+    text.push(e.id + ' ' + e.m + ' @ ' + decimal(e.t) + t(' s', ' с') + (e.m === 'spike' ? ' ×3 ' + e.a + t(' s', ' с') : ''));
   return text.join(' / ');
 }
 
@@ -259,7 +267,7 @@ function markdown(r, { attachPlan = false } = {}) {
     out.push(
       '| ' +
         [
-          p.load + '×',
+          decimal(p.load) + '×',
           p.required ? t('Required', 'Обяз.') : t('Stress', 'Доп.'),
           transitionLabel(p.transition),
           passed(p.a),
@@ -287,7 +295,7 @@ function markdown(r, { attachPlan = false } = {}) {
       out.push(
         '- ' +
           [
-            p.load + '×',
+            decimal(p.load) + '×',
             p.required ? '' : t('stress', 'доп.'),
             safe(target(c)),
             statusLabel(x.status),
@@ -356,6 +364,7 @@ module.exports = {
   statusLabel,
   verdictLabel,
   number,
+  decimal,
   value,
   target,
   changeText,

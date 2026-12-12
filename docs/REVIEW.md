@@ -32,6 +32,10 @@ At $25 B passes all five required runs. It still exceeds the budget at 1.5× and
 
 Latency counts successful interactive requests. Rejecting most requests can make a system look faster and cheaper. Pair latency with an `okShare` target. When success falls on a required load, the review highlights the largest drop on a shared seed. A custom `--slo` replaces all targets. A warning alone never changes the exit code.
 
+## Inspect a live run
+
+Press **Run** and select a node to highlight its incoming and outgoing calls. A shortcut beneath the diagram takes you to a down node, a queue or a node with errors. The summary separates arrivals, successes, failures and work still in flight. The success rate uses finished requests. Zoom in on a small screen for detailed labels.
+
 ## Try your own change
 
 In the browser, choose **Pin board as A** before editing. You can pin at time zero. Change the diagram, reopen **A/B under load** and choose your targets. The pin is local to this page until you unpin it or reload. A saved run baseline, a two-variant case or a shared comparison can also supply a pair. A changed case uses the original A and your current board. Reviews start fresh from the diagrams and their scheduled events. Live counters, warmed caches and manual fault buttons stay with the live run.
@@ -45,7 +49,9 @@ drylay review platform.json --set-b "pool:@llm=3" \
   --slo "e2e95<=19,okShare>=99.5"
 ```
 
-At 1×, mean E2E p95 falls from 19.18 to 14.28 s while hourly spend rises from $10 to $15. At 2× the third replica is cheaper because it avoids some external API use. Both variants miss the latency target there. Choose a load row for its per-seed table. Change the chart metric to inspect another condition. Bars show the worst observed value for that condition. The cards show means.
+At 1×, mean E2E p95 falls from 19.18 to 14.28 s while hourly spend rises from $10 to $15. At 2× the third replica is cheaper because it avoids some external API use. Both variants miss the latency target there. Choose a load row and expand **Runs** to inspect the individual seeds. The bars show each side’s worst observation for the selected target. They can come from different seeds. The numbers below are means. The pass count includes every target, regardless of which one you are plotting.
+
+Choose **Edit plan** and check **2×** under **Required loads**. Run it again. The same three misses at 2× now fail B. **Custom multipliers** lets you enter your own lists. The editor requires at least one checked load.
 
 For two files, use `drylay review before.json after.json --slo "ttft95<=1"`. The review rejects an empty numeric override or an out-of-range value. One `--set` changes both inputs, then `--set-b` applies to B. Repeat either flag for more changes. `--event "30:kill:n7"` adds an event to both scenarios after their own events. Both must support it. Use `source:c1.okShare>=99.5%` to check a client by ID or unique name. The browser accepts the same text under **Edit SLO**.
 
@@ -79,7 +85,7 @@ drylay review --spec review.json --format agent-v1 --report-file review-report.j
 
 The first command only exports inputs. The second reruns the plan, so exit 1 is expected here. A `drylay-review` v1 plan carries no trusted result. A different build produces a warning. Use the same build for exact replay. `--json` prints the full report. A report is not a plan.
 
-**Link** or `--link` explicitly embeds both scenarios and settings in the URL fragment. Anyone with the link or file can read the diagrams and embedded traffic. Inspect them before sharing. A review will not pack a local trace file or follow a path inside a received plan. Keep file-backed traces next to their source scenarios and run those scenarios with the CLI. Large plans travel better as files. Browser import accepts up to 32 MiB.
+**More** contains the CLI command and report JSON. **More → Link** or `--link` explicitly embeds both scenarios and settings in the URL fragment. Anyone with the link or file can read the diagrams and embedded traffic. Inspect them before sharing. A review will not pack a local trace file or follow a path inside a received plan. Keep file-backed traces next to their source scenarios and run those scenarios with the CLI. Large plans travel better as files. Browser import accepts up to 32 MiB.
 
 ## CI and agents
 

@@ -4,7 +4,7 @@
 const { tr, esc } = require('./format.js');
 const { METRICS, getMetric, toDisplay } = require('../metrics/catalog.js');
 const { LIMITS, parseGoals } = require('../experiments/review-plan.js');
-const { label } = require('../review/report.js');
+const { label, decimal } = require('../review/report.js');
 
 function row(goal, raw) {
   const { k, op, v } = goal;
@@ -18,7 +18,7 @@ function row(goal, raw) {
   return `<div class="rv-rule" data-original="${esc(raw)}">
     <select data-metric aria-label="${tr('Metric', 'Метрика')}">${choices}</select>
     <select data-op aria-label="${tr('Comparison', 'Сравнение')}">${ops}</select>
-    <label><input inputmode="decimal" value="${display}" aria-label="${esc(label(k) + ' · ' + unit)}"><span title="${esc(unit)}">${esc(unitText(unit))}</span></label>
+    <label><input inputmode="decimal" value="${decimal(display)}" aria-label="${esc(label(k) + ' · ' + unit)}"><span title="${esc(unit)}">${esc(unitText(unit))}</span></label>
     <button class="rv-text" type="button" data-remove aria-label="${tr('Remove target', 'Убрать условие')}">×</button>
   </div>`;
 }

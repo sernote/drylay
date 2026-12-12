@@ -12,7 +12,13 @@ async function save(page, selector, name) {
   return JSON.parse(readFileSync(await file.path(), 'utf8'));
 }
 const planOf = (page) => save(page, '#rv-export', 'review.json');
-const reportOf = (page) => save(page, '#rv-report', 'review-report.json');
+const more = async (page) => {
+  if (!(await page.locator('#rv-cli').isVisible())) await page.locator('#rv-more').click();
+};
+const reportOf = async (page) => {
+  await more(page);
+  return save(page, '#rv-report', 'review-report.json');
+};
 const loadPlan = (page, doc) =>
   page
     .locator('#rv-file')
@@ -37,7 +43,11 @@ function cli(repo, args, status) {
   assert.equal(r.status, status, r.stderr + String(r.stdout).slice(0, 300));
   return JSON.parse(r.stdout);
 }
+const customLoads = async (page) => {
+  if (!(await page.locator('#rv-loads').isVisible())) await page.locator('#rv-custom summary').click();
+};
 const fast = async (page) => {
+  await customLoads(page);
   await page.locator('#rv-stress').fill('');
   await page.locator('#rv-window summary').click();
   await page.locator('#rv-seeds').fill('1');
@@ -132,6 +142,11 @@ export const checks = [
       await page.locator('#rv-example').click();
       await verdict(page, 'fail');
       assert.equal(await page.locator('[data-point]').count(), 4);
+      assert.equal(await page.locator('#rv-options').isVisible(), false);
+      assert.equal(await page.locator('#rv-metric').inputValue(), '1');
+      assert.match(await page.locator('.rv-lead h3').textContent(), /\$4\.32/);
+      assert.match(await page.locator('#rv-summary').textContent(), /TTFT p95/);
+      assert.equal(await page.locator('.rv-samples').evaluate((n) => n.open), false);
       assert.match(await page.locator('.rv-lead').textContent(), /seed 10.*24\.32/);
       assert.equal(await page.locator('.rv-worst').getAttribute('data-seed'), '10');
       const record = await reportOf(page),
@@ -144,6 +159,8 @@ export const checks = [
       assert.match(await page.locator('.rv-detail h4').textContent(), /^2×/);
       await page.locator('#rv-metric').selectOption('0');
       assert.match(await page.locator('.rv-samples summary').textContent(), /TTFT p95/);
+      assert.equal(await page.locator('#rv-options').isVisible(), false);
+      await page.locator('#rv-expand').click();
       await page.locator('#rv-rules input').nth(1).fill('25');
       assert.equal(await page.locator('[data-verdict]').count(), 0, 'an edit removes the old result');
       assert.equal(await page.locator('#rv-markdown').isVisible(), false);
@@ -160,6 +177,13 @@ export const checks = [
       const { page } = await open();
       await page.locator('[data-review-open]').click();
       await verdict(page, 'pass');
+      assert.equal(await page.locator('#rv-metric').inputValue(), '0', 'show the latency trade-off even if success has less headroom');
+      assert.equal(await page.locator('.rv-samples').evaluate((n) => n.open), false);
+      assert.equal(await page.locator('#rv-options').isVisible(), false);
+      assert.equal(await page.locator('#rv-report').isVisible(), false);
+      assert.deepEqual(await page.locator('[aria-pressed=true] .rv-series-name').allTextContents(), ['A', 'B']);
+      await page.locator('.rv-samples summary').click();
+      assert.equal(await page.locator('.rv-worst').isVisible(), true);
       const doc = await reportOf(page);
       const low = doc.points.find((p) => p.load === 1),
         high = doc.points.find((p) => p.load === 2);
@@ -172,8 +196,17 @@ export const checks = [
       await close(page);
       await begin(page);
       assert.equal(await page.locator('[data-verdict]').count(), 1, 'reopen the unchanged result');
-      await page.locator('#rv-loads').fill('1,2');
-      await page.locator('#rv-stress').fill('0.5,1.5');
+      assert.equal(await page.locator('#rv-options').isVisible(), false, 'restored results keep the form collapsed');
+      await page.locator('#rv-expand').click();
+      const two = page.locator('[data-multiplier="2"]');
+      assert.equal(await page.locator('[data-multiplier="1"]').getAttribute('aria-disabled'), 'true');
+      await two.focus();
+      await page.keyboard.press('Space');
+      assert.equal(await two.getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.locator('#rv-loads').inputValue(), '1,2');
+      assert.equal(await page.locator('#rv-stress').inputValue(), '0.5,1.5');
+      assert.equal(await page.locator('[data-verdict]').count(), 0);
+      assert.deepEqual((await planOf(page)).run.loads, [1, 2]);
       await page.locator('#rv-run').click();
       await verdict(page, 'fail');
       assert.match(await page.locator('.rv-lead p').textContent(), /^2×/);
@@ -185,15 +218,20 @@ export const checks = [
       const { page } = await open({ hash: '?case=gpu-burst-to-api&variant=b' });
       await begin(page);
       assert.equal(await page.locator('#rv-variant').inputValue(), 'demo');
+      assert.equal(await page.locator('[data-multiplier]').count(), 4);
+      assert.equal(await page.locator('#rv-loads').isVisible(), false);
       await fast(page);
+      assert.equal(await page.locator('[data-multiplier]').count(), 1);
       await page.locator('#rv-seed').fill('10');
       const spec = await planOf(page);
       assert.equal(spec.a.nodes.find((n) => n.id === 'r1').p.strategy, 'standby');
       assert.equal(spec.b.nodes.find((n) => n.id === 'r1').p.strategy, 'least');
       assert.equal(spec.run.seed, 10);
       assert.ok(!('verdict' in spec));
+      await more(page);
       await page.locator('#rv-cli').click();
       assert.match(await page.locator('#rv-copy-value').inputValue(), /review --spec review\.json --format agent-v1/);
+      await more(page);
       await page.locator('#rv-link').click();
       await page.waitForFunction(() => document.querySelector('#rv-copy-value').value.includes('#s=1'));
       const hash = new URL(await page.locator('#rv-copy-value').inputValue()).hash;
@@ -231,6 +269,7 @@ export const checks = [
       await page.locator('#run').click();
       const before = await board(page);
       await begin(page);
+      await customLoads(page);
       await page.locator('#rv-loads').fill('1.5,1');
       assert.equal(await page.locator('#rv-run').isDisabled(), true);
       assert.equal(await page.locator('#rv-export').isDisabled(), true);
@@ -282,6 +321,7 @@ export const checks = [
       await page.locator('#rv-run').click();
       await verdict(page, 'pass');
       assert.match(await page.locator('.rv-lead').textContent(), /n1/);
+      await page.locator('#rv-expand').click();
       await page.locator('#rv-pin').click();
       assert.equal(await page.locator('#rv-variant').inputValue(), 'grow');
       assert.equal(await page.locator('[data-verdict]').count(), 0);
@@ -329,9 +369,11 @@ export const checks = [
       await page.setViewportSize({ width: 390, height: 844 });
       await begin(page);
       assert.match(await page.locator('#review-heading').textContent(), /под нагрузкой/);
+      assert.match(await page.locator('[data-multiplier="0.5"]').textContent(), /0,5×/);
       assert.ok((await overflow('#rv-form')) <= 1);
       await page.locator('#rv-example').click();
       await verdict(page, 'fail');
+      assert.match(await page.locator('.rv-lead').textContent(), /24,32/);
       for (const width of [320, 360, 390, 430, 768, 800, 900, 1280]) {
         await page.setViewportSize({ width, height: 844 });
         for (const name of ['#dlg-review', '.rv-body', '#rv-view', '.rv-chart'])

@@ -6,12 +6,13 @@ const i18n = require('../i18n.js');
 const { shell } = require('./review-shell.js');
 const view = require('./review-view.js');
 const { choices, entryCard } = require('./review-presets.js');
+const { loadEditor } = require('./review-loads.js');
 const { goalsEditor } = require('./review-goals.js');
 const { cloneGraph } = require('../experiments/variants.js');
 const { prepare, ReviewError } = require('../experiments/review-plan.js');
 const { reviewSteps } = require('../experiments/review.js');
 const { readPlan, makePlan, linkDocument } = require('../review/portable.js');
-const { markdown, warnings, focus, headline, verdictLabel, statusLabel, seedText } = require('../review/report.js');
+const { markdown, warnings, focus, headline, verdictLabel, statusLabel, seedText, decimal } = require('../review/report.js');
 const { exportScenario } = require('../types.js');
 const share = require('./share.js');
 const edition = require('../edition.js');
@@ -29,7 +30,6 @@ function reason(e) {
   return e?.message || String(e);
 }
 const fingerprint = (g) => JSON.stringify([exportScenario(g), g.lowered, g.nodes.map((n) => n.traceRate)]);
-const mobile = () => matchMedia('(max-width: 780px)').matches;
 function download(name, doc) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(doc, null, 1) + '\n'], { type: 'application/json' }));
   const a = document.createElement('a');
@@ -57,6 +57,7 @@ function createReview(ctx) {
     generation = 0,
     queue = null,
     rules,
+    loads,
     opener = null,
     last = null;
   const card = () => (ctx.embed ? '' : entryCard(ctx, pin));
@@ -71,7 +72,12 @@ function createReview(ctx) {
   function status(text) {
     $('#rv-status').textContent = text;
   }
+  function more(on) {
+    $('#rv-more').setAttribute('aria-expanded', String(on));
+    $('#rv-extras').hidden = !on;
+  }
   function clearCopy() {
+    more(false);
     $('#rv-copy').hidden = true;
     $('#rv-copy-value').value = '';
     status('');
@@ -110,17 +116,27 @@ function createReview(ctx) {
     return prepare(pair.a, pair.b, options);
   }
   function write(o) {
-    for (const key of ['loads', 'stress', 'seed', 'seeds', 'duration', 'warmup']) $('#rv-' + key).value = o[key] ?? '';
+    loads.write(o);
+    for (const key of ['seed', 'seeds', 'duration', 'warmup']) $('#rv-' + key).value = o[key] ?? '';
     rules.write(o.slo);
   }
   function expand(on) {
     $('#rv-expand').setAttribute('aria-expanded', String(on));
-    $('#rv-options').classList.toggle('rv-folded', !on);
+    $('#rv-options').hidden = !on;
+    $('#rv-form').classList.toggle('rv-read', !!result);
+    $('#rv-summary').hidden = on || !result;
+    $('#rv-expand b').textContent = result
+      ? on
+        ? tr('Back to results', 'К результатам')
+        : tr('Edit plan', 'Изменить план')
+      : tr('Review settings', 'Настройки проверки');
+    if (!on) $('#rv-form').scrollTop = 0;
   }
   function footer() {
     for (const k of ['markdown', 'report']) $('#rv-' + k).hidden = !result;
     for (const k of ['export', 'link', 'cli']) $('#rv-' + k).disabled = !run;
     $('#rv-link').hidden = !base;
+    $('#rv-more').disabled = !run;
     const trace = pair && [pair.a, pair.b].some((g) => g.nodes.some((n) => n.trace));
     $('#rv-privacy').textContent = trace
       ? tr(
@@ -135,6 +151,7 @@ function createReview(ctx) {
   function validate() {
     run = null;
     error(null);
+    if (pair) loads.render();
     $('#rv-window-summary').textContent = '';
     $('#rv-cost').textContent = '';
     try {
@@ -170,6 +187,7 @@ function createReview(ctx) {
     clearCopy();
     if (result) {
       result = null;
+      expand(true);
       preflight();
     }
     last = null;
@@ -212,6 +230,7 @@ function createReview(ctx) {
     setup(id || saved?.id, saved);
   }
   function draw() {
+    $('#rv-summary').innerHTML = view.summary(pair, item.name, result, selected);
     $('#rv-plot').innerHTML = view.chart(result, selected, index);
     $('#rv-drill').innerHTML = view.detail(result, selected, index);
   }
@@ -291,7 +310,7 @@ function createReview(ctx) {
             result.buildId = edition.buildId;
             const first = focus(result);
             selected = result.points.indexOf(first.point);
-            index = first.index;
+            index = view.initialChart(result, first);
             stop();
             ready();
             $('#rv-metric').focus({ preventScroll: true });
@@ -300,7 +319,7 @@ function createReview(ctx) {
           if (p?.point) {
             const line = document.createElement('p');
             line.textContent =
-              p.point.load +
+              decimal(p.point.load) +
               '× · ' +
               view.loadRole(p.point.required) +
               ' · B ' +
@@ -311,7 +330,8 @@ function createReview(ctx) {
               statusLabel(p.point.b.status);
             $('#rv-complete').append(line);
           } else if (p) {
-            $('#rv-current').textContent = `${p.done} / ${total}   ·   ${p.load}×   ·   ${p.side.toUpperCase()}   ·   seed ${p.seed}`;
+            $('#rv-current').textContent =
+              `${p.done} / ${total}   ·   ${decimal(p.load)}×   ·   ${p.side.toUpperCase()}   ·   seed ${p.seed}`;
             $('#rv-progress').value = p.done;
           }
         } while (performance.now() < deadline);
@@ -340,7 +360,10 @@ function createReview(ctx) {
         $('#rv-file').click();
         return;
       case 'expand':
-        expand($('#rv-options').classList.contains('rv-folded'));
+        expand($('#rv-options').hidden);
+        return;
+      case 'more':
+        more($('#rv-extras').hidden);
         return;
       case 'cancel':
         cancel();
@@ -373,6 +396,8 @@ function createReview(ctx) {
         await copy(markdown(result, { attachPlan: true }), tr('Markdown report', 'Отчёт Markdown'));
         return;
       case 'report':
+        more(false);
+        $('#rv-more').focus({ preventScroll: true });
         download('review-report.json', result);
         return;
       case 'export':
@@ -380,6 +405,7 @@ function createReview(ctx) {
         status(tr('Plan saved as review.json', 'План сохранён как review.json'));
         return;
       case 'cli':
+        more(false);
         showCopy(
           'drylay review --spec review.json --format agent-v1',
           tr(
@@ -413,6 +439,7 @@ function createReview(ctx) {
 
   function bind() {
     rules = goalsEditor($('#rv-inputs'), invalidate, error);
+    loads = loadEditor($('#rv-inputs'), invalidate);
     $('#rv-form').addEventListener('submit', (ev) => {
       ev.preventDefault();
       start();
@@ -464,7 +491,7 @@ function createReview(ctx) {
       selected = Number(b.dataset.point);
       draw();
       $('[data-point="' + selected + '"]').focus({ preventScroll: true });
-      announce(result.points[selected].load + '× · ' + statusLabel(result.points[selected].b.status));
+      announce(decimal(result.points[selected].load) + '× · ' + statusLabel(result.points[selected].b.status));
       return;
     }
     if (b.id)
@@ -488,7 +515,7 @@ function createReview(ctx) {
     bind();
     menu(undefined, quick ? null : last);
     dlg.showModal();
-    $('#rv-variant').focus({ preventScroll: true });
+    $(result ? '#rv-metric' : '#rv-variant').focus({ preventScroll: true });
     if (quick && run && !(item.id === 'shared' && ctx.pair?.reviewIssue)) start();
   }
   nav.addEventListener('click', () => open());
