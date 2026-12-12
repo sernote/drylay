@@ -1,6 +1,7 @@
 // Suite "guide": what the editor tells a new visitor. A first visit shows how to start at Run until the run starts, and
 // the keyboard shortcuts are listed in a dialog opened with ? or from the Scenario menu, in both languages.
 import assert from 'node:assert/strict';
+import { reloadTab } from './native-reload.mjs';
 
 const blur = (page) => page.evaluate(() => document.activeElement && document.activeElement.blur());
 // The page writes the keys of its platform: ⌘ on a Mac, Ctrl elsewhere.
@@ -25,6 +26,53 @@ export const checks = [
       await node.locator('.stx').waitFor({ state: 'visible' });
       assert.match(await node.locator('.stx').textContent(), /400k/);
       assert.equal(await node.locator('.brief').isVisible(), false);
+    },
+  },
+  {
+    name: 'the laptop overview keeps a readable name and a short status inside each node',
+    async run({ open }) {
+      for (const language of ['ru', 'en']) {
+        const { page } = await open({ viewport: { width: 1280, height: 800 }, hash: '?lang=' + language });
+        const cards = await page.locator('.node').evaluateAll((nodes) => nodes.map((n) => {
+          const name = n.querySelector('.nm'), reading = n.querySelector('.brief');
+          const box = n.querySelector('.body').getBoundingClientRect();
+          const size = (el) => parseFloat(getComputedStyle(el).fontSize) * el.getScreenCTM().a;
+          return {
+            name: name.textContent, title: size(name), value: size(reading),
+            inside: [name, reading].every((el) => {
+              const r = el.getBoundingClientRect();
+              return r.width > 0 && r.left > box.left && r.right < box.right && r.bottom < box.bottom;
+            }),
+          };
+        }));
+        assert.ok(cards.length > 1);
+        for (const c of cards) assert.ok(c.title >= 12 && c.value >= 11 && c.inside, JSON.stringify(c));
+        await page.locator('[data-z="in"]').click();
+        assert.equal(await page.locator('.stx').first().isVisible(), true);
+        await page.locator('[data-z="fit"]').click();
+        assert.equal(await page.locator('.brief').first().isVisible(), true);
+      }
+    },
+  },
+  {
+    name: 'the overview names a routing policy and keeps manual faults visible even when paused',
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 390, height: 844 }, hash: '?lang=ru' });
+      const node = (kind) => page.locator('.node[data-kind="' + kind + '"]').first();
+      const fault = async (kind, action, text, toggle = true) => {
+        const card = node(kind);
+        await card.click();
+        const control = page.locator('[data-chaos="' + action + '"]');
+        await control.click();
+        assert.match(await card.locator('.brief').textContent(), text);
+        if (toggle) await control.click();
+        await page.keyboard.press('Escape');
+      };
+      await fault('llm', 'slow', /замедлен/i);
+      await fault('source', 'bust', /кэш|кеш/i);
+      await fault('source', 'bloat', /20/);
+      await fault('source', 'spike', /×3|3×/, false);
+      assert.match(await node('router').locator('.brief').textContent(), /[а-яё]/i);
     },
   },
   {
@@ -138,8 +186,7 @@ export const checks = [
       await shared.locator('.node[data-id="d"]').click();
       await shared.keyboard.press('Delete');
       await shared.waitForFunction(() => !location.hash && history.state && history.state.drylaySharedDraft);
-      await shared.reload();
-      await shared.waitForFunction(() => window.__drylay && !document.body.inert);
+      await reloadTab(shared);
       assert.equal(await shared.locator('.node').count(), 1, 'the edited shared copy reopens');
       assert.equal(await hint(shared), null, 'and the reloaded shared tab stays without the hint');
     },

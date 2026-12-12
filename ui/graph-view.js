@@ -108,14 +108,22 @@ function briefText(n, r, t) {
   if (r.down) return tr('Down', 'Отключён');
   if (r.asleep) return tr('Asleep', 'Спит');
   if (r.loadingUntil > t) return tr('Loading', 'Загрузка');
+  if (r.slow) return tr('Slowed', 'Замедлен');
+  if (r.spikeUntil > t && !n.trace) return tr('3× spike', 'Всплеск ×3');
+  if (r.bust) return tr('Cache busted', 'Сброс кэша');
+  if (r.bloat) return tr('+20k tokens', '+20 тыс. ток.');
   if (r.queued) return message('{0} queued', 'Очередь {0}', num(r.queued));
-  if (k === 'llm') return t ? num(r.active) + ' / ' + num(n.p.maxSeqs) : message('{0} slots', 'Слоты · {0}', num(n.p.maxSeqs));
+  if (k === 'llm') return t ? num(r.active) + ' / ' + num(n.p.maxSeqs)
+    : message('{0} slots · {1}/h', '{0} {2} · {1}/ч', num(n.p.maxSeqs), usd(n.p.costHour), ruSlots(n.p.maxSeqs));
   if (t) return rate(r.rateIn) + ' rps';
   if (k === 'source') return n.trace ? tr('Trace', 'Трасса') : rate(n.p.rps) + ' rps' + (n.p.profile === 'day' ? tr(' peak', ' в пике') : '');
   if (k === 'gateway' && n.p.limit > 0) return '≤ ' + rate(n.p.limit) + ' rps';
   if (k === 'agent') return message('Steps · {0}', 'Шаги · {0}', num(n.p.steps));
-  if (k === 'api') return tr('External', 'Внешний');
-  if (k === 'router') return n.p.strategy;
+  if (k === 'api') return message('{0}/M in', '{0}/млн вх.', usd(n.p.priceIn));
+  if (k === 'router') return {
+    rr: tr('Round robin', 'По кругу'), least: tr('Least loaded', 'По загрузке'),
+    affinity: tr('Affinity', 'Привязка'), cascade: tr('Cascade', 'Каскад'), standby: tr('Standby', 'С резервом'),
+  }[n.p.strategy] || TYPES[n.type].label;
   if (k === 'service') return num(n.p.ms) + tr(' ms', ' мс');
   return TYPES[n.type].label;
 }
@@ -208,7 +216,7 @@ function createGraphView(ctx) {
     const room = W - 47, label = displayName(n);
     const overview = world.classList.contains('overview');
     let s = label, size = overview ? 22 : 15.5; t.textContent = s; t.style.fontSize = ''; t.removeAttribute('textLength'); t.removeAttribute('lengthAdjust');
-    while (size > 12.5 && t.getComputedTextLength() > room) { size -= 0.5; t.style.fontSize = size + 'px'; }
+    while (size > (overview ? 18 : 12.5) && t.getComputedTextLength() > room) { size -= 0.5; t.style.fontSize = size + 'px'; }
     const full = t.getComputedTextLength();
     if (full > room && full * 0.75 <= room) { t.setAttribute('textLength', room); t.setAttribute('lengthAdjust', 'spacingAndGlyphs'); }
     else while (s.length > 3 && t.getComputedTextLength() > room) { s = s.slice(0, -1); t.textContent = s.trimEnd() + '…'; }
@@ -327,7 +335,8 @@ function createGraphView(ctx) {
     const t = `translate(${view.x},${view.y}) scale(${view.k})`;
     $('#grid-minor').setAttribute('patternTransform', t); $('#grid-major').setAttribute('patternTransform', t);
     $('#grid-minor-rect').style.display = view.k < 0.55 ? 'none' : '';
-    const overview = view.k < 0.64;
+    // Switch before a 13px status would shrink below ten screen pixels on a laptop.
+    const overview = view.k < 0.78;
     if (world.classList.contains('overview') !== overview) {
       world.classList.toggle('overview', overview);
       for (const n of graph().nodes) fitName(n);
@@ -572,7 +581,7 @@ function createGraphView(ctx) {
       }
       const cls = 'node' + (sel && sel.id === n.id ? ' sel' : '') + (r.down ? ' is-down' : '') + (r.asleep && !r.down ? ' is-asleep' : '') + (loading ? ' is-loading' : '') + (err ? ' is-err' : hot ? ' is-hot' : '') + (el.classList.contains('target') ? ' target' : '');
       if (el.getAttribute('class') !== cls) el.setAttribute('class', cls);
-      fitStatus(el, started || r.down || r.slow || r.bust || r.bloat ? liveText(n, r, t) : idleText(n));
+      fitStatus(el, started || r.down || r.slow || r.bust || r.bloat || r.spikeUntil > t ? liveText(n, r, t) : idleText(n));
       if (world.classList.contains('overview')) {
         const brief = el.querySelector('.brief'), text = briefText(n, r, t);
         if (text !== brief.textContent) {
