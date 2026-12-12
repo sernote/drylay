@@ -111,6 +111,10 @@ ok('review targets are opt-in, validated and separate from a claim describing a 
     write('hit>=70,okShare>=99');
     assert.equal(load().reviewSlo, 'hit>=70,okShare>=99');
     assert.equal(load().claims[0].max, 0.02);
+    write('source:n1.okShare>=99');
+    assert.equal(load().reviewSlo, 'source:n1.okShare>=99');
+    write('source:absent.okShare>=99');
+    assert.throws(load, /case\.json.*reviewSlo.*unknown_source/);
     write('invalid>=1');
     assert.throws(load, /case\.json.*reviewSlo/);
   } finally { tmp.done(); }

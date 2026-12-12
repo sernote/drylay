@@ -9,7 +9,7 @@ const path = require('node:path');
 const { inspectDocument, userInputErrors, EVENTS, MAX_DOCUMENT_EVENTS, MAX_DOCUMENT_TRACE_ROWS } = require('../scenario/document.js');
 const { parseTrace, alignTraceClock } = require('../scenario/trace.js');
 const { registry } = require('../nodes/index.js');
-const { parseDuration, plan } = require('../experiments/run.js');
+const { parseDuration, plan, resolveSlo } = require('../experiments/run.js');
 const { withSets } = require('../experiments/variants.js');
 const { parseGoals } = require('../experiments/review-plan.js');
 
@@ -87,10 +87,15 @@ function readCase(dir, slug) {
     variants[id] = { set: rawSet, events: rawEvents.map((e) => caseEvent(file, e)) };
     labels[id] = v && v.label;
   }
+  const gA = withSets(graph, variants.a.set);
+  const gB = variants.b && withSets(graph, variants.b.set);
   // A claim can predict a regression. Only an explicit review target can set the quality bar for B.
   if (Object.hasOwn(c, 'reviewSlo')) {
-    try { parseGoals(c.reviewSlo); }
-    catch (e) { fail(file, 'reviewSlo: ' + e.message); }
+    try {
+      const goals = parseGoals(c.reviewSlo);
+      resolveSlo(goals, gA);
+      if (gB) resolveSlo(goals, gB);
+    } catch (e) { fail(file, 'reviewSlo: ' + e.message); }
   }
   const run = c.run || {};
   const seconds = (field) => {
@@ -99,8 +104,6 @@ function readCase(dir, slug) {
     if (v === undefined) fail(file, `run.${field} "${run[field]}" is not a duration: seconds, or a number with s, m, h or d.`);
     return v;
   };
-  const gA = withSets(graph, variants.a.set);
-  if (variants.b) withSets(graph, variants.b.set);
   const window = plan(gA, { duration: seconds('duration'), warmup: seconds('warmup') });
   const rawClaims = Array.isArray(c.claims) ? c.claims.map((q) => ({ metric: q.metric, on: q.on || 'a', ...(q.min != null ? { min: q.min } : {}), ...(q.max != null ? { max: q.max } : {}), ...(q.text ? { text: q.text } : {}) })) : [];
   const golden = c.golden && c.golden.a ? { a: c.golden.a, ...(c.golden.b ? { b: c.golden.b } : {}) } : null;
