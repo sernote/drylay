@@ -485,6 +485,13 @@ export const checks = [
       assert.equal(await page.locator(`#nodes .node.sel`).getAttribute('data-id'), copy, 'the copy is selected');
       await page.keyboard.press('Delete');
       assert.equal(await page.evaluate(() => window.__drylay.G.nodes.length), count, 'Delete removes it');
+      const readings = await page.locator('#nodes .node').evaluateAll((cards) =>
+        cards.map((el) => {
+          const status = el.querySelector(el.closest('.overview') ? '.brief' : '.stx');
+          return [status.textContent, el.getAttribute('aria-description')];
+        }));
+      assert.ok(readings.length && readings.every(([text, description]) => text && description),
+        'deleting a card while paused immediately restores visible and spoken readings on every remaining card');
       assert.equal(await page.evaluate((id) => window.__drylay.G.edges.some((e) => e.from === id || e.to === id), copy), false, 'with its calls');
       await node(page, focused).click();
       await page.keyboard.press('Escape');

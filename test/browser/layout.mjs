@@ -263,6 +263,8 @@ export const checks = [
       assert.equal(c.shown, 'LLM-A');
       assert.equal(c.hover, null, 'a name shown in full drops the hover title');
       assert.ok(c.label.endsWith(' LLM-A'), `the label follows the rename: ${c.label}`);
+      assert.ok((await axCards(page)).some((b) => b.name === c.label && b.description),
+        'Chromium exposes the type and full name even without a hover title, with a separate reading');
     },
   })),
   ...['en', 'ru'].map((language) => ({

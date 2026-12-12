@@ -426,7 +426,8 @@ function createGraphView(ctx) {
       if (sel.kind === 'node') { g.nodes = g.nodes.filter((n) => n.id !== sel.id); g.edges = g.edges.filter((e) => e.from !== sel.id && e.to !== sel.id); }
       else g.edges = g.edges.filter((e) => e.id !== sel.id);
     });
-    ctx.forget(); renderNodes(); renderEdges(); ctx.renderInspector(); ctx.save();
+    // Paused runs have no next live frame to populate the rebuilt cards and calls.
+    ctx.forget(); renderNodes(); renderEdges(); ctx.renderInspector(); ctx.renderLive(true); ctx.save();
     // A deletion can take calls with it: the toast offers the way back as well as Ctrl+Z.
     const step = session.lastStep;
     const note = graph().basis !== was ? () => '. ' + LOWERED() : () => '';
