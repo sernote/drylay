@@ -19,6 +19,9 @@ function createInspector(ctx) {
 
   function render() {
     const sel = ctx.selected();
+    // Start each new inspector at its heading, even after scrolling a long result.
+    const panel = sel ? sel.kind + ':' + sel.id : 'stand';
+    if (insp.dataset.panel !== panel) { insp.scrollTop = 0; insp.dataset.panel = panel; }
     document.body.classList.toggle('has-sel', !!sel);
     if (!sel || sel.kind === 'stand') return ctx.renderStand();
     if (sel.kind === 'edge') {
@@ -51,7 +54,8 @@ function createInspector(ctx) {
       if (f.options) return `<label class="fld"><span>${esc(f.label)}</span><select data-k="${esc(f.k)}">${f.options.map((o) => `<option value="${esc(o[0])}" ${n.p[f.k] === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select></label>`;
       return `<label class="fld numf"><span>${esc(f.label)}</span><input type="number" inputmode="decimal" step="any" data-k="${esc(f.k)}" value="${esc(n.p[f.k])}" min="${f.min != null ? f.min : 0}"${f.max != null ? ` max="${f.max}"` : ''}></label>`;
     }
-    insp.innerHTML = `<h2>${icon(n.type)}${esc(T.label)}<button class="x" data-act="close" aria-label="${tr('Close', 'Закрыть')}">×</button></h2>
+    insp.innerHTML = `<h2 data-kind="${esc(kindOf(n.type))}">${icon(n.type)}${esc(T.label)}<button class="x" data-act="close" aria-label="${tr('Close', 'Закрыть')}">×</button></h2>
+    <div class="node-caption">${esc(diagram.displayName(n))}</div>
     <div class="s-par"><label class="fld"><span>${tr('Name', 'Название')}</span><input type="text" data-name maxlength="40" value="${esc(n.name)}"></label>
     <div class="fields">${fields}</div></div>
     <div class="s-live"><h3>${tr('Current', 'Сейчас')}</h3><dl id="live"></dl></div>
@@ -129,7 +133,7 @@ function createInspector(ctx) {
     const sel = ctx.selected(), n = sel && sel.kind === 'node' && nodeById(sel.id); if (!n) return; const el = ev.target;
     // Typing in one field is one undo step: its key joins the edits until the field commits its value (change). A pick
     // in a list or a checkbox is always a step of its own: one that redraws the form may lose its control before change.
-    if (el.hasAttribute('data-name')) { session.editInputs(() => { n.name = el.value || TYPES[n.type].label; }, { key: 'name:' + n.id, layoutOnly: true }); diagram.fitName(n); ctx.save(); return; }
+    if (el.hasAttribute('data-name')) { session.editInputs(() => { n.name = el.value || TYPES[n.type].label; }, { key: 'name:' + n.id, layoutOnly: true }); diagram.fitName(n); insp.querySelector('.node-caption').textContent = diagram.displayName(n); ctx.save(); return; }
     const k = el.dataset.k; if (!k) return; const f = TYPES[n.type].fields.find((x) => x.k === k), key = 'field:' + n.id + ':' + k;
     if (f.bool) { diagram.editModel(() => { n.p[k] = el.checked; }); if (TYPES[n.type].fields.some((x) => x.showIf)) render(); }   // флажок может показать или скрыть зависимые поля
     else if (f.ref !== undefined) {
@@ -187,7 +191,7 @@ function createInspector(ctx) {
         group = meta.group;
         html += '<p>' + esc(group) + '</p>';
       }
-      html += '<button data-type="' + esc(type) + '">' + icon(type) + esc(meta.label) + '</button>';
+      html += '<button data-kind="' + esc(kindOf(type)) + '" data-type="' + esc(type) + '">' + icon(type) + esc(meta.label) + '</button>';
     }
     palette.innerHTML = html;
   }

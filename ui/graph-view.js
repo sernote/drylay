@@ -101,6 +101,25 @@ function idleText(n) {
     default: return message('{0} workers, {1} ms', '{0} потоков, {1} мс', num(p.conc), num(p.ms));
   }
 }
+// At a small scale keep one useful reading. The normal zoom level and the inspector retain the detail.
+function briefText(n, r, t) {
+  const k = kindOf(n.type);
+  if (typeof n.trace === 'string') return tr('CLI replay', 'Запуск в CLI');
+  if (r.down) return tr('Down', 'Отключён');
+  if (r.asleep) return tr('Asleep', 'Спит');
+  if (r.loadingUntil > t) return tr('Loading', 'Загрузка');
+  if (r.queued) return message('{0} queued', 'Очередь {0}', num(r.queued));
+  if (k === 'llm') return t ? num(r.active) + ' / ' + num(n.p.maxSeqs) : message('{0} slots', 'Слоты · {0}', num(n.p.maxSeqs));
+  if (t) return rate(r.rateIn) + ' rps';
+  if (k === 'source') return n.trace ? tr('Trace', 'Трасса') : rate(n.p.rps) + ' rps' + (n.p.profile === 'day' ? tr(' peak', ' в пике') : '');
+  if (k === 'gateway' && n.p.limit > 0) return '≤ ' + rate(n.p.limit) + ' rps';
+  if (k === 'agent') return message('Steps · {0}', 'Шаги · {0}', num(n.p.steps));
+  if (k === 'api') return tr('External', 'Внешний');
+  if (k === 'router') return n.p.strategy;
+  if (k === 'service') return num(n.p.ms) + tr(' ms', ' мс');
+  return TYPES[n.type].label;
+}
+
 // The status line of a card during the run, from the node's reading r at model time t.
 function liveText(n, r, t) {
   if (typeof n.trace === 'string') return traceFileStatus();
@@ -173,11 +192,12 @@ function createGraphView(ctx) {
     }
     const px = V() ? W / 2 : W, py = V() ? H : H / 2;
     const port = TERMINAL(n.type) ? '' : `<circle class="port-out" cx="${px}" cy="${py}" r="16"/><circle class="port-dot" cx="${px}" cy="${py}" r="5"/>`;
-    return `<rect class="halo" x="-5" y="-5" width="${W + 10}" height="${H + 10}" rx="9"/>
-    <rect class="body" width="${W}" height="${H}" rx="5"/>
+    return `<rect class="halo" x="-5" y="-5" width="${W + 10}" height="${H + 10}" rx="14"/>
+    <rect class="body" width="${W}" height="${H}" rx="10"/>
+    <rect class="tile" x="8" y="6" width="22" height="22" rx="6"/>
     <g class="ico" transform="translate(10,8)"><path d="${esc(TYPES[n.type].icon)}"/></g>
-    <text class="nm" x="35" y="22">${esc(displayName(n))}</text>
-    <text class="st stx" x="11" y="40"></text>${extra}${port}`;
+    <text class="nm" x="36" y="22">${esc(displayName(n))}</text>
+    <text class="st brief" x="11" y="43"></text><text class="st stx" x="11" y="40"></text>${extra}${port}`;
   }
   const nodeEl = (id) => gNodes.querySelector(`.node[data-id="${CSS.escape(id)}"]`);
   // The name line: the whole name, at a slightly smaller size if that makes it fit, then with glyphs drawn up to a
@@ -185,8 +205,9 @@ function createGraphView(ctx) {
   // stays whole in the card's hover title; the accessible label always holds it.
   function fitName(n) {
     const el = nodeEl(n.id), t = el && el.querySelector('.nm'); if (!t || !t.getComputedTextLength) return;
-    const room = W - 46, label = displayName(n);
-    let s = label, size = 14.5; t.textContent = s; t.style.fontSize = ''; t.removeAttribute('textLength'); t.removeAttribute('lengthAdjust');
+    const room = W - 47, label = displayName(n);
+    const overview = world.classList.contains('overview');
+    let s = label, size = overview ? 22 : 15.5; t.textContent = s; t.style.fontSize = ''; t.removeAttribute('textLength'); t.removeAttribute('lengthAdjust');
     while (size > 12.5 && t.getComputedTextLength() > room) { size -= 0.5; t.style.fontSize = size + 'px'; }
     const full = t.getComputedTextLength();
     if (full > room && full * 0.75 <= room) { t.setAttribute('textLength', room); t.setAttribute('lengthAdjust', 'spacingAndGlyphs'); }
@@ -211,7 +232,7 @@ function createGraphView(ctx) {
     if (!t.textContent || !t.getComputedTextLength) return;
     const room = W - 22;
     t.style.fontSize = ''; t.removeAttribute('textLength'); t.removeAttribute('lengthAdjust');
-    let size = 12.5;
+    let size = 13;
     while (size > 11 && t.getComputedTextLength() > room) { size -= 0.5; t.style.fontSize = size + 'px'; }
     if (t.getComputedTextLength() > room) { t.setAttribute('textLength', room); t.setAttribute('lengthAdjust', 'spacingAndGlyphs'); }
   }
@@ -225,7 +246,7 @@ function createGraphView(ctx) {
   }
   function renderNodes() {
     const G = graph();
-    gNodes.innerHTML = G.nodes.map((n) => `<g class="node" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(TYPES[n.type].label + ' ' + displayName(n))}" transform="translate(${n.x},${n.y})">${nodeInner(n)}</g>`).join('');
+    gNodes.innerHTML = G.nodes.map((n) => `<g class="node" data-kind="${esc(kindOf(n.type))}" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(TYPES[n.type].label + ' ' + displayName(n))}" transform="translate(${n.x},${n.y})">${nodeInner(n)}</g>`).join('');
     for (const n of G.nodes) { n._c = null; fitName(n); }
     markSel(); $('#empty').classList.toggle('show', !G.nodes.length);
   }
@@ -291,7 +312,11 @@ function createGraphView(ctx) {
   function markSel() {
     const sel = ctx.selected();
     document.querySelectorAll('.node.sel,.edge.sel').forEach((el) => el.classList.remove('sel'));
+    for (const edge of gEdges.querySelectorAll('[data-neighbor]')) edge.removeAttribute('data-neighbor');
     if (!sel || sel.kind === 'stand') return;
+    if (sel.kind === 'node') for (const e of graph().edges) {
+      if (e.from === sel.id || e.to === sel.id) gEdges.querySelector(`.edge[data-id="${CSS.escape(e.id)}"]`)?.setAttribute('data-neighbor', '');
+    }
     const el = (sel.kind === 'node' ? gNodes : gEdges).querySelector(`[data-id="${CSS.escape(sel.id)}"]`);
     if (el) el.classList.add('sel');
   }
@@ -302,6 +327,12 @@ function createGraphView(ctx) {
     const t = `translate(${view.x},${view.y}) scale(${view.k})`;
     $('#grid-minor').setAttribute('patternTransform', t); $('#grid-major').setAttribute('patternTransform', t);
     $('#grid-minor-rect').style.display = view.k < 0.55 ? 'none' : '';
+    const overview = view.k < 0.64;
+    if (world.classList.contains('overview') !== overview) {
+      world.classList.toggle('overview', overview);
+      for (const n of graph().nodes) fitName(n);
+      renderLive(true, session.sim.t > 0);
+    }
   }
   function fit() {
     savedView = null;
@@ -327,7 +358,7 @@ function createGraphView(ctx) {
   // for restoreView, also across a switch to another node.
   function reveal(id) {
     const sel = ctx.selected(); if (!sel || sel.kind !== 'node' || sel.id !== id) return;
-    const n = nodeById(id); if (!n) return; const r = svg.getBoundingClientRect(), ih = $('#insp').getBoundingClientRect().height, vis = r.height - ih;
+    const n = nodeById(id); if (!n) return; const r = svg.getBoundingClientRect(), ih = ctx.narrow() ? $('#insp').getBoundingClientRect().height : 0, vis = r.height - ih;
     const top = n.y * view.k + view.y, bot = top + nodeH(n) * view.k, left = n.x * view.k + view.x, right = left + W * view.k;
     let dx = 0, dy = 0;
     if (top < 8 || bot > vis - 8) dy = (vis - (bot - top)) / 2 - top;
@@ -499,17 +530,59 @@ function createGraphView(ctx) {
     if (b.dataset.z === 'fit') fit(); else zoomAt(r.left + r.width / 2, r.top + r.height / 2, b.dataset.z === 'in' ? 1.25 : 0.8);
   });
 
+  // One actionable observation from the same readings that light up the cards. Prefer
+  // outages, then the longest queue, then errors. Full utilization alone is not a fault.
+  const signal = $('#st-attention');
+  signal.addEventListener('click', () => {
+    const id = signal.dataset.node;
+    if (signal.hidden || !nodeById(id)) return;
+    ctx.select({ kind: 'node', id });
+    if (!ctx.narrow()) reveal(id);
+    nodeEl(id)?.focus({ preventScroll: true });
+  });
+  function renderSignal(item) {
+    if (!item) { if (!signal.hidden) signal.hidden = true; return; }
+    const { n, state, queued } = item;
+    if (signal.dataset.node !== n.id) signal.dataset.node = n.id;
+    if (signal.dataset.state !== state) signal.dataset.state = state;
+    setText(signal.querySelector('strong'), displayName(n));
+    const what = state === 'down' ? tr('Down', 'Отключён') :
+      state === 'queue' ? message('{0} queued', 'В очереди {0}', num(queued)) : tr('Errors', 'Ошибки');
+    setText(signal.querySelector('span'), what);
+    const title = message('Inspect {0}', 'Открыть узел «{0}»', displayName(n));
+    if (signal.title !== title) signal.title = title;
+    if (signal.hidden) signal.hidden = false;
+  }
+
   /* ---------- live state on cards and calls ---------- */
   function renderLive(force, started) {
     const G = graph(), t = session.sim.t, sel = ctx.selected();
+    let attention = null;
     for (const n of G.nodes) {
       const el = nodeEl(n.id); if (!el) continue; const r = session.reading(n.id), k = kindOf(n.type);
       const loading = r.loadingUntil > t && !r.asleep;
       const hot = !r.down && !loading && !r.asleep && ((k === 'llm' && (r.queued > 0 || r.active >= n.p.maxSeqs)) || (k === 'service' && r.queued > 0));
       const err = !r.down && r.rateIn > 0.2 && r.rateErr / r.rateIn > 0.05;
+      if (!sel && (r.down || err || (hot && r.queued))) {
+        const state = r.down ? 'down' : hot && r.queued ? 'queue' : 'err';
+        const priority = r.down ? 3 : state === 'queue' ? 2 : 1;
+        if (!attention || priority > attention.priority || (state === 'queue' && priority === attention.priority && r.queued > attention.queued)) {
+          attention = { n, state, priority, queued: r.queued };
+        }
+      }
       const cls = 'node' + (sel && sel.id === n.id ? ' sel' : '') + (r.down ? ' is-down' : '') + (r.asleep && !r.down ? ' is-asleep' : '') + (loading ? ' is-loading' : '') + (err ? ' is-err' : hot ? ' is-hot' : '') + (el.classList.contains('target') ? ' target' : '');
       if (el.getAttribute('class') !== cls) el.setAttribute('class', cls);
       fitStatus(el, started || r.down || r.slow || r.bust || r.bloat ? liveText(n, r, t) : idleText(n));
+      if (world.classList.contains('overview')) {
+        const brief = el.querySelector('.brief'), text = briefText(n, r, t);
+        if (text !== brief.textContent) {
+          setText(brief, text);
+          brief.removeAttribute('textLength');
+          if (brief.getComputedTextLength() > W - 22) {
+            brief.setAttribute('textLength', W - 22); brief.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+          }
+        }
+      }
       if (k === 'llm') {
         const cells = el.querySelectorAll('.cell'), per = n.p.maxSeqs / cells.length;
         const dec = r.active - r.pre - r.bat, toCells = (v, room) => Math.min(room, v ? Math.max(1, Math.round(v / per)) : 0);
@@ -531,6 +604,7 @@ function createGraphView(ctx) {
         el.querySelector('.loadbar').setAttribute('width', Math.min(1, r.busy / Math.max(1, n.p.conc)) * (W - 22));
       }
     }
+    renderSignal(attention);
     const roles = cascadeRoles();
     for (const e of G.edges) {
       const el = gEdges.querySelector(`.edge[data-id="${CSS.escape(e.id)}"]`); if (!el) continue; const er = session.edgeReading(e.id);

@@ -10,6 +10,56 @@ const nudged = (page) => page.evaluate(() => document.querySelector('#run').clas
 
 export const checks = [
   {
+    name: 'on a phone the overview keeps names legible, with the full status on zoom',
+    async run({ open }) {
+      const { page } = await open({ viewport: { width: 390, height: 844 }, hash: '?lang=ru' });
+      const node = page.locator('.node').filter({ hasText: 'LLM-1' }).first();
+      const name = node.locator('.nm');
+      const size = () => name.evaluate((el) => parseFloat(getComputedStyle(el).fontSize) * el.getScreenCTM().a);
+      assert.ok((await size()) >= 10, 'overview title reaches ten screen pixels');
+      assert.equal(await node.locator('.brief').isVisible(), true);
+      assert.match(await node.locator('.brief').textContent(), /32/);
+      assert.equal(await node.locator('.stx').isVisible(), false);
+      await page.mouse.move(180, 420);
+      await page.mouse.wheel(0, -420);
+      await node.locator('.stx').waitFor({ state: 'visible' });
+      assert.match(await node.locator('.stx').textContent(), /400k/);
+      assert.equal(await node.locator('.brief').isVisible(), false);
+    },
+  },
+  {
+    name: 'a live signal opens the affected node, highlights its calls and clears when it recovers',
+    async run({ open }) {
+      for (const width of [1280, 390]) {
+        const { page } = await open({ viewport: { width, height: 800 } });
+        const card = page.locator('.node').filter({ hasText: 'LLM-1' }).first();
+        const signal = page.locator('#st-attention');
+        await page.locator('#run').click();
+        await page.waitForFunction(() => window.__drylay.sim.t > 0.25);
+        await page.locator('#run').click();
+        assert.equal(await signal.isVisible(), false);
+        await card.click();
+        await page.locator('[data-chaos="down"]').click();
+        await page.keyboard.press('Escape');
+        assert.equal(await signal.isVisible(), true);
+        assert.match(await signal.textContent(), /LLM-1.*down/i);
+        await signal.focus();
+        await page.keyboard.press('Enter');
+        assert.equal(await card.evaluate((g) => document.activeElement === g && g.classList.contains('sel')), true);
+        assert.ok(await page.locator('.edge[data-neighbor]').count() > 0);
+        assert.equal(await signal.isVisible(), false, 'the node inspector is now visible');
+        await page.locator('[data-chaos="down"]').click();
+        await page.keyboard.press('Escape');
+        assert.equal(await signal.isVisible(), false);
+        assert.equal(await page.locator('.edge[data-neighbor]').count(), 0);
+        if (width > 820) {
+          const totals = await page.evaluate(() => window.__drylay.sim.tot);
+          assert.deepEqual(await page.locator('#st-traffic dd').allTextContents(), [String(totals.arr), String(totals.ok), String(totals.fail)]);
+        }
+      }
+    },
+  },
+  {
     name: 'the keyboard shortcuts are listed in a dialog opened with ? or from the Scenario menu, in both languages',
     async run({ open }) {
       const { page } = await open();
@@ -42,9 +92,9 @@ export const checks = [
       assert.deepEqual(await page.evaluate(() => ({ nodes: window.__drylay.G.nodes.length, t: window.__drylay.sim.t, pressed: document.querySelector('#run').getAttribute('aria-pressed') })),
         { nodes: 9, t: 0, pressed: 'false' }, 'opens paused at 0:00 with the 9-node starter platform diagram');
       assert.equal(await nudged(page), true, 'Run is highlighted while paused at 0:00');
-      assert.equal(await hint(page), 'Press Run (Space) for live traffic, or 10 minutes in Run summary for steady numbers. Select a node to try Take node down.');
+      assert.equal(await hint(page), 'Press Run to see live traffic. Select a node to change its settings or take it down.');
       await page.locator('#language').click();
-      assert.equal(await hint(page), 'Нажмите «Пуск» (пробел) для живого прогона или «10 минут» в стенде для устойчивых чисел. Выберите узел, чтобы нажать «Уронить узел».');
+      assert.equal(await hint(page), 'Нажмите «Пуск» и проследите за запросами. Выберите узел, чтобы настроить или отключить его.');
       await page.locator('#language').click();
       await blur(page);
       await page.keyboard.press(' ');

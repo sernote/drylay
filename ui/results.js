@@ -35,14 +35,18 @@ function createResults(ctx) {
     const caseAction = cr ? `<div class="row case-run"><button class="btn primary" data-fast="${cr.duration}">${esc(message('Run {0} · {1} s', 'Прогнать {0} · {1} с', cr.variant.toUpperCase(), num(cr.duration)))}</button><span class="note">${esc(message('1 run, seed {0}', 'Один прогон, seed {0}', cr.seed ?? 7))}</span></div>` : '';
     const fast600 = cr && cr.duration === 600 ? '' : `<button class="btn" data-fast="600">${tr('10 minutes', '10 минут')}</button>`;
     $('#insp').innerHTML = `<h2>${tr('Run summary', 'Стенд')}<button class="x" data-act="close" aria-label="${tr('Close', 'Закрыть')}">×</button></h2>${ctx.caseCard()}${ctx.reviewCard()}${caseAction}${scope}
-    <h3>${tr('My run', 'Мой прогон')}</h3><dl class="kv" id="st-money"></dl><p class="note" id="st-perreq"></p><p class="note" id="st-even"></p>
+    <h3>${tr('Fast-forward', 'Быстрый прогон')}</h3><div class="row fast-row">${fast600}<button class="btn" data-fast="${DAY}">${tr('One day in 48 simulated minutes', 'Сутки, сжатые в 48 минут')}</button></div>
+    <p class="note" id="st-prog"></p>
+    <h3 id="st-title"></h3><dl id="st-traffic"></dl><p id="st-outstanding" class="note"></p>
+    <dl class="kv" id="st-money"></dl>
+    <details class="cost-note"><summary>${tr('How costs are calculated', 'Как считаются расходы')}</summary>
+      <p class="note" id="st-perreq"></p><p class="note" id="st-even"></p>
+    </details>
     <h3>${tr('LLM capacity', 'Мощность LLM')}</h3><dl class="kv" id="st-cap"></dl><dl class="kv" id="st-tpot"></dl><p class="note" id="st-need"></p>
     <div class="fields"><label class="fld numf"><span>${tr('Target peak utilization, %', 'Порог закупки, % загрузки в пике')}</span><input type="number" inputmode="decimal" id="cfg-thr" min="10" max="100" value="${session.graph.cfg.thr}"></label></div>
     <div id="st-batch"></div>
     <div id="st-clients"></div>
-    <h3>${tr('Before and after', 'До и после')}</h3><div id="st-ab"></div><div class="row" id="st-ab-btn"></div>
-    <h3>${tr('Fast-forward', 'Быстрый прогон')}</h3><div class="row">${fast600}<button class="btn" data-fast="${DAY}">${tr('One day in 48 simulated minutes', 'Сутки, сжатые в 48 минут')}</button></div>
-    <p class="note" id="st-prog"></p>
+    <section id="st-before"><h3>${tr('Before and after', 'До и после')}</h3><div id="st-ab"></div><div class="row" id="st-ab-btn"></div></section>
     <details class="how"><summary>${tr('Build a diagram', 'Как собрать стенд')}</summary><ol>
       <li>${tr('Select a node type to add it to the canvas.', 'Нажмите узел в списке, и он появится на холсте.')}</li>
       <li>${tr('Drag the dot on a node to another node to connect them. The arrow shows which node makes the call.', 'Потяните за точку на краю узла к другому узлу. Стрелка означает вызов.')}</li>
@@ -55,18 +59,36 @@ function createResults(ctx) {
     if (!$('#st-money')) return;
     const now = performance.now(); if (!force && now - standT < 700) return; standT = now;
     const sim = session.sim, G = session.graph, s = sim.summary(G.cfg.thr, true), started = sim.t > 0;
+    // Keep the reference available while measured values occupy the visible part of the
+    // inspector. A manual toggle takes precedence until the next run/reset boundary.
+    const reference = $('#insp .case-reference');
+    if (reference && reference.dataset.running !== String(started)) {
+      reference.open = !started;
+      reference.dataset.running = String(started);
+    }
     const scopeEl = $('#insp .basis-scope');
     if (scopeEl && (G.basis !== 'validated' || !G.basisNote)) scopeEl.remove();
     const kv = (rows) => rows.map((x) => `<dt>${x[0]}</dt><dd>${x[1]}</dd>`).join('');
-    const idle = `<div class="idle">${tr('Click Run or fast-forward to see results.', 'Нажмите «Пуск» или запустите быстрый прогон.')}</div>`;
+    const models = G.nodes.filter((n) => sim.kind(n.type) === 'llm');
+    setText($('#st-title'), started ? tr('My run', 'Мой прогон') : tr('On the canvas', 'На схеме'));
+    const traffic = started ? [
+      [tr('Arrivals', 'Входящие'), s.arr], [tr('Succeeded', 'Успешные'), s.ok], [tr('Failed', 'Ошибки'), s.fail],
+    ] : [
+      [tr('Clients', 'Клиенты'), G.nodes.filter((n) => sim.kind(n.type) === 'source').length],
+      [tr('LLM nodes', 'LLM-ноды'), models.length], [tr('Slots', 'Слоты'), models.reduce((total, n) => total + n.p.maxSeqs, 0)],
+    ];
+    setHTML($('#st-traffic'), traffic.map(([label, count]) => `<div><dt>${label}</dt><dd>${num(count)}</dd></div>`).join(''));
+    const pending = s.arr - s.ok - s.fail;
+    setText($('#st-outstanding'), started && pending > 0 ? message('Still in flight · {0}', 'Ещё в работе · {0}', num(pending)) : '');
+    $('#st-before').hidden = !started && !session.baseline && !session.fast.busy;
     const warming = started && session.running && s.T < 25 && s.ok < 20;
     const apiNodes = G.nodes.filter((n) => n.type === 'api');
     const apiCalls = apiNodes.reduce((a, n) => a + (session.reading(n.id)?.received || 0), 0);
     const apiCost = apiNodes.reduce((a, n) => a + (session.reading(n.id)?.cost || 0), 0);
-    setHTML($('#st-money'), !started ? idle : kv([
+    setHTML($('#st-money'), !started ? '' : kv([
       [tr('TTFT p50 / p95', 'TTFT p50 / p95'), secs(s.ttft50) + ' / ' + secs(s.ttft95) + tr(' s', ' с')],
       [tr('End-to-end p95', 'Полное время p95'), secs(s.e2e95) + tr(' s', ' с')],
-      [tr('Successful', 'Успешных'), metricPct('okShare', s.okShare)],
+      [tr('Success among finished', 'Успех среди завершённых'), metricPct('okShare', s.okShare)],
       [message('Spent in {0}', 'Потрачено за {0}', clock(s.T)), usd(s.cost)], [tr('Per hour', 'В час'), usd(s.perHour)], [tr('Per year at this load', 'В год при такой нагрузке'), warming ? '—' : usd(s.perYear)],
       [tr('Per successful request', 'За успешный запрос'), warming ? '—' : usd(s.perReq)], [tr('Per million output tokens', 'За млн токенов ответа'), warming ? '—' : usd(s.perMTok)],
       ...(apiNodes.length ? [[tr('External API calls', 'Вызовов внешнего API'), num(apiCalls)], [tr('External API spend', 'Расход на внешний API'), usd(apiCost)]] : []),
@@ -105,6 +127,7 @@ function createResults(ctx) {
       );
     }
     setHTML($('#st-even'), breakEven);
+    $('#insp .cost-note').hidden = !breakEven && !$('#st-perreq').textContent;
     let capacity = '';
     if (started) {
       capacity = s.util == null
@@ -166,7 +189,7 @@ function createResults(ctx) {
     const base = session.baseline;
     let h, b;
     if (!base) {
-      h = `<p class="note">${tr('Run the simulation and save the result as a baseline. Change the diagram and compare it on the same traffic.', 'Прогоните стенд и запомните итог как базу. Потом поменяйте схему и сравните на том же трафике.')}</p>`;
+      h = `<p class="note">${tr('Save this run to test a change on the same traffic.', 'Сохраните прогон, чтобы проверить изменение на том же трафике.')}</p>`;
       // A busy fast-forward is partial: it cannot become the baseline.
       b = `<button class="btn" data-ab="save" ${session.sim.t > 0 && !session.fast.busy ? '' : 'disabled'}>${tr('Save baseline', 'Запомнить как базу')}</button>`;
     } else {

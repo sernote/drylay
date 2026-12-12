@@ -347,7 +347,7 @@ const selected = () => sel;
 // node and an undo or redo that removes the selected node both leave this way.
 const forget = () => { sel = null; diagram.restoreView(); };
 const diagram = createGraphView({
-  session, selected, forget, select, save: () => save(true), toast, undoUntil, isCase: () => !!openCase,
+  session, selected, forget, select, narrow, save: () => save(true), toast, undoUntil, isCase: () => !!openCase,
   renderInspector: () => inspector.render(), renderLive,
 });
 const reviews = createReview({
@@ -447,8 +447,8 @@ function renderRunHint() {
   const show = runHint && idle;
   $('#run-hint').hidden = !show;
   $('#run').classList.toggle('nudge', idle);
-  if (show) format.setText($('#run-hint span'), tr('Press Run (Space) for live traffic, or 10 minutes in Run summary for steady numbers. Select a node to try Take node down.',
-    'Нажмите «Пуск» (пробел) для живого прогона или «10 минут» в стенде для устойчивых чисел. Выберите узел, чтобы нажать «Уронить узел».'));
+  if (show) format.setText($('#run-hint span'), tr('Press Run to see live traffic. Select a node to change its settings or take it down.',
+    'Нажмите «Пуск» и проследите за запросами. Выберите узел, чтобы настроить или отключить его.'));
 }
 $('#run-hint button').addEventListener('click', () => { runHint = false; renderRunHint(); });
 function renderLive(force) {
@@ -597,10 +597,10 @@ function caseCard() {
   return `<section class="case-card"><h3>${esc(message('Case: {0}', 'Кейс: {0}', c.title))}</h3><p class="q">${esc(c.question)}</p>
     <p class="variants">${variants}</p>
     ${openCase.edited ? `<p class="note">${tr('You changed this case. The variant links open the original.', 'Вы изменили кейс. Ссылки на варианты открывают исходный.')}</p>` : ''}
+    <details class="case-reference" open><summary>${message('CLI reference ({0}, {1})', 'Эталон CLI ({0}, {1})', span, runs)}</summary>
     ${table}
     ${c.answer ? `<p class="note case-ans">${esc(c.answer)}</p>` : ''}
-    <p class="note">${message('CLI reference ({0}, {1}).', 'Эталон CLI ({0}, {1}).', span, runs)}</p>
-    <div class="cli-cmd"><code>${esc(cmd)}</code><button type="button" class="btn copy-cmd" data-copy-cmd="${esc(cmd)}">${tr('Copy', 'Скопировать')}</button></div></section>`;
+    <div class="cli-cmd"><code>${esc(cmd)}</code><button type="button" class="btn copy-cmd" data-copy-cmd="${esc(cmd)}">${tr('Copy', 'Скопировать')}</button></div></details></section>`;
 }
 
 /* ---------- управление ---------- */
