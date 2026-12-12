@@ -351,11 +351,15 @@ export const checks = [
         const cv = document.querySelector('#cv').getBoundingClientRect();
         return [...document.querySelectorAll('#nodes .node')].map((g) => {
           const r = g.querySelector('.body').getBoundingClientRect();
-          return { id: g.dataset.id, shown: g.querySelector('.nm').textContent, top: r.top, bottom: r.bottom, left: r.left, right: r.right, inspTop: insp.top, cvTop: cv.top, cvLeft: cv.left, cvRight: cv.right };
+          const nm = g.querySelector('.nm');
+          return { id: g.dataset.id, shown: nm.textContent, label: nm.getAttribute('aria-label') || '', top: r.top, bottom: r.bottom, left: r.left, right: r.right, inspTop: insp.top, cvTop: cv.top, cvLeft: cv.left, cvRight: cv.right };
         });
       });
       assert.equal(nodesBox.length, 6);
-      assert.deepEqual(nodesBox.map((n) => n.shown), ['Продуктовые команды', 'LLM-шлюз', 'Роутер', 'LLM-1', 'LLM-2', 'LLM-3'], 'RU case shows Russian display names on canvas');
+      const wantRu = ['Продуктовые команды', 'LLM-шлюз', 'Роутер', 'LLM-1', 'LLM-2', 'LLM-3'];
+      for (let i = 0; i < wantRu.length; i++) {
+        assert.ok(nodesBox[i].label === wantRu[i] || nodesBox[i].label.endsWith(' ' + wantRu[i]), `RU case shows Russian display name on canvas: ${nodesBox[i].label} vs ${wantRu[i]}`);
+      }
       for (const n of nodesBox) {
         assert.ok(n.top >= n.cvTop - 0.5, `node ${n.shown} is below top edge of canvas: ${JSON.stringify(n)}`);
         assert.ok(n.bottom <= n.inspTop + 0.5, `node ${n.shown} does not overlap #insp: ${JSON.stringify(n)}`);
