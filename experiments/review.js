@@ -60,6 +60,9 @@ function summarize(graph, window, raw, seed, goals, keys) {
       violations,
       metrics: pick(s, keys),
       completed: s.ok + s.fail,
+      ...(goals.some((g) => g.src != null)
+        ? { sourceSuccess: goals.map((g) => (g.src == null ? null : (metricValue(s, { src: g.src, k: 'okShare' }) ?? null))) }
+        : {}),
       errors: s.errs,
       needAtLeast: s.needAtLeast,
       kvUnfit: !!s.kvUnfit,
@@ -91,11 +94,27 @@ function transition(a, b, matched) {
   if (a === b) return a === 'pass' ? 'both_pass' : 'both_fail';
   return a === 'pass' ? 'regression' : 'fixed';
 }
+// Latency samples exclude errors. Show the largest loss of success on the same seed, also for
+// individual clients named in the targets. Never silently add another condition to a custom SLO.
+function successLoss(a, b) {
+  let drop = null;
+  for (const [i, left] of a.runs.entries()) {
+    const right = b.runs[i];
+    const consider = (x, y, condition) => {
+      if (x == null || y == null || y >= x || (drop && x - y <= drop.a - drop.b)) return;
+      drop = { seed: right.seed, a: x, b: y, ...(condition == null ? {} : { condition }) };
+    };
+    consider(left.metrics.okShare, right.metrics.okShare);
+    left.sourceSuccess?.forEach((share, j) => consider(share, right.sourceSuccess[j], j));
+  }
+  return drop;
+}
 function pointOf(slot, a, b, structural) {
   const reasons = new Set(structural);
   if (a.duration !== b.duration || a.warmup !== b.warmup) reasons.add('window');
   if (a.runs.some((r, i) => r.metrics.arr !== b.runs[i].metrics.arr)) reasons.add('arrivals');
   const trafficMatched = !reasons.size;
+  const successDrop = successLoss(a, b);
   return {
     load: slot.load,
     required: slot.required,
@@ -104,7 +123,8 @@ function pointOf(slot, a, b, structural) {
     trafficMatched,
     trafficReasons: [...reasons],
     bothSaturated: a.runs.some((sample, i) => sample.saturated && b.runs[i].saturated),
-    transition: transition(a.status, b.status, trafficMatched),
+    ...(successDrop ? { successDrop } : {}),
+    transition: successDrop && trafficMatched && b.status === 'pass' ? 'success_drop' : transition(a.status, b.status, trafficMatched),
     checks: b.checks.map((c, i) => transition(a.checks[i].status, c.status, trafficMatched)),
   };
 }

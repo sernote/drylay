@@ -4,9 +4,9 @@
 const { tr, message, esc } = require('./format.js');
 const { kindOf } = require('../sim.js');
 const { getMetric } = require('../metrics/catalog.js');
-const { cloneGraph, withSets, maxPoolSize } = require('../experiments/variants.js');
-const { DEMO } = require('../experiments/review-plan.js');
-const { fromLink, makePlan, linkDocument } = require('../review/portable.js');
+const { cloneGraph, withSets, maxPoolSize, InputError } = require('../experiments/variants.js');
+const { DEMO, ReviewError } = require('../experiments/review-plan.js');
+const { fromLink, makePlan, linkDocument, diagramsOnly, restore } = require('../review/portable.js');
 
 const standard = { loads: [1], stress: [0.5, 1.5, 2], slo: 'e2e95<=19,okShare>=99.5', seed: 7, seeds: 3, duration: 120, warmup: 30 };
 const nodes = (g, k) => g.nodes.filter((n) => kindOf(n.type) === k);
@@ -14,12 +14,23 @@ const nodes = (g, k) => g.nodes.filter((n) => kindOf(n.type) === k);
 // Transfer only validated graphs and settings. Unknown AB metadata (including a precomputed
 // summary or a sender-selected variant) is not a verdict and is not part of a review.
 function sharedReview(input) {
-  const plan = fromLink(input);
-  const doc = makePlan(plan.a, plan.b, plan.run, plan.buildId);
+  let doc, review, reviewIssue;
+  try {
+    const plan = fromLink(input);
+    doc = makePlan(plan.a, plan.b, plan.run, plan.buildId);
+    review = linkDocument(doc).ab.review;
+  } catch (e) {
+    if (!(e instanceof ReviewError || e instanceof InputError)) throw e;
+    doc = diagramsOnly(input);
+    reviewIssue = tr(
+      'Both diagrams opened. This build cannot use the shared settings. Choose targets and loads locally.',
+      'Обе схемы открыты. Настройки из ссылки не подходят этой сборке. Задайте цели и нагрузки заново.'
+    );
+  }
   return {
     baseDoc: doc.a,
     docB: doc.b,
-    review: linkDocument(doc).ab.review,
+    ...(review ? { review } : { reviewIssue }),
     setA: [],
     setB: [],
     summary: null,
@@ -28,6 +39,7 @@ function sharedReview(input) {
   };
 }
 function sharedGraph(pair, id, open) {
+  if (pair.reviewIssue) return restore(id === 'a' ? pair.baseDoc : pair.docB, id);
   if (pair.review) {
     const plan = fromLink({ ...pair.baseDoc, ab: { graphB: pair.docB, review: pair.review } });
     return plan[id];
@@ -66,12 +78,13 @@ function choices(ctx, pin, imported) {
     add(
       'shared',
       pair.edited ? tr('Shared A → your edits', 'A по ссылке → ваши правки') : tr('Shared A → B', 'A → B по ссылке'),
-      pair.review
-        ? tr(
-            'The link carries a plan. Run it here to verify the result.',
-            'В ссылке сохранён план. Запустите проверку, чтобы получить результат.'
-          )
-        : tr('Both diagrams will run again with these settings.', 'Обе схемы будут запущены заново с этими настройками.'),
+      pair.reviewIssue ||
+        (pair.review
+          ? tr(
+              'The link carries a plan. Run it here to verify the result.',
+              'В ссылке сохранён план. Запустите проверку, чтобы получить результат.'
+            )
+          : tr('Both diagrams will run again with these settings.', 'Обе схемы будут запущены заново с этими настройками.')),
       () => ({
         a: sharedGraph(pair, 'a', open),
         b: pair.edited ? board : sharedGraph(pair, 'b', open),

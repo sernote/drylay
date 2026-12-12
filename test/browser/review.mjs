@@ -46,6 +46,73 @@ const fast = async (page) => {
 
 export const checks = [
   {
+    name: 'a future review format can open its two valid diagrams but no claimed result or settings',
+    async run({ open, repo }) {
+      const spec = cli(repo, ['--demo', '--export-plan'], 0);
+      const payload = {
+        ...spec.a,
+        ab: {
+          graphB: spec.b,
+          review: { v: 2, run: { ...spec.run, seed: 222 } },
+          variant: 'b',
+          setA: ['@router.strategy=rr'],
+          summary: { a: { arr: 9999999 }, b: { arr: 12345678 } },
+        },
+      };
+      const link = () => '#s=1g.' + gzipSync(JSON.stringify(payload)).toString('base64url');
+      const { page } = await open({ hash: link() });
+      assert.equal((await board(page)).graph.nodes.find((n) => n.id === 'r1')?.p.strategy, 'standby');
+      assert.match(await page.locator('.case-card').textContent(), /settings/i);
+      assert.equal(await page.locator('.case-card table').count(), 0);
+      await page.locator('[data-shared-ab="b"]').click();
+      assert.equal((await board(page)).graph.nodes.find((n) => n.id === 'r1').p.strategy, 'least');
+      await page.locator('[data-review-open]').click();
+      assert.equal(await page.locator('#rv-variant').inputValue(), 'shared');
+      assert.equal(await page.locator('#rv-seed').inputValue(), '7');
+      assert.equal(await page.locator('#rv-progress,[data-verdict]').count(), 0);
+      assert.match(await page.locator('#rv-view').textContent(), /settings/i);
+      payload.ab.graphB.nodes[0].trace = 'not-a-portable-file.jsonl';
+      const { page: invalid } = await open({ hash: link() });
+      assert.equal(await invalid.locator('[data-shared-ab]').count(), 0);
+    },
+  },
+  {
+    name: 'reviews finish independently of chained timers in a simulated hidden tab',
+    async run({ open }) {
+      const { page } = await open();
+      await begin(page);
+      await fast(page);
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { get: () => true });
+        Object.defineProperty(document, 'visibilityState', { get: () => 'hidden' });
+        const timer = window.setTimeout;
+        window.setTimeout = (callback, ms, ...args) =>
+          timer(callback, ms === 0 && document.querySelector('#rv-progress') ? 30000 : ms, ...args);
+        document.querySelector('#rv-run').click();
+      });
+      await page.locator('[data-verdict]').waitFor({ timeout: 8000 });
+      assert.equal((await board(page)).t, 0);
+    },
+  },
+  {
+    name: 'the successful latency of a gateway rejecting almost every request carries a visible caution',
+    async run({ open, repo }) {
+      const spec = cli(repo, ['--demo', '--export-plan', '--slo', 'ttft95<=1', '--loads', '1', '--seeds', '1'], 0);
+      spec.b.nodes.find((n) => n.type === 'gateway').p.limit = 0.2;
+      const { page } = await open();
+      await begin(page);
+      await loadPlan(page, spec);
+      await page.waitForFunction(() => document.querySelector('#rv-variant').value === 'import');
+      await page.locator('#rv-run').click();
+      await verdict(page, 'pass');
+      assert.match(await page.locator('.rv-mismatch').first().textContent(), /Success fell.*okShare/);
+      assert.match(await page.locator('.rv-point').first().textContent(), /Success fell/);
+      await loadPlan(page, { kind: 'invalid' });
+      await page.locator('#rv-error').waitFor();
+      assert.equal(await page.locator('[data-verdict]').count(), 0, 'a rejected plan cannot inherit the last decision');
+    },
+  },
+  {
     name: 'GPU to API checks all forty simulations against the CLI and exposes the two budget misses',
     targets: ['file', 'http'],
     async run({ open, repo }) {

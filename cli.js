@@ -38,7 +38,7 @@ const { OPERATIONS, GLOBAL } = require('./cli/operations.js');
 const { describe, near } = require('./cli/schema.js');
 const agentFormat = require('./cli/agent-format.js');
 const { makeRecipe } = require('./cli/recipe.js');
-const { renderHelp } = require('./cli/help.js');
+const { renderHelp, renderReviewHelp } = require('./cli/help.js');
 const { fixed, pair, change, short } = require('./cli/format.js');
 const { documentName } = require('./cli/program.js');
 const shareLink = require('./cli/share.js');
@@ -1275,10 +1275,10 @@ function agentMain(argv) {
         die(msg("Could not write the report {0}: {1}", report, e.code || e.message), { code: 'report_unwritable', field: '--report-file' });
       }
     }
-    return JSON.stringify(answer, null, 1);
+    return JSON.stringify(answer, null, operation === 'review' ? 0 : 1);
   } catch (e) {
     if (!(e instanceof Fail)) throw e;
-    throw new Fail(e.message, JSON.stringify(agentFormat.formatError(operation, e.info, e.message), null, 1), e.info);
+    throw new Fail(e.message, JSON.stringify(agentFormat.formatError(operation, e.info, e.message), null, operation === 'review' ? 0 : 1), e.info);
   } finally { track(null); }
 }
 
@@ -1290,7 +1290,9 @@ function main(argv) {
   if (!asked && cmd !== 'help' && !CMDS[cmd]) die(msg("Unknown command \"{0}\".\n\n{1}", cmd, help()));
   const { pos, opt, seen } = parseArgs(argv.slice(1), cmd);
   checkFlags(cmd === 'case' || cmd === 'skill' ? cmd + ' ' + pos[0] : cmd, seen);   // сначала флаги: неприменимый — ошибка и рядом с --help
-  const out = cmd === 'help' || opt.help ? help() : CMDS[cmd](pos, opt);
+  const explainReview = (opt.help && cmd === 'review') || (cmd === 'help' && pos.length === 1 && pos[0] === 'review');
+  const out = explainReview ? renderReviewHelp(OPERATIONS.find((op) => op.name === 'review'), GLOBAL)
+    : cmd === 'help' || opt.help ? help() : CMDS[cmd](pos, opt);
   if (opt.out && opt.newFile) { if (!createDocument(opt.out, out + '\n')) die(opt.newFile); return msg("Wrote {0}", opt.out); }
   if (opt.out) { writeOutput(opt.out, out + '\n', opt.protectedReportInputs); return msg("Wrote {0}", opt.out); }
   return out;

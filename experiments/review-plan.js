@@ -1,15 +1,15 @@
 'use strict';
 // Input contract shared by the command, the board and the portable review file.
 // No file access here: a plan can never ask its recipient to read a local path.
-const { getMetric, fromDisplay } = require('../metrics/catalog.js');
+const { getMetric } = require('../metrics/catalog.js');
 const { STEP, kindOf } = require('../sim.js');
 const { eventIssue } = require('../types.js');
 const { SOURCE_KEYS, plan, resolveSlo } = require('./run.js');
 const { applySet, cloneGraph } = require('./variants.js');
-const { LIMITS: CAPACITY } = require('./capacity.js');
+const { CAPACITY } = require('./limits.js');
 
 const LIMITS = Object.freeze({ points: 12, seeds: 20, goals: 12, multiplier: 64, steps: CAPACITY.steps, arrivals: 5000000 });
-const DEMO = Object.freeze({ slug: 'gpu-burst-to-api', loads: [1], stress: [0.5, 1.5, 2], slo: 'ttft95<=1,perHour<=20' });
+const DEMO = Object.freeze({ slug: 'gpu-burst-to-api', loads: [1], stress: [0.5, 1.5, 2], slo: 'ttft95<=1,perHour<=20,okShare>=99' });
 const decimal = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
 const object = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 class ReviewError extends Error {
@@ -73,7 +73,11 @@ function parseGoals(slo) {
     if (!metric?.slo || (m[1] && (!source || !SOURCE_KEYS.includes(k)))) bad(x);
     const share = metric.displayUnit === '%';
     if ((m[5] && !share) || (share && n > 100)) bad(x);
-    return { ...(source ? { source } : {}), k, op: m[3], v: share && (m[5] || n > 1) ? fromDisplay(k, n) : n };
+    // Shift the decimal point on the input string so 99.9% and 999/1000 have the same
+    // nearest double. Parsing 99.9 first and then dividing by 100 rounds twice.
+    const v = share && (m[5] || n > 1) ? Number(m[4] + 'e-2') : n;
+    if (v === 0 && /[1-9]/.test(m[4])) bad(x);
+    return { ...(source ? { source } : {}), k, op: m[3], v };
   });
 }
 
@@ -123,7 +127,7 @@ const sources = (g) => g.nodes.filter((n) => kindOf(n.type) === 'source');
 const basis = (g) => (g.lowered ? 'assumed' : g.basis || 'assumed');
 function checkGraph(g, field) {
   if (g.cfg.thr != null && (g.cfg.thr < 10 || g.cfg.thr > 100))
-    invalid('cfg.thr', { en: 'Set cfg.thr between 10 and 100.', ru: 'Задайте cfg.thr в диапазоне от 10 до 100.' });
+    invalid('cfg.thr', { en: 'Set cfg.thr between 10 and 100.', ru: 'Задайте cfg.thr в диапазоне от 10 до 100.' }, 'override_range');
   if (!sources(g).length)
     invalid(field, { en: 'Add a client to generate traffic.', ru: 'Добавьте клиента, чтобы создать трафик.' }, 'no_source');
   if (sources(g).some((n) => typeof n.trace === 'string' || (n.traceFile && !n.trace))) {
@@ -146,7 +150,7 @@ function checkGraph(g, field) {
       );
   }
   if (new Set(g.nodes.map((n) => n.id)).size !== g.nodes.length)
-    invalid(field, { en: 'Duplicate node ID after overrides.', ru: 'После правок повторяется ID узла.' });
+    invalid(field, { en: 'Duplicate node ID after overrides.', ru: 'После правок повторяется ID узла.' }, 'duplicate_node');
 }
 
 // Build the entire schedule before spending the first simulator step. A trace changes its window with its speed.
@@ -166,7 +170,7 @@ function prepare(a, b, options) {
       const graph = scaled(g, load),
         w = plan(graph, run);
       if (sources(graph).some((n) => n.trace && n.traceRate != null && (!Number.isFinite(n.traceRate) || n.traceRate <= 0)))
-        invalid('--loads', { en: 'Invalid trace speed.', ru: 'Неверная скорость повтора трафика.' });
+        invalid('--loads', { en: 'Invalid trace speed.', ru: 'Неверная скорость повтора трафика.' }, 'invalid_trace_speed');
       steps += run.seeds * (Math.round(w.duration / STEP) + Math.round(w.warmup / STEP));
       for (const n of sources(graph)) arrivals += run.seeds * (n.trace ? n.trace.length : n.p.rps * (w.duration + w.warmup));
       windows[id] = w;

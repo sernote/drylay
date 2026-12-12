@@ -217,3 +217,54 @@ test('an equality on the strict side is a real regression even when its displaye
   assert.equal(incl.points[0].transition, 'both_pass');
   assert.equal(incl.verdict, 'pass');
 });
+
+test('exact decimal percent thresholds use the same ratio as 999 successful requests in 1000', () => {
+  const g = withSets(example(), ['@gateway.limit=999']);
+  g.nodes = g.nodes.filter((n) => ['g1', 'a1', 'c1'].includes(n.id));
+  g.edges = [
+    { id: '1', from: 'c1', to: 'g1' },
+    { id: '2', from: 'g1', to: 'a1' },
+  ];
+  g.events = [];
+  g.nodes[0].trace = Array.from({ length: 1000 }, () => ({ t: 0, prompt: 1, out: 1 }));
+  const p = review(g, g, { ...short, duration: 5, slo: 'okShare>=99.9,okShare<=99.9%,okShare>0.999,okShare<99.9%' }).points[0].b;
+  assert.equal(p.runs[0].completed, 1000);
+  assert.equal(p.runs[0].errors['429'], 1);
+  assert.deepEqual(
+    p.checks.map((c) => [c.status, c.margin]),
+    [
+      ['pass', 0],
+      ['pass', 0],
+      ['fail', 0],
+      ['fail', 0],
+    ]
+  );
+  for (let n = 1; n <= 10000; n++) assert.equal(parseGoals('okShare>=' + n / 100 + '%')[0].v, n / 10000);
+});
+
+test('a faster failing gateway does not get credit for fixing latency', () => {
+  const { warnings, markdown } = require('../review/report.js');
+  const g = example(),
+    b = withSets(g, ['@gateway.limit=0.2']);
+  const r = review(g, b, { ...opts, seeds: 3 });
+  assert.equal(r.verdict, 'pass', 'only explicit conditions gate a custom experiment');
+  const p = r.points[0];
+  assert.equal(p.transition, 'success_drop');
+  assert.equal(p.successDrop.a, 1);
+  assert.ok(p.successDrop.b < 0.08);
+  assert.match(warnings(r)[0], /[Ss]uccess.*100%.*%.*okShare/);
+  assert.match(markdown(r).split('| Load')[0], /okShare/);
+  const guarded = review(g, b, { ...opts, seeds: 3, slo: require('../experiments/review-plan.js').DEMO.slo });
+  assert.equal(guarded.verdict, 'fail');
+  assert.equal(guarded.points[0].b.checks[2].misses, 3);
+});
+
+test('headline highlights the tightest relative pass across all required targets, excluding stress', () => {
+  const { focus } = require('../review/report.js');
+  const r = review(...pair(), { ...opts, loads: [0.5, 1], stress: [2], slo: 'ttft95<=1,perHour<=25' });
+  const f = focus(r);
+  assert.equal(r.verdict, 'pass');
+  assert.equal(f.point.load, 1);
+  assert.equal(f.condition.metric, 'perHour');
+  assert.equal(f.check.seed, 10);
+});

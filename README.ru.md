@@ -49,7 +49,7 @@ npx @ser_no/drylay --lang ru case run timestamp-in-prompt
 Поэтому `review --demo` возвращает код 1. Проверьте бюджет $25. При нагрузке 1× вариант B уложится в него во всех прогонах, при 2× лимит всё ещё будет превышен.
 
 ```sh
-npx @ser_no/drylay --lang ru review --demo --slo "ttft95<=1,perHour<=25"
+npx @ser_no/drylay --lang ru review --demo --slo "ttft95<=1,perHour<=25,okShare>=99"
 ```
 
 Кнопка **Копировать Markdown** даёт отчёт для ревью. Кнопка **Скачать план** сохраняет входные данные для повтора через `drylay review --spec review.json`. [Как проверить свою схему, задать обязательные нагрузки и запустить проверку в CI](docs/REVIEW.ru.md).

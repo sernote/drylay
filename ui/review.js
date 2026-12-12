@@ -55,7 +55,7 @@ function createReview(ctx) {
   let index = 0,
     selected = 0,
     generation = 0,
-    timer = null,
+    queue = null,
     rules,
     opener = null,
     last = null;
@@ -242,8 +242,11 @@ function createReview(ctx) {
   }
   function stop() {
     generation++;
-    clearTimeout(timer);
-    timer = null;
+    if (queue) {
+      queue.port1.close();
+      queue.port2.close();
+      queue = null;
+    }
     busy(false);
   }
   function cancel() {
@@ -255,7 +258,7 @@ function createReview(ctx) {
     $('#rv-run').focus();
   }
   function start() {
-    if (timer !== null) return;
+    if (queue) return;
     validate();
     if (!run) return;
     const id = ++generation;
@@ -312,7 +315,7 @@ function createReview(ctx) {
             $('#rv-progress').value = p.done;
           }
         } while (performance.now() < deadline);
-        timer = setTimeout(step, 0);
+        queue.port2.postMessage(null);
       } catch (e) {
         stop();
         expand(true);
@@ -320,7 +323,10 @@ function createReview(ctx) {
         error(e);
       }
     };
-    timer = setTimeout(step, 0);
+    // A task per slice lets input and painting interleave without chaining background timers.
+    queue = new MessageChannel();
+    queue.port1.onmessage = step;
+    queue.port2.postMessage(null);
   }
 
   const plan = () => makePlan(pair.a, pair.b, run, edition.buildId);
@@ -438,6 +444,7 @@ function createReview(ctx) {
         $('.rv-body').scrollTop = 0;
       } catch (e) {
         if (id === generation) {
+          invalidate();
           expand(true);
           error(e);
         }
@@ -482,7 +489,7 @@ function createReview(ctx) {
     menu(undefined, quick ? null : last);
     dlg.showModal();
     $('#rv-variant').focus({ preventScroll: true });
-    if (quick && run) start();
+    if (quick && run && !(item.id === 'shared' && ctx.pair?.reviewIssue)) start();
   }
   nav.addEventListener('click', () => open());
   document.querySelector('#insp').addEventListener('click', (ev) => {

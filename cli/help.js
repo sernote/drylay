@@ -91,4 +91,41 @@ function renderHelp(operations, globals, language) {
     commandRows(ops, globals).join('\n'), run.commands, run.rows, optionLines(ops, globals), output.rows, language);
 }
 
-module.exports = { renderHelp };
+// The first page answers what to run, what to trust and what to replay. Include flags from the
+// same catalog as schema --json, including the agent-only options, in a narrow terminal column.
+function renderReviewHelp(op, globals) {
+  const cmd = program() + ' ' + op.name;
+  const samples = [
+    '--demo',
+    'A.json B.json --slo "ttft95<=1,perHour<=20"',
+    'A.json --set-b "pool:@llm=3" --slo "e2e95<=19" --loads 1 --stress 1.5,2',
+    '--demo --export-plan -o review.json',
+    '--spec review.json --format agent-v1 --report-file detail.json',
+  ];
+  const options = [...accepted(op), ...globals.filter(shown)].map((flag) => {
+    const name = flag.alias ? flag.alias + ', ' + flag.flag : flag.flag;
+    let line = '  ' + name.padEnd(16);
+    const lines = [];
+    for (const word of flag.description.split(' ')) {
+      if (line.length + word.length + 1 > 88 && line.length > 18) {
+        lines.push(line);
+        line = ' '.repeat(18);
+      }
+      line += ' ' + word;
+    }
+    return [...lines, line].join('\n');
+  });
+  return [
+    op.summary, '',
+    ...samples.map((s) => '  ' + cmd + ' ' + s), '',
+    msg("Exit codes"),
+    msg("  0  B met all required targets. A is a reference. Stress points are advisory."),
+    msg("  1  B missed a target. The demo misses its $20/h budget on seeds 10 and 11."),
+    msg("  2  Invalid inputs. Check error.field and error.hint in agent-v1."),
+    msg("  3  Required samples are missing and no measured target failed."), '',
+    msg("Options"), ...options, '',
+    msg("Use node cli.js schema --json --topic command.review for units, limits and replay."),
+  ].join('\n');
+}
+
+module.exports = { renderHelp, renderReviewHelp };

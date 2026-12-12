@@ -234,9 +234,10 @@ try {
       }
     }
     const rawAB = link && link.graph && link.graph.ab && typeof link.graph.ab === 'object' ? link.graph.ab : (!link ? history.state?.drylaySharedAB : null);
-    if (rawAB?.review && link) {
+    if (link && rawAB && Object.hasOwn(rawAB, 'review')) {
       sharedAB = sharedReview(link.graph);
       g = sharedGraph(sharedAB, 'a', openDocument);
+      if (sharedAB.reviewIssue) startMessage = sharedAB.reviewIssue;
     } else if (rawAB) {
       const setA = cleanSets(rawAB.setA), setB = cleanSets(rawAB.setB);
       let docB = null;
@@ -256,6 +257,7 @@ try {
           sharedAB = {
             baseDoc, setA, setB, ...(docB ? { docB } : {}),
             ...(!link && rawAB.review ? { review: rawAB.review, docB: rawB } : {}),
+            ...(!link && rawAB.reviewIssue ? { reviewIssue: rawAB.reviewIssue, docB: rawB } : {}),
             summary: cleanSummary(rawAB.summary),
             variant: rawAB.variant === 'b' ? 'b' : 'a',
             edited: !!rawAB.edited,
@@ -575,6 +577,7 @@ function caseCard() {
     const runs = sm ? (sm.seeds === 1 ? tr('1 seed', 'сидов: 1') : message('{0} seeds', 'сидов: {0}', sm.seeds)) : '';
     return `<section class="case-card"><h3>${tr('Shared comparison: A vs B', 'Сравнение по ссылке: A и B')}</h3>
       <p class="variants">${aBtn}${bBtn}</p>
+      ${sharedAB.reviewIssue ? '<p class="note">' + esc(sharedAB.reviewIssue) + '</p>' : ''}
       ${sharedAB.edited ? `<p class="note">${tr('You changed this diagram. The buttons reopen the shared variants.', 'Вы изменили схему. Кнопки вернут исходные варианты из ссылки.')}</p>` : ''}
       ${table}
       ${sm ? `<p class="note">${message('Summary from sender’s link ({0}, {1}). Press Run to verify live.', 'Числа из ссылки отправителя ({0}, {1}). Нажмите «Пуск», чтобы проверить вживую.', span, runs)}</p>` : ''}</section>`;

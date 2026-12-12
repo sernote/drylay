@@ -49,7 +49,7 @@ Open **A/B under load** on the [board](https://drylay.tech/) to compare two LLM 
 The example `review --demo` therefore exits 1. Test a $25 budget to see B pass at 1× while 2× still exceeds the budget.
 
 ```sh
-npx @ser_no/drylay review --demo --slo "ttft95<=1,perHour<=25"
+npx @ser_no/drylay review --demo --slo "ttft95<=1,perHour<=25,okShare>=99"
 ```
 
 Use **Copy Markdown** for a PR and **Save plan** for exact replay with `drylay review --spec review.json`. [Review your own change, set required loads and run in CI](docs/REVIEW.md).

@@ -12,23 +12,25 @@ Open **A/B under load → GPU → API demo** on the starter board, or run the fo
 drylay review --demo
 ```
 
-A waits for the GPU queue to fail before sending a request to the external API. B sends overflow to the API as soon as GPU slots fill. With a baseline of two requests per second, traffic triples from second 30 to 50. Prices and service speeds are assumptions. The targets are TTFT p95 up to one second and total hourly spend up to $20.
+A waits for the GPU queue to fail before sending a request to the external API. B sends overflow to the API as soon as GPU slots fill. With a baseline of two requests per second, traffic triples from second 30 to 50. Prices and service speeds are assumptions. The targets are TTFT p95 up to one second, total hourly spend up to $20 and at least 99% success among completed requests.
 
 | 1× load · seeds 7–11 | A | B |
 |---|---:|---:|
 | Mean of the five TTFT p95 values | 2.58 s | 0.45 s |
 | Mean hourly cost | $17.27 | $19.28 |
 | Worst hourly cost | $22.87 | $24.32 |
-| Runs meeting **both** targets | 0/5 | 3/5 |
+| Runs meeting all three targets | 0/5 | 3/5 |
 
 The demo **exits 1**. Seeds 10 and 11 exceed the budget in B. Replay just the worst one, then try a different budget in a separate experiment.
 
 ```sh
 drylay review --demo --loads 1 --seed 10 --seeds 1
-drylay review --demo --slo "ttft95<=1,perHour<=25"
+drylay review --demo --slo "ttft95<=1,perHour<=25,okShare>=99"
 ```
 
 At $25 B passes all five required runs. It still exceeds the budget at 1.5× and 2×. Those are extra stress points. Moving 2× into `--loads 1,2` makes it required and changes the verdict. Giving `--loads` replaces the whole schedule unless you also give `--stress`.
+
+Latency counts successful interactive requests. Rejecting most requests can make a system look faster and cheaper. Pair latency with an `okShare` target. When success falls on a required load, the review highlights the largest drop on a shared seed. A custom `--slo` replaces all targets. A warning alone never changes the exit code.
 
 ## Try your own change
 
@@ -45,7 +47,7 @@ drylay review platform.json --set-b "pool:@llm=3" \
 
 At 1×, mean E2E p95 falls from 19.18 to 14.28 s while hourly spend rises from $10 to $15. At 2× the third replica is cheaper because it avoids some external API use. Both variants miss the latency target there. Choose a load row for its per-seed table. Change the chart metric to inspect another condition. Bars show the worst observed value for that condition. The cards show means.
 
-For two files, use `drylay review before.json after.json --slo "ttft95<=1"`. One `--set` changes both inputs, then `--set-b` applies to B. Repeat either flag for more changes. `--event "30:kill:n7"` adds an event to both scenarios after their own events. Both must support it. Use `source:c1.okShare>=99.5%` to check a client by ID or unique name. The browser accepts the same text under **Edit SLO**.
+For two files, use `drylay review before.json after.json --slo "ttft95<=1"`. The review rejects an empty numeric override or an out-of-range value. One `--set` changes both inputs, then `--set-b` applies to B. Repeat either flag for more changes. `--event "30:kill:n7"` adds an event to both scenarios after their own events. Both must support it. Use `source:c1.okShare>=99.5%` to check a client by ID or unique name. The browser accepts the same text under **Edit SLO**.
 
 ## How a decision works
 

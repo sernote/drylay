@@ -26,6 +26,7 @@ const transitionLabel = (x) =>
     different_workloads: t('Different traffic', 'Разный трафик'),
     fixed: t('Only B passes', 'Прошёл только B'),
     regression: t('Regression', 'Регрессия'),
+    success_drop: t('Success fell', 'Успех снизился'),
     both_pass: t('Both pass', 'Оба прошли'),
     both_fail: t('Both miss', 'Оба не прошли'),
     missing: t('No measurement', 'Нет замера'),
@@ -83,9 +84,24 @@ function changeText(x) {
   return id + x.field + '  ' + val(x.from) + ' → ' + val(x.to);
 }
 function focus(r) {
-  const point = r.points.find((p) => p.required && p.b.status === r.verdict);
-  const index = point.b.checks.findIndex((c) => c.status === r.verdict);
-  return { point, index, check: point.b.checks[index], condition: r.conditions[index] };
+  let best,
+    tightest = Infinity;
+  for (const point of r.points) {
+    if (!point.required || point.b.status !== r.verdict) continue;
+    for (const [index, check] of point.b.checks.entries()) {
+      if (check.status !== r.verdict) continue;
+      const condition = r.conditions[index],
+        item = { point, index, check, condition };
+      if (r.verdict !== 'pass') return item;
+      // Compare unlike units as fractions of their targets. A zero target is tight only at equality.
+      const margin = check.margin === 0 ? 0 : check.margin / Math.abs(condition.threshold);
+      if (!best || margin < tightest) {
+        best = item;
+        tightest = margin;
+      }
+    }
+  }
+  return best;
 }
 function witness(c, check) {
   const result = value(c.metric, check.worst, { atLeast: check.atLeast });
@@ -102,8 +118,32 @@ function headline(r) {
   return point.load + '× · ' + target(condition) + ' · ' + witness(condition, check);
 }
 
-function warnings(r) {
+// The dialog and PR note surface these cautions next to the verdict, before any averages.
+function cautions(r) {
   const list = [];
+  const loss = r.points
+    .filter((p) => p.required && p.successDrop)
+    .sort((p, q) => q.successDrop.a - q.successDrop.b - (p.successDrop.a - p.successDrop.b))[0];
+  if (loss) {
+    const { seed, a, b, condition } = loss.successDrop;
+    const scope = condition == null ? '' : t(' · client in condition ', ' · клиент в условии ') + (condition + 1);
+    const guarded = r.conditions.some(
+      (c) =>
+        c.metric === 'okShare' && c.op.startsWith('>') && c.source === (condition == null ? undefined : r.conditions[condition].source)
+    );
+    list.push(
+      loss.load +
+        '× · seed ' +
+        seed +
+        scope +
+        t(' · Success fell ', ' · Доля успеха упала ') +
+        value('okShare', a) +
+        ' → ' +
+        value('okShare', b) +
+        t('. Latency covers successful requests only.', '. Задержку считаем только по успешным запросам.') +
+        (guarded ? '' : t(' Include an okShare target.', ' Задайте цель по okShare.'))
+    );
+  }
   if (!r.trafficMatched)
     list.push(
       t(
@@ -111,6 +151,10 @@ function warnings(r) {
         'Различаются входные данные, окна или число запросов. Разницу нельзя объяснить только изменением схемы.'
       )
     );
+  return list;
+}
+function warnings(r) {
+  const list = cautions(r);
   const both = r.points
     .filter((p) => p.bothSaturated)
     .map((p) => p.load + '×')
@@ -189,6 +233,8 @@ const safe = (v) =>
 const brief = (s) => safe(s.length <= 220 ? s : s.slice(0, 217) + '…');
 function markdown(r, { attachPlan = false } = {}) {
   const out = ['## Drylay · ' + verdictLabel(r.verdict), '', '**' + safe(headline(r)) + '**', ''];
+  const important = cautions(r);
+  for (const text of important) out.push('> ' + text, '');
   if (r.changes.length) {
     for (const x of r.changes.slice(0, 6)) out.push('- ' + brief(changeText(x)));
     if (r.changes.length > 6) out.push('- +' + (r.changes.length - 6) + t(' more changes', ' других изменений'));
@@ -255,7 +301,7 @@ function markdown(r, { attachPlan = false } = {}) {
   }
   out.push(
     '',
-    ...(r.warnings || warnings(r)).map((s) => '> ' + s + '\n'),
+    ...(r.warnings || warnings(r)).slice(important.length).map((s) => '> ' + s + '\n'),
     t('### Reproduce', '### Как повторить'),
     '',
     [
@@ -316,6 +362,7 @@ module.exports = {
   focus,
   witness,
   headline,
+  cautions,
   warnings,
   windowText,
   seedText,

@@ -17,6 +17,7 @@ const {
   changeText,
   focus,
   headline,
+  cautions,
   windowText,
   seedText,
   assumptionsText,
@@ -83,7 +84,9 @@ function lead(r) {
   return `<div class="rv-lead rv-${r.verdict}" data-verdict="${r.verdict}">
     ${icon(r.verdict)}<div><h3>${verdictLabel(r.verdict)}</h3><p>${esc(headline(r))}</p></div>
     <div class="rv-tally"><strong>${point.b.passed}<small>/${r.run.seeds}</small></strong>${tr('B passed', 'Пройдено в B')}</div>
-  </div>${!r.trafficMatched ? '<p class="rv-mismatch">' + esc(r.warnings[0]) + '</p>' : ''}`;
+  </div>${cautions(r)
+    .map((text) => '<p class="rv-mismatch">' + esc(text) + '</p>')
+    .join('')}`;
 }
 function bar(x, k, scale, side) {
   const width = Math.min(100, Math.max(0, (x.worst / scale) * 100));
@@ -165,7 +168,7 @@ function samples(p, r, index) {
 }
 function detail(r, selected, index) {
   const p = r.points[selected];
-  const issues = r.warnings.slice(r.trafficMatched ? 0 : 1);
+  const issues = r.warnings.slice(cautions(r).length);
   return `<div class="rv-detail">
     <div class="rv-chart-top"><h4>${p.load}× · ${tr('Means across runs', 'Средние по прогонам')}</h4><small>${esc(windowText(p))}</small></div>
     ${metrics(p)}

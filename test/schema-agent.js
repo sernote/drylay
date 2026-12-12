@@ -73,6 +73,23 @@ test('schema --json answers briefly with the contract version, the build and eve
   assert.ok(Buffer.byteLength(r.stdout) < 6000, `the first answer stays brief: ${Buffer.byteLength(r.stdout)} bytes`);
 });
 
+test('an installed agent discovers the review contract and replays its example without checking out the repo', () => {
+  const c = topic('command.review');
+  assert.deepEqual(c.agent.exitCodes, { pass: 0, fail: 1, error: 2, missing: 3 });
+  assert.ok(c.agent.inputs.some((set) => set.includes('--demo')));
+  assert.equal(c.agent.replay.from, 'error.replay');
+  assert.deepEqual(c.agent.points.passed, ['a', 'b']);
+  const args = ['review', '--demo', '--seed', '10', '--seeds', '1', '--loads', '1', '--format', 'agent-v1'];
+  const result = ask(official.bin, args);
+  assert.equal(result.status, 1, result.stderr);
+  const answer = JSON.parse(result.stdout);
+  assert.equal(answer.status, 'failed');
+  assert.deepEqual(answer.recipe.argv, args);
+  assert.equal(answer.error.replay.seed, 10);
+  assert.deepEqual(Object.keys(answer.result).sort(), [...c.agent.result].sort());
+  assert.equal(answer.result.points[0].checks[1].worst.toFixed(2), '24.32');
+});
+
 test('command.capacity describes its inputs, defaults, units, conditions, formats and writes', () => {
   const c = topic('command.capacity');
   assert.equal(c.topic, 'command.capacity');

@@ -74,7 +74,7 @@ function restore(doc, field) {
     const rate = doc.nodes[i].traceRate;
     if (rate === undefined) continue;
     if (!Array.isArray(n.trace) || !Number.isFinite(rate) || rate <= 0)
-      invalid(field, t('Invalid trace speed.', 'Неверная скорость повтора трафика.'));
+      invalid(field, t('Invalid trace speed.', 'Неверная скорость повтора трафика.'), 'invalid_trace_speed');
     n.traceRate = rate;
   }
   checkGraph(graph, field);
@@ -104,7 +104,12 @@ function linkDocument(plan) {
 }
 function fromLink(doc) {
   const { ab, ...a } = doc;
-  const { v, buildId, run } = ab.review;
+  const { v, buildId, run } = ab.review || {};
   return readPlan({ kind: 'drylay-review', v, buildId, run, a, b: ab.graphB });
 }
-module.exports = { makePlan, readPlan, linkDocument, fromLink, validateScenario };
+// A recipient with a different set of limits can still inspect both validated diagrams.
+// Retain playback rates, reject local paths and never recover sender-supplied results.
+function diagramsOnly(doc) {
+  return { a: snapshot(restore(doc, 'a')), b: snapshot(restore(doc.ab.graphB, 'b')) };
+}
+module.exports = { makePlan, readPlan, linkDocument, fromLink, validateScenario, diagramsOnly, restore };

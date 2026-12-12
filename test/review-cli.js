@@ -208,3 +208,44 @@ test('a malformed event or utilization target cannot disappear on a review input
     assert.equal(ask(['--spec', name], 2).error.field, 'a');
   }
 });
+
+test('review help is self-contained and names each accepted flag in either language', () => {
+  const { OPERATIONS } = require('../cli/operations.js');
+  const op = OPERATIONS.find((o) => o.name === 'review');
+  for (const lang of ['en', 'ru']) {
+    const text = call(['--help'], 0, root, lang);
+    assert.match(text, /node cli\.js review --demo --export-plan -o review.json/);
+    assert.match(text, /review --spec review.json --format agent-v1/);
+    assert.match(text, /review A\.json B\.json --slo/);
+    assert.match(text, lang === 'ru' ? /Коды выхода/ : /Exit codes/);
+    for (const f of [...op.flags, ...op.agent.flags]) assert.ok(text.includes(f.flag), f.flag);
+    assert.ok(!text.includes('case record') && !text.includes('--find'));
+    const fromHelp = spawnSync(process.execPath, [command, 'help', 'review'], {
+      encoding: 'utf8',
+      env: { ...process.env, DRYLAY_LANG: lang },
+    });
+    assert.equal(fromHelp.stdout, text);
+  }
+});
+
+test('an agent can stream one compact decision per invocation, including input errors', () => {
+  for (const [args, code] of [
+    [[file, ...fast, ...change], 0],
+    [['--demo', ...fast, '--seed', '10', '--slo', 'arr<1'], 1],
+    [['--demo', '--seed', '0'], 2],
+    [['--demo', ...fast.slice(2), '--duration', '0.01'], 3],
+  ]) {
+    const answer = call([...args, ...agent], code);
+    assert.equal(answer, JSON.stringify(JSON.parse(answer)) + '\n');
+  }
+});
+
+test('agent reports a success collapse even if only successful latency is gated', () => {
+  const result = ask([file, '--set-b', '@gateway.limit=0.001', '--slo', 'ttft95<=1', ...fast]);
+  assert.equal(result.result.verdict, 'pass');
+  assert.equal(result.result.points[0].transition, 'success_drop');
+  assert.ok(result.result.points[0].successDrop.b < 0.1);
+  assert.match(result.warnings[0], /okShare/);
+  assert.match(ask(['--demo', '--set-b', 'cfg.thr=101'], 2).error.hint, /range/);
+  assert.match(ask(['--demo', '--set-b', '@gateway.limit=0.2', ...fast], 1).error.hint, /replay/);
+});
