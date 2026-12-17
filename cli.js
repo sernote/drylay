@@ -115,7 +115,7 @@ const INPUT = {
   override_target: (d) => msg("Invalid override \"{0}\". Use \"node.parameter=value\", \"traffic=1.5\", \"pool:@llm=6\" or \"cfg.thr=80\"", d.spec),
   node_not_found: (d) => msg("Node \"{0}\" was not found. Available: {1}. You can also select by type, e.g. @llm, @source or @router", d.selector, nameList(d.available)),
   ambiguous_node: (d) => msg("{0}: {1} nodes are named \"{2}\". Use one of their IDs: {3}", d.target, d.ids.length, d.name, d.ids.join(', ')),
-  unknown_parameter: (d) => msg("Node \"{0}\" ({1}) has no parameter {2}. Available: {3}", d.node, d.type, d.key, d.available.join(', ')),
+  unknown_parameter: (d) => (d.type === 'cfg' ? msg("The only supported cfg override is cfg.thr.") : msg("Node \"{0}\" ({1}) has no parameter {2}. Available: {3}", d.node, d.type, d.key, d.available.join(', '))),
   expected_boolean: (d) => msg("{0}: expected true or false", d.target),
   allowed_values: (d) => msg("{0}: allowed values are {1}", d.target, d.allowed.join(' | ')),
   too_many_runs: (d) => msg("Too many runs: {0} combinations × {1} seeds. Reduce the combinations or --seeds", d.combinations, d.seeds),
@@ -159,13 +159,16 @@ function local(f, field = null) {
   }
 }
 const overrideWarningText = (w) => (w.key === 'rps'
-  ? msg("Override \"{0}\" has no effect on \"{1}\" because it replays a traffic trace. Use \"traffic=<multiplier>\" to scale replay speed.", w.spec, w.node)
+  ? msg("Override \"{0}\" has no effect on \"{1}\" because it replays a traffic trace. Use \"traffic=2\" to scale replay speed.", w.spec, w.node)
   : msg("Override \"{0}\" has no effect on \"{1}\" because it replays a traffic trace.", w.spec, w.node));
 const applySet = (g, spec) => local(() => V.applySet(g, spec), '--set');
 const withSets = (g, sets, field = '--set', options = {}) => {
   const raw = options.warnings ? [] : null;
   const out = local(() => V.withSets(g, sets, raw ? { ...options, warnings: raw } : options), field);
-  if (raw && raw.length) options.warnings.push(...unique(raw.map(overrideWarningText)));
+  if (raw && raw.length) {
+    const prefix = options.prefix || '';
+    options.warnings.push(...unique(raw.map((w) => prefix + overrideWarningText(w))));
+  }
   return out;
 };
 const isPlainObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
@@ -465,8 +468,8 @@ function cmdCompare(pos, opt, agent) {
   if (!pos[1] && !opt['set-b']) die(msg("Supply a second scenario or overrides for variant B, e.g. --set-b \"@router.strategy=least\""), missing('b'));
   const A0 = loadMeasured(pos[0], pos[1] ? { input: { variant: 'a' } } : {}), B0 = pos[1] ? loadMeasured(pos[1], { input: { variant: 'b' } }) : A0, o = common(opt);
   const setsB = (opt.set || []).concat(opt['set-b'] || []);
-  const setOpt = agent ? { strict: true } : {}, setWarn = [];
-  const gA = withEvents(withSets(A0.g, opt.set, '--set', { ...setOpt, warnings: setWarn }), o.events), gB = withEvents(withSets(B0.g, setsB, () => { try { V.withSets(B0.g, opt.set, setOpt); return '--set-b'; } catch (e) { return '--set'; } }, { ...setOpt, warnings: setWarn }), o.events);
+  const setOpt = agent ? { strict: true } : {}, setWarn = [], twoFiles = !!pos[1];
+  const gA = withEvents(withSets(A0.g, opt.set, '--set', { ...setOpt, warnings: setWarn, prefix: twoFiles ? 'A · ' : '' }), o.events), gB = withEvents(withSets(B0.g, setsB, () => { try { V.withSets(B0.g, opt.set, setOpt); return '--set-b'; } catch (e) { return '--set'; } }, { ...setOpt, warnings: setWarn, prefix: twoFiles ? 'B · ' : '' }), o.events);
   const sideless = (e, lacking) => { const [no, yes] = lacking[0] === 0 ? ['A', 'B'] : ['B', 'A']; return msg("Variant {0} has no node \"{1}\", so the event at {2} s applies only to variant {3}.", no, e.node, e.t, yes); };
   const evWarn = unique(A0.warn, B0.warn, setWarn, inspectEvents([gA, gB], o.events, { partial: sideless }));
   evWarn.push(...[...serialWarning(gA, 'A · '), ...serialWarning(gB, 'B · ')].map((x) => x.message));
@@ -1011,11 +1014,14 @@ function cmdShare(pos, opt) {
   return url.href;
 }
 
-function cmdSkill(pos, opt) {
-  if (pos[0] !== 'install') die(msg("Commands: skill install [--force]"));
+function bundledSkillInfo() {
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
   const name = String(pkg.name).replace(/^@[^/]+\//, '');
-  const src = path.join(__dirname, '.claude', 'skills', name, 'SKILL.md');
+  return { name, version: pkg.version, src: path.join(__dirname, '.claude', 'skills', name, 'SKILL.md') };
+}
+function cmdSkill(pos, opt) {
+  if (pos[0] !== 'install') die(msg("Commands: skill install [--force]"));
+  const { name, src } = bundledSkillInfo();
   const bytes = fs.readFileSync(src);
   const targets = [
     path.join('.claude', 'skills', name, 'SKILL.md'),
@@ -1067,11 +1073,9 @@ const EVENT_DOES = {
 };
 const eventTypes = (k) => (T.EVENT_ACTION[k] ? Object.keys(T.TYPES).filter((t) => T.TYPES[t].actions.includes(T.EVENT_ACTION[k])).map((t) => '`' + t + '`').join(', ') : msg("any node"));
 function bundledSkill() {
-  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
-  const name = String(pkg.name).replace(/^@[^/]+\//, '');
-  const abs = path.join(__dirname, '.claude', 'skills', name, 'SKILL.md');
-  if (!fs.existsSync(abs)) return null;
-  return { version: pkg.version, sha256: crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex') };
+  const { version, src } = bundledSkillInfo();
+  if (!fs.existsSync(src)) return null;
+  return { version, sha256: crypto.createHash('sha256').update(fs.readFileSync(src)).digest('hex') };
 }
 // Каталог для schema --json: те же таблицы команд, нод и метрик, по которым CLI проверяет ввод, с подписями на языке вывода
 const catalog = () => ({

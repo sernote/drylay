@@ -1089,11 +1089,14 @@ export const checks = [
       assert.match(await page.locator('#toast span').textContent(), /Call order changed/);
       await page.locator('#language').click();
       assert.match(await page.locator('#toast span').textContent(), /Порядок вызовов изменился/);
+      assert.equal(await page.locator('#toast button').textContent(), 'Отменить');
+      await page.locator('#toast button').click();
+      assert.deepEqual(await page.evaluate(() => window.__drylay.sim.kids('r').map((e) => e.to)), ['a', 'b'], 'Undo restores call order');
       // Validated diagram shows both call-order and lowered-evidence notices.
       await page.locator('#language').click();
       await importJSON(page, makeGraph('validated'));
       await dragAbove(page, 'b', 'a');
-      assert.match(await page.locator('#toast span').textContent(), /Call order changed.*assumed/);
+      assert.match(await page.locator('#toast span').textContent(), /Call order changed.*Evidence level changed to “assumed”\./);
     },
   },
 ];

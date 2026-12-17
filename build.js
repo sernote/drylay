@@ -7,6 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const vm = require('node:vm');
 const { OFFICIAL_EDITION } = require('./ui/storage.js');
 const { caseJSON } = require('./ui/case-pack.js');
 
@@ -20,7 +21,7 @@ const OFFICIAL_SHARE_BASE = 'https://drylay.tech/'; // rename: keep
 // the condition of if, for, while or with is not a value, so a pattern may follow it. A spread ... is one operator, so
 // ...require('./x.js') is an import; a single . or ?. before require makes it a property.
 const BEFORE_EXPRESSION = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await']);
-const LINE_BREAK = /[\r\n\u2028\u2029]/;
+const NEWLINES = /\r\n|[\r\n\u2028\u2029]/g;
 const LAST_LINE_BREAK = /[\r\n\u2028\u2029][^\r\n\u2028\u2029]*$/;
 const TOKEN = {
   space: /\s+/y, line: /\/\/[^\r\n\u2028\u2029]*/y, block: /\/\*[\s\S]*?\*\//y,
@@ -56,7 +57,10 @@ function scan(key, source) {
     const start = i, c = source[i], two = source.slice(i, i + 2);
     if (/\s/.test(c)) parts.push({ kind: 'space', text: take('space') });
     else if (two === '//') { take('line'); parts.push({ kind: 'comment', text: '' }); }
-    else if (two === '/*') { const text = take('block'); parts.push({ kind: 'comment', text: LINE_BREAK.test(text) ? '\n' : ' ' }); }
+    else if (two === '/*') {
+      const text = take('block'), nl = text.match(NEWLINES);
+      parts.push({ kind: 'comment', text: nl ? '\n'.repeat(nl.length) : ' ' });
+    }
     else if (c === "'" || c === '"') { const text = take('string'); tokens.push({ kind: 'string', text, start }); parts.push({ kind: 'code', text }); }
     else if (c === '`' || (c === '}' && templates[templates.length - 1] === depth)) {
       if (c === '}') templates.pop();
@@ -95,8 +99,11 @@ function scan(key, source) {
     }
     k--;
     if (!hadComment) code += run;
-    else if (LINE_BREAK.test(run)) code += '\n' + run.slice(run.search(LAST_LINE_BREAK) + 1);
-    else if (run.length) code += ' ';
+    else {
+      const nl = run.match(NEWLINES);
+      if (nl) code += '\n'.repeat(nl.length) + run.slice(run.search(LAST_LINE_BREAK) + 1);
+      else if (run.length) code += ' ';
+    }
   }
   return { specs, code };
 }
@@ -128,7 +135,12 @@ function bundle(entry, root, sources = {}) {
     const synthetic = Object.hasOwn(sources, key);
     const raw = synthetic ? sources[key] : fs.readFileSync(path.join(base, key), 'utf8'), deps = {};
     const { specs, code } = scan(key, raw);
-    modules.set(key, { source: synthetic ? raw : code, deps });
+    const source = synthetic ? raw : code;
+    if (!synthetic) {
+      try { new vm.Script(`(function (require, module, exports) {\n${source}\n})`, { filename: key }); }
+      catch (e) { fail(key, `invalid JavaScript after stripping comments: ${e.message}`); }
+    }
+    modules.set(key, { source, deps });
     for (const spec of specs) deps[spec] = resolve(key, spec, path.posix.dirname(key));
     for (const dep of Object.values(deps)) add(dep);
   }

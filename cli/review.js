@@ -27,14 +27,7 @@ function readPair(pos, opt, { dur, parseEvents, withSets }) {
   const variant = (g, id, base = {}) => {
     const common = [...(base.set || []), ...(opt.set || [])];
     const edits = id === "b" ? opt["set-b"] || [] : [];
-    const apply = (graph, list, field) => {
-      for (const s of list) {
-        const key = s.split("=")[0].trim();
-        if (key.startsWith("cfg.") && key !== "cfg.thr")
-          invalid(field, msg("The only supported cfg override is cfg.thr."), "unknown_parameter");
-      }
-      return withSets(graph, list, field, overrideWarnings);
-    };
+    const apply = (graph, list, field) => withSets(graph, list, field, overrideWarnings);
     let result = apply(g, common, "--set");
     if (edits.length) result = apply(result, edits, "--set-b");
     const extra = [...(base.events || []), ...parseEvents(opt.event)];

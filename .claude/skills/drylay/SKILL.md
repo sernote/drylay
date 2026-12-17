@@ -9,7 +9,7 @@ The CLI and the offline browser board run the same deterministic engine on one s
 
 ## 60-second workflow from a project repo
 
-1. **Discover the command.** In a project with only the skill installed, run `npx @ser_no/drylay schema --json`. In a project with a matching CLI installed, use `npx --no-install drylay schema --json`; in a checkout, use `node cli.js`. For Russian output, put `--lang ru` before the command.
+1. **Discover the command.** In a project with only the skill installed, run `npx @ser_no/drylay schema --json`. In a project with a matching CLI installed, use `npx --no-install drylay schema --json`; in a checkout, use `node cli.js`. Compare `skill.sha256` against your installed `SKILL.md` and refresh with `skill install --force` if they differ. For Russian output, put `--lang ru` before the command.
 
 2. **Start from a template and the repo's own config.** Read the user's app, agent, gateway, LiteLLM, vLLM, or API config — or ask for rough numbers: RPS, prompt/output tokens, shared prefix share, agent steps, API pricing or GPU count. Pick the closest starter (`platform`, `gateway`, `rag`, `agent`, `day`). Only write a file into the repo when the user asks to save one (otherwise write to a temporary file):
 

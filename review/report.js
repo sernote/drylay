@@ -366,7 +366,7 @@ function markdown(r, { planCommand } = {}) {
   }
   out.push(
     '',
-    ...(r.warnings || warnings(r)).slice(important.length).map((s) => '> ' + s + '\n'),
+    ...(r.warnings || warnings(r)).slice(important.length).map((s) => '> ' + safe(s) + '\n'),
     t('### Reproduce', '### Как повторить'),
     '',
     [

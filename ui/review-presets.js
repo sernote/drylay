@@ -8,13 +8,34 @@ const { addReplica, replicaOptions } = require('../experiments/review-replicas.j
 const { DEMO, ReviewError } = require('../experiments/review-plan.js');
 const { fromLink, makePlan, linkDocument, diagramsOnly, restore } = require('../review/portable.js');
 
-const standard = { loads: [1], stress: [0.5, 1.5, 2], slo: 'e2e95<=19,okShare>=99.5', seed: 7, seeds: 3, duration: 120, warmup: 30 };
+const standard = Object.freeze({
+  loads: Object.freeze([1]),
+  stress: Object.freeze([0.5, 1.5, 2]),
+  slo: 'e2e95<=19,okShare>=99.5',
+  seed: 7,
+  seeds: 3,
+  duration: 120,
+  warmup: 30,
+});
 const nodes = (g, k) => g.nodes.filter((n) => kindOf(n.type) === k);
 // Recorded traces and daily profiles plan their own natural window instead of a fixed 120 s slice.
 const hasNaturalWindow = (...graphs) =>
-  graphs.some((g) => g && nodes(g, 'source').some((s) => s.trace || s.p?.profile === 'day'));
+  graphs.some((g) => g && Array.isArray(g.nodes) && nodes(g, 'source').some((s) => s.trace || s.p?.profile === 'day'));
 const defaultRun = (...graphs) =>
   (hasNaturalWindow(...graphs) ? { ...standard, duration: null, warmup: null, stress: [] } : standard);
+function sharedDefaultRun(pair, board, open) {
+  if (hasNaturalWindow(pair.baseDoc, pair.edited ? board : pair.docB)) {
+    return { ...standard, duration: null, warmup: null, stress: [] };
+  }
+  const sets = [...(pair.setA || []), ...(pair.edited ? [] : pair.setB || [])];
+  if (!sets.some((s) => /\.profile\s*=\s*day\b/.test(s))) return standard;
+  try {
+    return defaultRun(sharedGraph(pair, 'a', open), pair.edited ? board : sharedGraph(pair, 'b', open));
+  } catch (e) {
+    if (e instanceof ReviewError || e instanceof InputError) return standard;
+    throw e;
+  }
+}
 
 // Transfer only validated graphs and settings. Unknown AB metadata (including a precomputed
 // summary or a sender-selected variant) is not a verdict and is not part of a review.
@@ -72,14 +93,7 @@ function choices(ctx, pin, imported) {
     );
   if (pin) saved('pin', tr('Pinned A → current board', 'Закреплённая A → текущая схема'), pin);
   if (pair) {
-    let sharedRun = pair.review?.run;
-    if (!sharedRun) {
-      try {
-        sharedRun = defaultRun(sharedGraph(pair, 'a', open), pair.edited ? board : sharedGraph(pair, 'b', open));
-      } catch {
-        sharedRun = standard;
-      }
-    }
+    const sharedRun = pair.review?.run || sharedDefaultRun(pair, board, open);
     add(
       'shared',
       pair.edited ? tr('Shared A → your edits', 'A по ссылке → ваши правки') : tr('Shared A → B', 'A → B по ссылке'),

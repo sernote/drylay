@@ -88,12 +88,15 @@ function nodeRef(g, target, raw) {
 }
 
 const TRACE_SYNTHETIC_KEYS = new Set(['rps', 'prompt', 'sharedPct', 'prefixes', 'out', 'profile', 'nightPct']);
+// A source node replays a trace whether its rows are loaded (array), a path string (editor/export), or unloaded (traceFile).
+const hasTrace = (n) => Array.isArray(n.trace) || typeof n.trace === 'string' || typeof n.traceFile === 'string';
 // A recorded trace drives arrivals and token counts from its rows instead of the synthetic source parameters.
-// sharedPct still applies when at least one loaded row supplies prefix without an explicit shared token count.
+// sharedPct still applies when at least one loaded row supplies prefix without an explicit shared token count;
+// when rows are not loaded (noTraces), we cannot tell whether sharedPct is unused, so we do not false-warn on it.
 function traceIgnoresOverride(n, key) {
-  if (kindOf(n.type) !== 'source' || !(Array.isArray(n.trace) || typeof n.trace === 'string')) return false;
+  if (kindOf(n.type) !== 'source' || !hasTrace(n)) return false;
   if (!TRACE_SYNTHETIC_KEYS.has(key)) return false;
-  if (key === 'sharedPct' && Array.isArray(n.trace) && n.trace.some((r) => r.prefix != null && r.shared == null)) return false;
+  if (key === 'sharedPct') return Array.isArray(n.trace) && !n.trace.some((r) => r.prefix != null && r.shared == null);
   return true;
 }
 
@@ -115,7 +118,7 @@ function applySet(g, spec, { strict = false, warnings } = {}) {
   };
   if (lhs === 'traffic') {
     const f = strict ? number() : +raw; if (!(f > 0)) fail('traffic_factor', { value: raw });
-    for (const n of g.nodes) if (kindOf(n.type) === 'source') { if (n.trace) n.traceRate = (n.traceRate || 1) * f; else n.p.rps *= f; }
+    for (const n of g.nodes) if (kindOf(n.type) === 'source') { if (hasTrace(n)) n.traceRate = (n.traceRate || 1) * f; else n.p.rps *= f; }
     if (measured && f !== 1) g.lowered = true;
     return;
   }
@@ -125,7 +128,9 @@ function applySet(g, spec, { strict = false, warnings } = {}) {
     return;
   }
   if (lhs.startsWith('cfg.')) {
-    const k = lhs.slice(4), v = number(strict ? { min: 10, max: 100 } : null);
+    const k = lhs.slice(4);
+    if (strict && k !== 'thr') fail('unknown_parameter', { node: 'cfg', type: 'cfg', key: k, available: ['thr'] });
+    const v = number(strict ? { min: 10, max: 100 } : null);
     if (measured && g.cfg[k] !== v) g.lowered = true;
     g.cfg[k] = v; return;
   }

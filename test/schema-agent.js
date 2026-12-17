@@ -135,6 +135,8 @@ test('command conditions distinguish compare seed means from per-seed checks in 
     assert.equal(cap.evaluation, 'every_seed', lang);
     assert.equal(swp.evaluation, 'every_seed', lang);
     assert.equal(rev.evaluation, 'every_seed', lang);
+    assert.equal(rev.scope, 'variant_b_required_loads', lang);
+    assert.equal('scope' in cap, false, lang);
     if (lang === 'en') {
       assert.match(cmp.note, /mean over seeds/i);
       assert.doesNotMatch(cmp.note, /every seed/i);
@@ -352,6 +354,7 @@ test('the archive carries one brief skill, byte for byte, and runs a bundled cas
   assert.match(text, /^---\nname: drylay\ndescription: .+\n---\n/);
   assert.ok(text.split('\n').length <= 80, 'the skill stays brief; details come from schema topics');
   assert.match(text, /schema --json --topic/);
+  assert.match(text, /skill\.sha256/);
   // The installed command runs without a download; the first run names the scoped package, never an unscoped one.
   assert.match(text, /npx --no-install drylay schema --json/);
   assert.match(text, /npx @ser_no\/drylay /);

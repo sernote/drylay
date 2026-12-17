@@ -450,11 +450,15 @@ test('review presets keep natural auto windows for trace and daily sources in pi
       }
     }
 
-    // Shared pair without pair.review checks sources of both A and B.
+    // Shared pair without pair.review checks sources of both A and B, including reviewIssue, edited board and fallback.
     const sharedTraceA = choices(makeCtx(flat, { pair: { baseDoc: withTrace, docB: flat, setA: [], setB: [], edited: false } }), null, null);
     assert.deepEqual([pick(sharedTraceA, 'shared').duration, pick(sharedTraceA, 'shared').warmup, pick(sharedTraceA, 'shared').stress], [null, null, []]);
     const sharedDayB = choices(makeCtx(flat, { pair: { baseDoc: flat, docB: null, setA: [], setB: ['@source.profile=day'], edited: false } }), null, null);
     assert.deepEqual([pick(sharedDayB, 'shared').duration, pick(sharedDayB, 'shared').warmup, pick(sharedDayB, 'shared').stress], [null, null, []]);
+    const sharedEditedBoardTrace = choices(makeCtx(withTrace, { pair: { baseDoc: flat, docB: flat, reviewIssue: 'unsupported', setA: [], setB: [], edited: true } }), null, null);
+    assert.deepEqual([pick(sharedEditedBoardTrace, 'shared').duration, pick(sharedEditedBoardTrace, 'shared').warmup, pick(sharedEditedBoardTrace, 'shared').stress], [null, null, []]);
+    const sharedInvalidSetB = choices(makeCtx(flat, { pair: { baseDoc: flat, docB: null, setA: [], setB: ['@nosuch.profile=day'], edited: false } }), null, null);
+    assert.deepEqual([pick(sharedInvalidSetB, 'shared').duration, pick(sharedInvalidSetB, 'shared').warmup], [120, 30]);
     // Explicit pair.review.run is preserved as-is.
     const explicitRun = { loads: [1], stress: [], slo: 'okShare>=99', seed: 1, seeds: 2, duration: 90, warmup: 10 };
     const sharedPlan = choices(makeCtx(withTrace, { pair: { baseDoc: withTrace, docB: withTrace, review: { run: explicitRun }, setA: [], setB: [], edited: false } }), null, null);

@@ -35,6 +35,7 @@ function conditionsFor(o, catalog) {
   return {
     ...shared,
     ...(mode ? { evaluation: mode === 'every_seed_required_load' ? 'every_seed' : mode } : {}),
+    ...(mode === 'every_seed_required_load' ? { scope: 'variant_b_required_loads' } : {}),
     ...(note ? { note } : {}),
   };
 }
