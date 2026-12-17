@@ -1727,3 +1727,66 @@ test('schema documents every events[] action with its effect and the node types 
   const ru = cli(['schema'], { lang: 'ru' }).stdout;
   assert.ok(ru.split('\n').some((l) => l.startsWith('  - `kill`') && /любой узел/.test(l) && /уже отправленные .*могут завершиться/.test(l)), 'the Russian schema lists the actions too');
 });
+
+test('agent-v1 rejects out-of-range overrides with override_range instead of silently clamping across all commands', () => {
+  const dir = temp(), file = copyGateway(dir);
+  const cases = [
+    [['run', file, ...SHORT, '--set', '@llm.maxSeqs=0', ...AGENT], '--set'],
+    [['run', file, ...SHORT, '--set', '@llm.maxSeqs=99999', ...AGENT], '--set'],
+    [['run', file, ...SHORT, '--set', 'cfg.thr=101', ...AGENT], '--set'],
+    [['compare', file, ...SHORT, '--set', '@llm.maxSeqs=0', '--set-b', '@router.strategy=rr', ...AGENT], '--set'],
+    [['compare', file, ...SHORT, '--set-b', '@llm.maxSeqs=0', ...AGENT], '--set-b'],
+    [['compare', file, ...SHORT, '--set-b', 'cfg.thr=5', ...AGENT], '--set-b'],
+    [['capacity', file, '--slo', 'perHour>=0', '--duration', '30', '--warmup', '0', '--seeds', '1', '--set', '@llm.maxSeqs=0', ...AGENT], '--set'],
+    [['review', file, '--set-b', '@llm.maxSeqs=0', '--slo', 'perHour>=0', '--duration', '30', '--warmup', '0', '--seeds', '1', ...AGENT], '--set-b'],
+  ];
+  for (const [args, field] of cases) {
+    for (const lang of ['en', 'ru']) {
+      const r = cli(args, { cwd: dir, lang });
+      const out = refused(r, 'override_range', field);
+      assert.match(out.error.message, lang === 'en' ? /between/ : /в диапазоне от/, `${lang}: ${args.join(' ')}`);
+    }
+  }
+  // Legacy CLI without --format agent-v1 keeps clamping for backwards compatibility.
+  const legacy = cli(['run', file, ...SHORT, '--set', '@llm.maxSeqs=0', '--json'], { cwd: dir });
+  assert.equal(legacy.status, 0, legacy.stderr);
+  assert.equal(JSON.parse(legacy.stdout).set[0], '@llm.maxSeqs=0');
+});
+
+test('overriding synthetic source parameters on a trace source warns in EN and RU while valid trace overrides stay quiet', () => {
+  const replay = path.join(repo, 'scenarios', 'replay.json');
+  const synthetic = ['@source.rps=20', '@source.prompt=500', '@source.sharedPct=50', '@source.prefixes=5', '@source.out=100', '@source.profile=day', '@source.nightPct=30'];
+  for (const spec of synthetic) {
+    const en = answer(cli(['run', replay, '--duration', '30', '--warmup', '0', '--seed', '1', '--seeds', '1', '--set', spec, ...AGENT]));
+    assert.equal(en.status, 'ok', spec);
+    assert.ok(en.warnings.some((w) => w.includes(spec) && /replays a traffic trace/.test(w)), `${spec}: ${JSON.stringify(en.warnings)}`);
+    if (spec.includes('.rps=')) assert.ok(en.warnings.some((w) => w.includes('traffic=')), 'rps warning points to traffic=');
+    const ru = answer(cli(['run', replay, '--duration', '30', '--warmup', '0', '--seed', '1', '--seeds', '1', '--set', spec, ...AGENT], { lang: 'ru' }));
+    assert.ok(ru.warnings.some((w) => w.includes(spec) && /воспроизводит запись трафика/.test(w)), `ru ${spec}: ${JSON.stringify(ru.warnings)}`);
+    if (spec.includes('.rps=')) assert.ok(ru.warnings.some((w) => w.includes('traffic=')), 'ru rps warning points to traffic=');
+  }
+  // Also warns in compare (--set-b), capacity, review (--set-b) and sweep (--vary).
+  const cmp = answer(cli(['compare', replay, '--duration', '30', '--warmup', '0', '--seed', '1', '--seeds', '1', '--set-b', '@source.rps=20', ...AGENT]));
+  assert.ok(cmp.warnings.some((w) => w.includes('@source.rps=20') && /replays a traffic trace/.test(w)));
+  const cap = answer(cli(['capacity', replay, '--slo', 'perHour>=0', '--duration', '30', '--warmup', '0', '--seed', '1', '--seeds', '1', '--set', '@source.prompt=500', ...AGENT]));
+  assert.ok(cap.warnings.some((w) => w.includes('@source.prompt=500') && /replays a traffic trace/.test(w)));
+  const rev = answer(cli(['review', replay, '--slo', 'perHour>=0', '--duration', '30', '--warmup', '0', '--seed', '1', '--seeds', '1', '--set-b', '@source.out=100', ...AGENT]));
+  assert.ok(rev.warnings.some((w) => w.includes('@source.out=100') && /replays a traffic trace/.test(w)));
+  const swp = cli(['sweep', replay, '--vary', '@source.rps=10,20', '--duration', '30', '--warmup', '0', '--seed', '1', '--seeds', '1', '--json']);
+  assert.equal(swp.status, 0, swp.stderr);
+  assert.ok((JSON.parse(swp.stdout).warnings || []).some((w) => w.includes('@source.rps=10') && /replays a traffic trace/.test(w)));
+
+  // Valid overrides on a trace source produce no trace-override warning.
+  for (const valid of ['traffic=2', '@source.klass=batch', '@source.timeout=30', '@source.deadline=600']) {
+    const out = answer(cli(['run', replay, '--duration', '30', '--warmup', '0', '--seed', '1', '--seeds', '1', '--set', valid, ...AGENT]));
+    assert.equal(out.status, 'ok', valid);
+    assert.equal(out.warnings.some((w) => /replays a traffic trace/.test(w)), false, `${valid}: ${JSON.stringify(out.warnings)}`);
+  }
+
+  // Embedded trace with prefix and no explicit shared count actually reads sharedPct, so sharedPct must not warn there.
+  const dir = temp(), g = JSON.parse(fs.readFileSync(GATEWAY, 'utf8'));
+  g.nodes[0].trace = [{ t: 0, prompt: 100, out: 10, prefix: 'sys' }];
+  fs.writeFileSync(path.join(dir, 'prefix-only.json'), JSON.stringify(g));
+  const prefixOnly = answer(cli(['run', 'prefix-only.json', '--duration', '10', '--warmup', '0', '--seed', '1', '--seeds', '1', '--set', '@source.sharedPct=50', ...AGENT], { cwd: dir }));
+  assert.equal(prefixOnly.warnings.some((w) => /replays a traffic trace/.test(w)), false, 'prefix-only trace uses sharedPct');
+});

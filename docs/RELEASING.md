@@ -4,8 +4,8 @@ These are the maintainer steps for publishing a version. CI tests every change, 
 
 ## This release
 
-- **Version:** 0.3.0, tag `v0.3.0`. Versions 0.1.0, 0.2.0, 0.2.1, 0.2.2 and 0.2.3 are on npm and cannot be published again.
-- **Release notes:** `docs/releases/v0.3.0.md`, with the Russian translation in `docs/releases/v0.3.0.ru.md`
+- **Version:** 0.3.1, tag `v0.3.1`. Versions 0.1.0, 0.2.0, 0.2.1, 0.2.2, 0.2.3 and 0.3.0 are on npm and cannot be published again.
+- **Release notes:** `docs/releases/v0.3.1.md`, with the Russian translation in `docs/releases/v0.3.1.ru.md`
 - **Description:** Runnable platform model: test changes in browser or CLI on the same JSON before prod.
 - **Website:** https://drylay.tech/
 - **Topics:** `capacity-planning`, `discrete-event-simulation`, `inference`, `llm`, `llmops`, `prefix-caching`, `simulation`
@@ -23,10 +23,10 @@ node build.js --check
 node cli.js schema | diff -u docs/SCHEMA.md -
 DRYLAY_LANG=ru node cli.js schema | diff -u docs/SCHEMA.ru.md -
 node test/browser.mjs
-node scripts/release-assets.js v0.3.0 "$(mktemp -d)/downloads"
+node scripts/release-assets.js v0.3.1 "$(mktemp -d)/downloads"
 ```
 
-The last command refuses any tag other than `v` plus the version in `package.json`. It writes the downloads the GitHub release will get, `drylay.html` and `ser_no-drylay-0.3.0.tgz`, and prints their sizes and SHA-256 digests.
+The last command refuses any tag other than `v` plus the version in `package.json`. It writes the downloads the GitHub release will get, `drylay.html` and `ser_no-drylay-0.3.1.tgz`, and prints their sizes and SHA-256 digests.
 
 ## 2. Merge to main
 
@@ -34,26 +34,26 @@ CI deploys the site with `index.html`, `og.png` and `showreel.mp4`. When the dep
 
 ## 3. Tag and publish to npm
 
-The editor can reach the site before npm has the matching CLI. In this interval, install the tarball from step 1 in a clean project before using the copied `npx` command. After publishing, check the registry version and replay the same plan in an empty directory. In 0.3.0, `review --demo --loads 1` exits 0 and `review --demo` exits 1 on the 1.5× budget.
+The editor can reach the site before npm has the matching CLI. In this interval, install the tarball from step 1 in a clean project before using the copied `npx` command. After publishing, check the registry version and replay the same plan in an empty directory. In 0.3.1, `review --demo --loads 1` exits 0 and `review --demo` exits 1 on the 1.5× budget.
 
 Tag the merged commit and publish from it. The `prepare` step builds the page into the archive.
 
 ```sh
 git switch --detach <merged commit>
 git status --short
-git tag -a v0.3.0 -m "Drylay 0.3.0"
+git tag -a v0.3.1 -m "Drylay 0.3.1"
 npm publish --access public --dry-run
 npm publish --access public
-git push origin v0.3.0
-npm view @ser_no/drylay@0.3.0 version homepage
+git push origin v0.3.1
+npm view @ser_no/drylay@0.3.1 version homepage
 ```
 
-`git status --short` must print nothing. `npm view` should print 0.3.0 and https://drylay.tech/.
+`git status --short` must print nothing. `npm view` should print 0.3.1 and https://drylay.tech/.
 
 ## 4. Publish the GitHub release
 
 ```sh
-gh release create v0.3.0 --verify-tag --title "Drylay 0.3.0" --notes-file docs/releases/v0.3.0.md
+gh release create v0.3.1 --verify-tag --title "Drylay 0.3.1" --notes-file docs/releases/v0.3.1.md
 ```
 
 The `release` workflow run checks the tag with `scripts/release-assets.js` and attaches `drylay.html` and the npm archive. If the tag and the version differ, the run fails and attaches nothing.

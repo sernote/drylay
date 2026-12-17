@@ -1062,4 +1062,38 @@ export const checks = [
       assert.deepEqual([p.attemptTimeout, p.retryBudget, p.retryBackoffMs], [2.5, 20, 100]);
     },
   },
+  {
+    name: 'dragging a node to reorder outgoing calls shows a localized toast for any basis and keeps the lowered notice for validated',
+    async run({ open }) {
+      const makeGraph = (basis) => ({
+        dir: 'h', basis, ...(basis === 'validated' ? { basisNote: 'checked' } : {}), cfg: { thr: 75 },
+        nodes: [
+          { id: 'c', type: 'source', name: 'Client', x: 40, y: 140, p: { rps: 2 } },
+          { id: 'r', type: 'router', name: 'Router', x: 260, y: 140, p: { strategy: 'cascade' } },
+          { id: 'a', type: 'llm', name: 'LLM-1', x: 520, y: 40, p: {} },
+          { id: 'b', type: 'llm', name: 'LLM-2', x: 520, y: 240, p: {} },
+        ],
+        edges: [{ from: 'c', to: 'r' }, { from: 'r', to: 'a' }, { from: 'r', to: 'b' }],
+      });
+      const dragAbove = async (page, targetId, aboveId) => {
+        const bBox = await node(page, targetId).boundingBox();
+        const aBox = await node(page, aboveId).boundingBox();
+        await page.mouse.move(bBox.x + bBox.width / 2, bBox.y + bBox.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(bBox.x + bBox.width / 2, aBox.y - 40, { steps: 6 });
+        await page.mouse.up();
+      };
+      const { page } = await open();
+      await importJSON(page, makeGraph('assumed'));
+      await dragAbove(page, 'b', 'a');
+      assert.match(await page.locator('#toast span').textContent(), /Call order changed/);
+      await page.locator('#language').click();
+      assert.match(await page.locator('#toast span').textContent(), /Порядок вызовов изменился/);
+      // Validated diagram shows both call-order and lowered-evidence notices.
+      await page.locator('#language').click();
+      await importJSON(page, makeGraph('validated'));
+      await dragAbove(page, 'b', 'a');
+      assert.match(await page.locator('#toast span').textContent(), /Call order changed.*assumed/);
+    },
+  },
 ];

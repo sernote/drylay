@@ -87,13 +87,23 @@ function nodeRef(g, target, raw) {
   return named[0].id;
 }
 
+const TRACE_SYNTHETIC_KEYS = new Set(['rps', 'prompt', 'sharedPct', 'prefixes', 'out', 'profile', 'nightPct']);
+// A recorded trace drives arrivals and token counts from its rows instead of the synthetic source parameters.
+// sharedPct still applies when at least one loaded row supplies prefix without an explicit shared token count.
+function traceIgnoresOverride(n, key) {
+  if (kindOf(n.type) !== 'source' || !(Array.isArray(n.trace) || typeof n.trace === 'string')) return false;
+  if (!TRACE_SYNTHETIC_KEYS.has(key)) return false;
+  if (key === 'sharedPct' && Array.isArray(n.trace) && n.trace.some((r) => r.prefix != null && r.shared == null)) return false;
+  return true;
+}
+
 // One override in place: "node.parameter=value", "traffic=1.5", "pool:@llm=6" or "cfg.thr=80". An override that changes
 // the graph lowers its evidence to assumed when the evidence covers what it changes: validated evidence holds only for the
 // scenario as measured, calibrated evidence for the calibration fields of its nodes.
-function applySet(g, spec, { strict = false } = {}) {
+function applySet(g, spec, { strict = false, warnings } = {}) {
   const eq = spec.indexOf('='); if (eq < 1) fail('override_syntax', { spec });
   const lhs = spec.slice(0, eq).trim(), raw = spec.slice(eq + 1).trim(), measured = g.basis === 'validated';
-  // Review uses the literal proposed value. Existing commands still clamp interactive overrides.
+  // Agent-v1 and review use the literal proposed value. Interactive CLI commands still clamp overrides.
   const number = (limits) => {
     const x = +raw;
     if (!Number.isFinite(x) || (strict && !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)))
@@ -130,6 +140,7 @@ function applySet(g, spec, { strict = false } = {}) {
     else if (f.bool) { if (raw !== 'true' && raw !== 'false') fail('expected_boolean', { target: lhs }); v = raw === 'true'; }
     else if (f.options) { if (!f.options.some((o) => o[0] === raw)) fail('allowed_values', { target: lhs, allowed: f.options.map((o) => o[0]) }); v = raw; }
     else v = number(f);
+    if (warnings && traceIgnoresOverride(n, key)) warnings.push({ code: 'trace_override_noop', node: n.name, nodeId: n.id, key, spec });
     if (v !== n.p[key] && (measured || f.calibration)) g.lowered = true;
     n.p[key] = v;
   }

@@ -53,7 +53,7 @@ const out = { flag: GLOBAL[0].alias, target: msg("the file named after -o, inste
 const markdown = { id: 'markdown', default: true }, asJson = { id: 'json', flag: '--json' };
 const scenario = [{ name: 'scenario', required: true }];
 
-const op = (name, summary, args, flags, formats, writes = [], help = {}) => ({ id: name.replace(' ', '.'), name, summary, args, flags, formats, writes: [...writes, out], help });
+const op = (name, summary, args, flags, formats, writes = [], help = {}, extra = {}) => ({ id: name.replace(' ', '.'), name, summary, args, flags, formats, writes: [...writes, out], help, ...extra });
 // One versioned JSON document on standard output. A report file is written only when named, never an input.
 const AGENT_FLAGS = [
   value('format', 'agent-v1', msg("Answer with one versioned JSON document on standard output"), { values: ['agent-v1'],
@@ -75,21 +75,24 @@ const OPERATIONS = freeze([
     { usage: msg("{name} <scenario>"), text: msg("Report cost, latency, load and per-node metrics") }), ['window', 'seeds', 'metrics', 'needAtLeast', 'errors', 'nodes', 'even']),
   agent(op('compare', msg("Compare variants A and B on the same traffic and seeds"), [{ name: 'a', required: true }, { name: 'b', required: false }],
     [...RUN(), multi('set-b', 'node.key=value', msg("Override for variant B only, after the --set overrides")), slo(), json], [markdown, asJson], [],
-    { usage: '{name} <A> [B] [{--set-b} ...]', text: msg("Compare variants on the same traffic"), options: msg("{--set-b} \"override\" (variant B), {--slo} \"ttft95<=1.5,okShare>=99.5\"") }),
+    { usage: '{name} <A> [B] [{--set-b} ...]', text: msg("Compare variants on the same traffic"), options: msg("{--set-b} \"override\" (variant B), {--slo} \"ttft95<=1.5,okShare>=99.5\"") },
+    { conditions: 'mean' }),
   ['window', 'seeds', 'metrics', 'annualEffect', 'volumeDiffers', 'slo']),
   op('sweep', msg("Run every combination of the varied parameters"), scenario,
     [...RUN(), multi('vary', 'target=v1,v2|from:to:step', msg("Values of one override target"), { required: true }), slo(),
       value('metrics', 'ttft95,perReq', msg("Metric keys in the table"), { default: 'okShare,ttft95,e2e95,perReq,perHour,util,peak,need' }),
       value('best', 'perReq', msg("Metric that picks the best variant, among those meeting --slo. A metric with no better direction needs :high or :low, e.g. tokPerSec:high"), { default: 'perReq' }), json, bool('csv', msg("CSV table"))],
     [markdown, asJson, { id: 'csv', flag: '--csv' }], [],
-    { usage: msg("{name} <scenario> {--vary} ..."), text: msg("Sweep parameter combinations"), options: msg("{--vary} ... (repeatable), {--slo}, {--metrics} ttft95,perReq, {--best} perReq[:high|:low], {--csv}") }),
+    { usage: msg("{name} <scenario> {--vary} ..."), text: msg("Sweep parameter combinations"), options: msg("{--vary} ... (repeatable), {--slo}, {--metrics} ttft95,perReq, {--best} perReq[:high|:low], {--csv}") },
+    { conditions: 'every_seed' }),
   agent(op('capacity', msg("Find the traffic limit or the minimum pool size that meets the conditions on every seed"), scenario,
     [...RUN(3), slo({ required: true }), value('find', 'traffic|nodes', msg("traffic finds the traffic multiplier, nodes the minimum pool size"), { default: 'traffic', values: ['traffic', 'nodes'] }),
       value('pool', '@llm', msg("Pool selector for --find nodes"), { default: '@llm' }), value('traffic', '2', msg("Traffic multiplier for --find nodes"), { default: 1 }),
       value('node-range', 'MIN:MAX', msg("With --find nodes, check every pool size from MIN up to MAX, whole numbers from {0} to {1}, and stop at the first one that meets the conditions on every seed: the proven minimum of the range", LIMITS.minNodes, LIMITS.maxNodes)), json],
     [markdown, asJson], [],
     { usage: msg("{name} <scenario> {--slo} ..."), text: msg("Find the traffic limit or minimum pool size"),
-      options: msg("{--slo} (required), {--find} traffic|nodes. For nodes, use {--pool} \"@llm\", {--traffic} 2 and {--node-range} 1:8 to check every size from 1 to 8") }),
+      options: msg("{--slo} (required), {--find} traffic|nodes. For nodes, use {--pool} \"@llm\", {--traffic} 2 and {--node-range} 1:8 to check every size from 1 to 8") },
+    { conditions: 'every_seed' }),
   ['find', 'pool', 'traffic', 'current', 'baseRps', 'seeds', 'conditions', 'search', 'budget', 'tested'], CAPACITY),
   agent(op('review', msg("Check B against targets on every seed and required load"), [{ name: 'a', required: false }, { name: 'b', required: false }],
     [...RUN(3), multi('set-b', 'node.key=value', msg("Override for variant B only, after the --set overrides")), slo(),
@@ -103,7 +106,8 @@ const OPERATIONS = freeze([
       value('base', 'https://tools.example/drylay/', msg("Editor address for --link")), json],
     [markdown, asJson, { id: 'drylay-review', flag: '--export-plan' }], [],
     { usage: '{name} [A] [B] [{--demo}]', text: msg("Check B under load on every seed. Try --demo"),
-      options: msg("B, {--set-b} or {--add-replica}, {--slo}, {--loads} 1, {--stress} 1.5,2. {--demo} or {--spec} file. {--export-plan} or {--link} [{--base} URL]. Exit 0 pass, 1 fail, 2 invalid input, 3 no measurement") }),
+      options: msg("B, {--set-b} or {--add-replica}, {--slo}, {--loads} 1, {--stress} 1.5,2. {--demo} or {--spec} file. {--export-plan} or {--link} [{--base} URL]. Exit 0 pass, 1 fail, 2 invalid input, 3 no measurement") },
+    { conditions: 'every_seed_required_load' }),
   ['verdict', 'trafficMatched', 'conditions', 'points', 'changes', 'omittedChanges'],
   { limits: REVIEW_LIMITS, demo: DEMO, optionalResult: { link: '--link' }, exitCodes: { pass: 0, fail: 1, error: 2, missing: 3 },
     inputs: [['a', 'b', '--slo'], ['a', '--set-b', '--slo'], ['a', '--add-replica', '--slo'], ['--demo'], ['--spec']],

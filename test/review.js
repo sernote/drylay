@@ -407,3 +407,59 @@ test('a small client can lose most requests even when the overall success rate b
   p.successDrop.client = '<i>c|d</i>';
   assert.doesNotMatch(markdown(r), /<i>|c\|d/);
 });
+
+test('review presets keep natural auto windows for trace and daily sources in pin, baseline and shared choices', () => {
+  const prev = { document: globalThis.document, location: globalThis.location, history: globalThis.history };
+  globalThis.document = { querySelectorAll: () => [], documentElement: { lang: 'en' } };
+  globalThis.location = { href: 'https://drylay.tech/', protocol: 'https:' };
+  globalThis.history = { state: null };
+  try {
+    const { choices } = require('../ui/review-presets.js');
+    const { sanitize } = require('../types.js');
+    const flat = example();
+    delete flat.events;
+    const withTrace = withSets(flat, []);
+    withTrace.nodes[0].trace = [{ t: 0, prompt: 100, out: 10 }, { t: 600, prompt: 100, out: 10 }];
+    const withDay = withSets(flat, ['@source.profile=day']);
+    const cases = { copy: () => null, has: () => false, document: () => null };
+    const makeCtx = (board, { baseline = null, pair = null } = {}) => ({
+      session: { graph: board, baseline: baseline ? { graph: baseline } : null },
+      cases,
+      open: (doc) => sanitize(doc),
+      caseInfo: null,
+      pair,
+    });
+    const pick = (items, id) => { const x = items.find((i) => i.id === id); assert.ok(x, `choice ${id}`); return x.run; };
+
+    // Flat synthetic A and B keep standard 120s/30s window.
+    const flatItems = choices(makeCtx(flat, { baseline: flat }), flat, null);
+    assert.deepEqual([pick(flatItems, 'pin').duration, pick(flatItems, 'pin').warmup, pick(flatItems, 'pin').stress], [120, 30, [0.5, 1.5, 2]]);
+    assert.deepEqual([pick(flatItems, 'baseline').duration, pick(flatItems, 'baseline').warmup], [120, 30]);
+
+    // Trace on A (pin/baseline) or on B (board) switches pin & baseline to automatic natural window.
+    for (const [label, a, b] of [
+      ['trace on A', withTrace, flat],
+      ['trace on B', flat, withTrace],
+      ['day on A', withDay, flat],
+      ['day on B', flat, withDay],
+    ]) {
+      const items = choices(makeCtx(b, { baseline: a }), a, null);
+      for (const id of ['pin', 'baseline']) {
+        const r = pick(items, id);
+        assert.deepEqual([r.duration, r.warmup, r.stress], [null, null, []], `${label} (${id})`);
+      }
+    }
+
+    // Shared pair without pair.review checks sources of both A and B.
+    const sharedTraceA = choices(makeCtx(flat, { pair: { baseDoc: withTrace, docB: flat, setA: [], setB: [], edited: false } }), null, null);
+    assert.deepEqual([pick(sharedTraceA, 'shared').duration, pick(sharedTraceA, 'shared').warmup, pick(sharedTraceA, 'shared').stress], [null, null, []]);
+    const sharedDayB = choices(makeCtx(flat, { pair: { baseDoc: flat, docB: null, setA: [], setB: ['@source.profile=day'], edited: false } }), null, null);
+    assert.deepEqual([pick(sharedDayB, 'shared').duration, pick(sharedDayB, 'shared').warmup, pick(sharedDayB, 'shared').stress], [null, null, []]);
+    // Explicit pair.review.run is preserved as-is.
+    const explicitRun = { loads: [1], stress: [], slo: 'okShare>=99', seed: 1, seeds: 2, duration: 90, warmup: 10 };
+    const sharedPlan = choices(makeCtx(withTrace, { pair: { baseDoc: withTrace, docB: withTrace, review: { run: explicitRun }, setA: [], setB: [], edited: false } }), null, null);
+    assert.deepEqual(pick(sharedPlan, 'shared'), explicitRun);
+  } finally {
+    for (const [k, v] of Object.entries(prev)) if (v === undefined) delete globalThis[k]; else globalThis[k] = v;
+  }
+});

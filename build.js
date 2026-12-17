@@ -20,21 +20,25 @@ const OFFICIAL_SHARE_BASE = 'https://drylay.tech/'; // rename: keep
 // the condition of if, for, while or with is not a value, so a pattern may follow it. A spread ... is one operator, so
 // ...require('./x.js') is an import; a single . or ?. before require makes it a property.
 const BEFORE_EXPRESSION = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await']);
+const LINE_BREAK = /[\r\n\u2028\u2029]/;
+const LAST_LINE_BREAK = /[\r\n\u2028\u2029][^\r\n\u2028\u2029]*$/;
 const TOKEN = {
-  space: /\s+/y, line: /\/\/[^\n]*/y, block: /\/\*[\s\S]*?\*\//y,
+  space: /\s+/y, line: /\/\/[^\r\n\u2028\u2029]*/y, block: /\/\*[\s\S]*?\*\//y,
   string: /'(?:[^'\\\n]|\\[\s\S])*'|"(?:[^"\\\n]|\\[\s\S])*"/y,
   regex: /\/(?:[^/\\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[a-z]*/y,
   template: /[`}](?:[^`\\$]|\\[\s\S]|\$(?!\{))*(?:`|\$\{)/y,
   name: /[\p{ID_Start}$_][\p{ID_Continue}$\u200c\u200d]*/uy, number: /\.?\d[\w.]*/y, punct: /\.\.\.|\+\+|--|[^]/y,
 };
-function imports(key, source) {
+// Scan one module once: reject inline-script hazards, extract literal require() specs, and strip JS comments while
+// preserving ASI line terminators (including multi-line block comments) and token separation.
+function scan(key, source) {
   const at = (index) => `${key}:${source.slice(0, index).split('\n').length}`;
   const html = /<\/script|<!--/i.exec(source);
   if (html) {
     const safe = html[0] === '<!--' ? '\\x3C!--' : '<\\/script';
     throw new Error(`${at(html.index)}: '${html[0]}' would end or break the inline <script> of drylay.html. Write it as '${safe}' in a string or pattern: the text stays the same.`);
   }
-  const tokens = [], templates = [], parens = [];
+  const tokens = [], templates = [], parens = [], parts = [];
   let depth = 0, i = 0;
   const take = (kind, start = i) => {
     const re = TOKEN[kind];
@@ -50,24 +54,26 @@ function imports(key, source) {
   };
   while (i < source.length) {
     const start = i, c = source[i], two = source.slice(i, i + 2);
-    if (/\s/.test(c)) take('space');
-    else if (two === '//') take('line');
-    else if (two === '/*') take('block');
-    else if (c === "'" || c === '"') tokens.push({ kind: 'string', text: take('string'), start });
+    if (/\s/.test(c)) parts.push({ kind: 'space', text: take('space') });
+    else if (two === '//') { take('line'); parts.push({ kind: 'comment', text: '' }); }
+    else if (two === '/*') { const text = take('block'); parts.push({ kind: 'comment', text: LINE_BREAK.test(text) ? '\n' : ' ' }); }
+    else if (c === "'" || c === '"') { const text = take('string'); tokens.push({ kind: 'string', text, start }); parts.push({ kind: 'code', text }); }
     else if (c === '`' || (c === '}' && templates[templates.length - 1] === depth)) {
       if (c === '}') templates.pop();
       const text = take('template');
       if (text.endsWith('${')) { templates.push(depth); tokens.push({ kind: 'punct', text: '${', start }); }
       else tokens.push({ kind: 'template', text, start });
-    } else if (c === '/' && !afterValue()) tokens.push({ kind: 'regex', text: take('regex'), start });
-    else if (/[\p{ID_Start}$_]/u.test(c)) tokens.push({ kind: 'name', text: take('name'), start });
-    else if (/\d/.test(c) || (c === '.' && /\d/.test(source[i + 1]))) tokens.push({ kind: 'number', text: take('number'), start });
+      parts.push({ kind: 'code', text });
+    } else if (c === '/' && !afterValue()) { const text = take('regex'); tokens.push({ kind: 'regex', text, start }); parts.push({ kind: 'code', text }); }
+    else if (/[\p{ID_Start}$_]/u.test(c)) { const text = take('name'); tokens.push({ kind: 'name', text, start }); parts.push({ kind: 'code', text }); }
+    else if (/\d/.test(c) || (c === '.' && /\d/.test(source[i + 1]))) { const text = take('number'); tokens.push({ kind: 'number', text, start }); parts.push({ kind: 'code', text }); }
     else {
       const text = take('punct'), before = tokens[tokens.length - 1];
       if (text === '{') depth++;
       if (text === '}') depth--;
       if (text === '(') parens.push(before?.kind === 'name' && /^(?:if|for|while|with)$/.test(before.text));
       tokens.push({ kind: 'punct', text, start, control: text === ')' && parens.pop() });
+      parts.push({ kind: 'code', text });
     }
   }
   const specs = [];
@@ -78,7 +84,21 @@ function imports(key, source) {
     if (open?.text === '(' && quoted?.kind === 'string' && !quoted.text.includes('\\') && close?.text === ')') specs.push(quoted.text.slice(1, -1));
     else throw new Error(`${at(t.start)}: ${/^require[^\n]{0,40}/.exec(source.slice(t.start))[0]} is not a require of a literal path.`);
   });
-  return specs;
+  let code = '';
+  for (let k = 0; k < parts.length; k++) {
+    if (parts[k].kind === 'code') { code += parts[k].text; continue; }
+    let run = '', hadComment = false;
+    while (k < parts.length && parts[k].kind !== 'code') {
+      if (parts[k].kind === 'comment') hadComment = true;
+      run += parts[k].text;
+      k++;
+    }
+    k--;
+    if (!hadComment) code += run;
+    else if (LINE_BREAK.test(run)) code += '\n' + run.slice(run.search(LAST_LINE_BREAK) + 1);
+    else if (run.length) code += ' ';
+  }
+  return { specs, code };
 }
 
 // Modules use CommonJS with literal relative paths, e.g. require('../sim.js'). Each path is resolved here, at build
@@ -105,9 +125,11 @@ function bundle(entry, root, sources = {}) {
   }
   function add(key) {
     if (modules.has(key)) return;
-    const source = Object.hasOwn(sources, key) ? sources[key] : fs.readFileSync(path.join(base, key), 'utf8'), deps = {};
-    modules.set(key, { source, deps });
-    for (const spec of imports(key, source)) deps[spec] = resolve(key, spec, path.posix.dirname(key));
+    const synthetic = Object.hasOwn(sources, key);
+    const raw = synthetic ? sources[key] : fs.readFileSync(path.join(base, key), 'utf8'), deps = {};
+    const { specs, code } = scan(key, raw);
+    modules.set(key, { source: synthetic ? raw : code, deps });
+    for (const spec of specs) deps[spec] = resolve(key, spec, path.posix.dirname(key));
     for (const dep of Object.values(deps)) add(dep);
   }
   const main = resolve(entry, './' + path.posix.normalize(entry), '.');

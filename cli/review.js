@@ -20,7 +20,8 @@ function readPair(pos, opt, { dur, parseEvents, withSets }) {
   }
   const scenario = {},
     overrides = {},
-    events = {};
+    events = {},
+    overrideWarnings = [];
   let defaults = {},
     buildId = null;
   const variant = (g, id, base = {}) => {
@@ -32,7 +33,7 @@ function readPair(pos, opt, { dur, parseEvents, withSets }) {
         if (key.startsWith("cfg.") && key !== "cfg.thr")
           invalid(field, msg("The only supported cfg override is cfg.thr."), "unknown_parameter");
       }
-      return withSets(graph, list, field);
+      return withSets(graph, list, field, overrideWarnings);
     };
     let result = apply(g, common, "--set");
     if (edits.length) result = apply(result, edits, "--set-b");
@@ -85,7 +86,7 @@ function readPair(pos, opt, { dur, parseEvents, withSets }) {
     warmup: time("warmup"),
   });
   const derive = opt["add-replica"] ? { b: "add-replica" } : null;
-  return { a, b, run, buildId, scenario, overrides, events, derive };
+  return { a, b, run, buildId, scenario, overrides, events, derive, overrideWarnings: [...new Set(overrideWarnings)] };
 }
 
 function link(plan, opt, edition) {
@@ -216,6 +217,9 @@ function execute(pos, opt, agent, tools) {
   }
   result.buildId = edition.buildId;
   result.warnings = warnings(result);
+  for (const w of input.overrideWarnings || []) {
+    if (!result.warnings.includes(w)) result.warnings.push(w);
+  }
   if (input.buildId && input.buildId !== edition.buildId)
     result.warnings.push(msg("The plan was created on a different build. These numbers come from this build."));
   if (href) result.link = href;

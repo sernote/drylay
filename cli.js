@@ -15,7 +15,7 @@ if (hasLanguageOption) {
   }
   process.env.DRYLAY_LANG = lang;
 }
-const fs = require('fs'), path = require('path');
+const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { Sim, kindOf } = require('./sim.js');
 const T = require('./types.js');
 const R = require('./replicas.js');
@@ -158,8 +158,16 @@ function local(f, field = null) {
     die(text, { code: e instanceof V.InputError ? e.code : 'invalid_observations', field: typeof field === 'function' ? field() : field });
   }
 }
+const overrideWarningText = (w) => (w.key === 'rps'
+  ? msg("Override \"{0}\" has no effect on \"{1}\" because it replays a traffic trace. Use \"traffic=<multiplier>\" to scale replay speed.", w.spec, w.node)
+  : msg("Override \"{0}\" has no effect on \"{1}\" because it replays a traffic trace.", w.spec, w.node));
 const applySet = (g, spec) => local(() => V.applySet(g, spec), '--set');
-const withSets = (g, sets, field = '--set') => local(() => V.withSets(g, sets), field);
+const withSets = (g, sets, field = '--set', options = {}) => {
+  const raw = options.warnings ? [] : null;
+  const out = local(() => V.withSets(g, sets, raw ? { ...options, warnings: raw } : options), field);
+  if (raw && raw.length) options.warnings.push(...unique(raw.map(overrideWarningText)));
+  return out;
+};
 const isPlainObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 const sentence = (text) => text + (/[.!?…]$/.test(text) ? '' : '.');
 const basisLine = (g) => { const b = basisOf(g); return msg("Evidence: {0}. {1}.", T.BASIS[b], T.BASIS_HINT[b]) + (g.lowered && g.basis !== 'assumed' ? msg(" The file specified \"{0}\", but this run modified the scenario.", T.BASIS[g.basis]) : '') + (g.basisNote && !g.lowered ? ' ' + sentence(g.basisNote) : ''); };
@@ -417,7 +425,7 @@ const searched = (base, events, traffic, values, cur) => withEvents({ ...base, l
 /* ---------- команды ---------- */
 function cmdRun(pos, opt, agent) {
   if (!pos[0]) die(msg("Supply a scenario file, e.g. node cli.js run scenarios/gateway.json"), missing('scenario'));
-  const { g: g0, warn } = loadMeasured(pos[0]), o = common(opt), g = withEvents(withSets(g0, opt.set), o.events);
+  const { g: g0, warn } = loadMeasured(pos[0]), o = common(opt), g = withEvents(withSets(g0, opt.set, '--set', { ...(agent ? { strict: true } : {}), warnings: warn }), o.events);
   warn.push(...inspectEvents([g], o.events), ...standbyProblems(g).map((x) => x.message), ...serialWarning(g).map((x) => x.message));
   const r = runSeeds(g, o), nodes = nodeMeans(r.runs), standby = standbyMeans(r.runs), even = evenMeans(r.runs);
   const bySrc = bySourceDoc(g, r), agentBySrc = agentBySource(g, r), runs = r.runs.map((x) => summaryOut(x.s, g));
@@ -457,9 +465,10 @@ function cmdCompare(pos, opt, agent) {
   if (!pos[1] && !opt['set-b']) die(msg("Supply a second scenario or overrides for variant B, e.g. --set-b \"@router.strategy=least\""), missing('b'));
   const A0 = loadMeasured(pos[0], pos[1] ? { input: { variant: 'a' } } : {}), B0 = pos[1] ? loadMeasured(pos[1], { input: { variant: 'b' } }) : A0, o = common(opt);
   const setsB = (opt.set || []).concat(opt['set-b'] || []);
-  const gA = withEvents(withSets(A0.g, opt.set), o.events), gB = withEvents(withSets(B0.g, setsB, () => { try { V.withSets(B0.g, opt.set); return '--set-b'; } catch (e) { return '--set'; } }), o.events);
+  const setOpt = agent ? { strict: true } : {}, setWarn = [];
+  const gA = withEvents(withSets(A0.g, opt.set, '--set', { ...setOpt, warnings: setWarn }), o.events), gB = withEvents(withSets(B0.g, setsB, () => { try { V.withSets(B0.g, opt.set, setOpt); return '--set-b'; } catch (e) { return '--set'; } }, { ...setOpt, warnings: setWarn }), o.events);
   const sideless = (e, lacking) => { const [no, yes] = lacking[0] === 0 ? ['A', 'B'] : ['B', 'A']; return msg("Variant {0} has no node \"{1}\", so the event at {2} s applies only to variant {3}.", no, e.node, e.t, yes); };
-  const evWarn = unique(A0.warn, B0.warn, inspectEvents([gA, gB], o.events, { partial: sideless }));
+  const evWarn = unique(A0.warn, B0.warn, setWarn, inspectEvents([gA, gB], o.events, { partial: sideless }));
   evWarn.push(...[...serialWarning(gA, 'A · '), ...serialWarning(gB, 'B · ')].map((x) => x.message));
   const rawSlo = parseSlo(opt.slo);
   const slo = local(() => resolveSlo(rawSlo, gA), '--slo'); local(() => resolveSlo(rawSlo, gB), '--slo');
@@ -544,7 +553,7 @@ function parseVary(list) {
 function cmdSweep(pos, opt) {
   if (!pos[0]) die(msg("Supply a scenario file"));
   const vary = parseVary(opt.vary); if (!vary.length) die(msg("Supply at least one --vary, e.g. --vary \"traffic=1,1.5,2\" --vary \"pool:@llm=3,4,5\""));
-  const { g: g0, warn: loaded } = loadMeasured(pos[0]), o = common(opt), base = withEvents(withSets(g0, opt.set), o.events), slo = local(() => resolveSlo(parseSlo(opt.slo), base), '--slo');
+  const { g: g0, warn: loaded } = loadMeasured(pos[0]), o = common(opt), base = withEvents(withSets(g0, opt.set, '--set', { warnings: loaded }), o.events), slo = local(() => resolveSlo(parseSlo(opt.slo), base), '--slo');
   const size = local(() => X.sweep.checkSweepSize(vary, o.seeds));   // предел числа прогонов по размерам — до проверки метрик, как раньше
   const keys = (opt.metrics ? opt.metrics.split(',').map((x) => x.trim()) : ['okShare', 'ttft95', 'e2e95', 'perReq', 'perHour', 'util', 'peak', 'need']);
   for (const k of keys) if (!getMetric(k)) die(msg("Unknown metric {0}. Available: {1}", k, KEYS.join(', ')));
@@ -555,7 +564,9 @@ function cmdSweep(pos, opt) {
   // Every combination as sweep builds it, one at a time, so an --event node is checked before any run
   const check = eventCheck(o.events, { partial: (e, lacking) => msg("Event at {0} s: node \"{1}\" is missing from {2} of {3} combinations. They run without this event.", e.t, e.node, lacking.length, size) });
   if (o.events.length) local(() => { for (const c of X.sweep.combinations(vary)) { const g = V.cloneGraph(base); c.forEach((v, i) => V.applySet(g, vary[i].lhs + '=' + v)); check.add(g); } });
-  const warn = unique(loaded, check.warnings());
+  const varyWarn = [];
+  local(() => { const g = V.cloneGraph(base); for (const v of vary) V.applySet(g, v.lhs + '=' + v.values[0], { warnings: varyWarn }); });
+  const warn = unique(loaded, varyWarn.map(overrideWarningText), check.warnings());
   const res = local(() => X.sweep.sweep(base, vary, o, slo, bestKey, better)), best = res.best;
   const judged = { ...base, lowered: base.lowered || res.rows.some((r) => r.lowered) };   // the basis of every row
   // Without a condition the cheapest row may be an overloaded one that drops requests: say so next to the pick
@@ -586,7 +597,7 @@ function cmdCapacity(pos, opt, agent) {
   const rawSlo = parseSlo(opt.slo); if (!rawSlo.length) die(msg("Supply a condition, e.g. --slo \"ttft95<=1.5,okShare>=99.5\""));
   if (opt['node-range'] != null && opt.find !== 'nodes') die(msg("--{0} applies only to --find nodes.", 'node-range'));
   const range = nodeRange(opt);
-  const { g: g0, warn: loaded } = loadMeasured(pos[0]), o = { ...common(opt), seeds: Math.max(1, int(opt.seeds, 'seeds', 3)) }, base = withSets(g0, opt.set);
+  const { g: g0, warn: loaded } = loadMeasured(pos[0]), o = { ...common(opt), seeds: Math.max(1, int(opt.seeds, 'seeds', 3)) }, base = withSets(g0, opt.set, '--set', { warnings: loaded });
   const slo = local(() => resolveSlo(rawSlo, base), '--slo');
   const mode = opt.find || 'traffic', keys = ['okShare', 'ttft95', 'e2e95', 'perHour', 'perReq', 'util', 'peak'];
   for (const c of slo) if (!c.source && !keys.includes(c.k)) keys.splice(3, 0, c.k);   // метрика из условия видна в таблице на пределе
@@ -696,7 +707,7 @@ function capacityOutcome(pos, opt) {
   // копии графа
   const projected = V.projectPools(g0, opt.set, (pool, n) => { if (n > L.maxNodes) tooLarge(pool, n, '--set'); });
   if (nodes && find(projected, sel).length > L.maxNodes) tooLarge(sel, find(projected, sel).length, '--pool');
-  const base = withSets(g0, opt.set), slo = local(() => resolveSlo(rawSlo, base), '--slo'), cur = nodes ? find(base, sel).length : null;
+  const base = withSets(g0, opt.set, '--set', { strict: true, warnings: warn }), slo = local(() => resolveSlo(rawSlo, base), '--slo'), cur = nodes ? find(base, sel).length : null;
   if (nodes && !cur) die(msg("--pool: node \"{0}\" was not found. Available: {1}", sel, names(base)), { code: 'pool_not_found', field: '--pool' });
   if (nodes && cur > L.maxNodes) tooLarge(sel, cur, '--pool');
   if (nodes) warn.push(...mixedPool(base, sel));
@@ -807,7 +818,7 @@ function cmdBacktest(pos, opt) {
   if (!pos[0] || !opt.obs) die(msg("Usage: node cli.js backtest scenario.json --obs examples/observed-window.json [--mark]"));
   const obs = readEvidence(opt, isPrometheus, pos[0]); const { g: g0, warn: loaded } = loadMeasured(pos[0]);
   if (!isPlainObj(obs)) die(msg("{0}: expected an object with metrics and/or replicas", opt.obs));
-  const o = common(opt), g = withEvents(withSets(g0, opt.set), o.events), warn = unique(loaded, inspectEvents([g], o.events));
+  const o = common(opt), g = withEvents(withSets(g0, opt.set, '--set', { warnings: loaded }), o.events), warn = unique(loaded, inspectEvents([g], o.events));
   const res = local(() => backtestGraph(g, obs, o)), { run: r, metrics, replicas: rep, windows, worst, idle } = res, rows = factRows(metrics);
   const verdict = backtestVerdict(worst, idle), names = new Map(g.nodes.map((n) => [n.id, n.name]));
   let mark = '';
@@ -967,8 +978,8 @@ function cmdShare(pos, opt) {
     base = edition.offlineShareBase;
   }
   const setA = opt.set || [], setB = opt['set-b'] || [];
-  const gA = setA.length ? withSets(g, setA) : g;
-  const gB = setB.length ? withSets(g, setA.concat(setB), () => { try { V.withSets(g, setA); return '--set-b'; } catch (e) { return '--set'; } }) : null;
+  const gA = setA.length ? withSets(g, setA, '--set', { warnings: warn }) : g;
+  const gB = setB.length ? withSets(g, setA.concat(setB), () => { try { V.withSets(g, setA); return '--set-b'; } catch (e) { return '--set'; } }, { warnings: warn }) : null;
   const hasTraceRateA = gA.nodes.some((n) => n.traceRate != null);
   const doc = T.exportScenario(hasTraceRateA ? g : gA);
   if (setB.length || hasTraceRateA) {
@@ -989,7 +1000,7 @@ function cmdShare(pos, opt) {
     if (!(e instanceof shareLink.ShareError)) throw e;
     die(msg("{0} is too large for a link: {1}. Send the JSON file instead.", pos[0], TOO_LARGE[e.reason](e.limit)));
   }
-  const notes = [...warn];
+  const notes = unique(warn);
   for (const t of made.traceFiles) notes.push(msg("Client \"{0}\" replays the trace file {1}. The link carries only its path, so the browser cannot replay it. To share the requests, embed them in the scenario as a trace array.", t.node.name, t.path));
   if (made.embedded) notes.push(msg("The link carries {0} embedded trace requests. Anyone with the link can read them.", made.embedded));
   // A link made in Russian opens the editor in Russian; English is the default and needs no query. --base has none.
@@ -1055,12 +1066,23 @@ const EVENT_DOES = {
   unbloat: msg("removes the tokens that bloat added"),
 };
 const eventTypes = (k) => (T.EVENT_ACTION[k] ? Object.keys(T.TYPES).filter((t) => T.TYPES[t].actions.includes(T.EVENT_ACTION[k])).map((t) => '`' + t + '`').join(', ') : msg("any node"));
+function bundledSkill() {
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
+  const name = String(pkg.name).replace(/^@[^/]+\//, '');
+  const abs = path.join(__dirname, '.claude', 'skills', name, 'SKILL.md');
+  if (!fs.existsSync(abs)) return null;
+  return { version: pkg.version, sha256: crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex') };
+}
 // Каталог для schema --json: те же таблицы команд, нод и метрик, по которым CLI проверяет ввод, с подписями на языке вывода
 const catalog = () => ({
-  operations: OPERATIONS, types: T.TYPES,
+  operations: OPERATIONS, types: T.TYPES, skill: bundledSkill(),
   metrics: METRICS.map((m) => ({ ...m, label: M[m.key][0], ...(NOTE[m.key] ? { note: NOTE[m.key] } : {}) })),
   conditions: { syntax: 'metric<=value,metric>=value', operators: ['<=', '>=', '<', '>'], metrics: METRICS.filter((m) => m.slo).map((m) => m.key),
-    note: msg("Each condition must hold on every seed. Write a percentage metric in percent (99.5) or as a share (0.995): a value above 1 is read as percent") },
+    notes: {
+      every_seed: msg("Each condition must hold on every seed. Write a percentage metric in percent (99.5) or as a share (0.995): a value above 1 is read as percent"),
+      mean: msg("Each condition checks the mean over seeds for each variant. Write a percentage metric in percent (99.5) or as a share (0.995): a value above 1 is read as percent"),
+      every_seed_required_load: msg("Each condition must hold on every seed of variant B at every required load. Write a percentage metric in percent (99.5) or as a share (0.995): a value above 1 is read as percent"),
+    } },
   messages: { out: OUT.description, unknown: (topic) => msg("Unknown topic \"{0}\".", topic),
     hint: msg("Ask for one of the close topics, or run schema --json for every topic: command.<id>, node.<type> or metric.<key>.") },
 });
@@ -1183,7 +1205,7 @@ function cmdReview(pos, opt, agent) {
   const helpers = {
     dur, edition: currentEdition(),
     parseEvents: (list) => parseEvents(list, { strict: true }),
-    withSets: (g, sets, field) => local(() => V.withSets(g, sets, { strict: true }), field),
+    withSets: (g, sets, field, warnings) => withSets(g, sets, field, { strict: true, warnings }),
   };
   const result = local(() => require('./cli/review.js').command(pos, opt, agent, helpers), '--slo');
   exitCode = result.exit;
