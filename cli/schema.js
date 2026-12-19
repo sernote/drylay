@@ -16,6 +16,7 @@ const AGENT = { format: 'agent-v1', envelope: ['v', 'operation', 'status', 'basi
 function brief(catalog, edition) {
   return {
     v: V, editionId: edition.editionId, buildId: edition.buildId,
+    ...(catalog.skill ? { skill: copy(catalog.skill) } : {}),
     operations: catalog.operations.map((o) => ({ id: o.id, topic: 'command.' + o.id, summary: o.summary, formats: o.formats.map((f) => f.id),
       writes: o.writes.some((w) => w.always) ? 'always' : 'on-flag', writeFlags: writeFlags(o),
       ...(o.agent && o.agent.available === false ? { unavailableFormats: [o.agent.format] } : {}) })),
@@ -25,14 +26,29 @@ function brief(catalog, edition) {
   };
 }
 
+function conditionsFor(o, catalog) {
+  if (!o.flags.some((f) => f.key === 'slo')) return null;
+  const base = catalog.conditions || {};
+  const { notes, ...shared } = base;
+  const mode = o.conditions;
+  const note = (notes && mode && notes[mode]) || base.note;
+  return {
+    ...shared,
+    ...(mode ? { evaluation: mode === 'every_seed_required_load' ? 'every_seed' : mode } : {}),
+    ...(mode === 'every_seed_required_load' ? { scope: 'variant_b_required_loads' } : {}),
+    ...(note ? { note } : {}),
+  };
+}
+
 function command(o, catalog) {
   const flags = o.flags.map(publicFlag);
   flags.push({ flag: '-o', value: 'file', description: catalog.messages.out });
   const agent = !o.agent ? null : o.agent.available === false ? o.agent : (({ format, flags, ...more }) => ({ ...AGENT, flags: flags.map(publicFlag), ...more }))(o.agent);
+  const conditions = conditionsFor(o, catalog);
   return {
     id: o.id, usage: [o.name, ...o.args.map((a) => (a.required ? `<${a.name}>` : `[${a.name}]`)), ...o.flags.filter((f) => f.required).map((f) => `${f.flag} "${f.value}"`)].join(' '), summary: o.summary,
     args: o.args, flags, formats: o.formats, writes: o.writes,
-    ...(o.flags.some((f) => f.key === 'slo') ? { conditions: catalog.conditions } : {}),
+    ...(conditions ? { conditions } : {}),
     ...(agent ? { agent } : {}),
   };
 }

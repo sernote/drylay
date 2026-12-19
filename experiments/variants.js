@@ -87,13 +87,26 @@ function nodeRef(g, target, raw) {
   return named[0].id;
 }
 
+const TRACE_SYNTHETIC_KEYS = new Set(['rps', 'prompt', 'sharedPct', 'prefixes', 'out', 'profile', 'nightPct']);
+// A source node replays a trace whether its rows are loaded (array), a path string (editor/export), or unloaded (traceFile).
+const hasTrace = (n) => Array.isArray(n.trace) || typeof n.trace === 'string' || typeof n.traceFile === 'string';
+// A recorded trace drives arrivals and token counts from its rows instead of the synthetic source parameters.
+// sharedPct still applies when at least one loaded row supplies prefix without an explicit shared token count;
+// when rows are not loaded (noTraces), we cannot tell whether sharedPct is unused, so we do not false-warn on it.
+function traceIgnoresOverride(n, key) {
+  if (kindOf(n.type) !== 'source' || !hasTrace(n)) return false;
+  if (!TRACE_SYNTHETIC_KEYS.has(key)) return false;
+  if (key === 'sharedPct') return Array.isArray(n.trace) && !n.trace.some((r) => r.prefix != null && r.shared == null);
+  return true;
+}
+
 // One override in place: "node.parameter=value", "traffic=1.5", "pool:@llm=6" or "cfg.thr=80". An override that changes
 // the graph lowers its evidence to assumed when the evidence covers what it changes: validated evidence holds only for the
 // scenario as measured, calibrated evidence for the calibration fields of its nodes.
-function applySet(g, spec, { strict = false } = {}) {
+function applySet(g, spec, { strict = false, warnings } = {}) {
   const eq = spec.indexOf('='); if (eq < 1) fail('override_syntax', { spec });
   const lhs = spec.slice(0, eq).trim(), raw = spec.slice(eq + 1).trim(), measured = g.basis === 'validated';
-  // Review uses the literal proposed value. Existing commands still clamp interactive overrides.
+  // Agent-v1 and review use the literal proposed value. Interactive CLI commands still clamp overrides.
   const number = (limits) => {
     const x = +raw;
     if (!Number.isFinite(x) || (strict && !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)))
@@ -105,7 +118,7 @@ function applySet(g, spec, { strict = false } = {}) {
   };
   if (lhs === 'traffic') {
     const f = strict ? number() : +raw; if (!(f > 0)) fail('traffic_factor', { value: raw });
-    for (const n of g.nodes) if (kindOf(n.type) === 'source') { if (n.trace) n.traceRate = (n.traceRate || 1) * f; else n.p.rps *= f; }
+    for (const n of g.nodes) if (kindOf(n.type) === 'source') { if (hasTrace(n)) n.traceRate = (n.traceRate || 1) * f; else n.p.rps *= f; }
     if (measured && f !== 1) g.lowered = true;
     return;
   }
@@ -115,7 +128,9 @@ function applySet(g, spec, { strict = false } = {}) {
     return;
   }
   if (lhs.startsWith('cfg.')) {
-    const k = lhs.slice(4), v = number(strict ? { min: 10, max: 100 } : null);
+    const k = lhs.slice(4);
+    if (strict && k !== 'thr') fail('unknown_parameter', { node: 'cfg', type: 'cfg', key: k, available: ['thr'] });
+    const v = number(strict ? { min: 10, max: 100 } : null);
     if (measured && g.cfg[k] !== v) g.lowered = true;
     g.cfg[k] = v; return;
   }
@@ -130,6 +145,7 @@ function applySet(g, spec, { strict = false } = {}) {
     else if (f.bool) { if (raw !== 'true' && raw !== 'false') fail('expected_boolean', { target: lhs }); v = raw === 'true'; }
     else if (f.options) { if (!f.options.some((o) => o[0] === raw)) fail('allowed_values', { target: lhs, allowed: f.options.map((o) => o[0]) }); v = raw; }
     else v = number(f);
+    if (warnings && traceIgnoresOverride(n, key)) warnings.push({ code: 'trace_override_noop', node: n.name, nodeId: n.id, key, spec });
     if (v !== n.p[key] && (measured || f.calibration)) g.lowered = true;
     n.p[key] = v;
   }

@@ -682,5 +682,9 @@
   "{0} already exists and differs from this package. Pass --force to overwrite it.": "Файл {0} уже существует и отличается от пакета. Передайте --force, чтобы перезаписать.",
   "{0} is not a regular file. Remove it first, then run skill install again.": "{0} — не обычный файл. Удалите его и повторите skill install.",
   "Installed agent skill ({0}): {1}": "Установлен навык агента ({0}): {1}",
-  "Agent skill ({0}) is already up to date: {1}": "Навык агента ({0}) уже актуален: {1}"
+  "Agent skill ({0}) is already up to date: {1}": "Навык агента ({0}) уже актуален: {1}",
+  "Each condition checks the mean over seeds for each variant. Write a percentage metric in percent (99.5) or as a share (0.995): a value above 1 is read as percent": "Условие проверяет среднее по seed для каждого варианта. Метрику в процентах можно задать в процентах (99.5) или долей (0.995): значение больше 1 читается как проценты",
+  "Each condition must hold on every seed of variant B at every required load. Write a percentage metric in percent (99.5) or as a share (0.995): a value above 1 is read as percent": "Условие должно выполниться на каждом seed варианта B при каждой обязательной нагрузке. Метрику в процентах можно задать в процентах (99.5) или долей (0.995): значение больше 1 читается как проценты",
+  "Override \"{0}\" has no effect on \"{1}\" because it replays a traffic trace. Use \"traffic=2\" to scale replay speed.": "Правка «{0}» ничего не меняет у «{1}»: источник воспроизводит запись трафика. Чтобы изменить скорость воспроизведения, используйте «traffic=2».",
+  "Override \"{0}\" has no effect on \"{1}\" because it replays a traffic trace.": "Правка «{0}» ничего не меняет у «{1}»: источник воспроизводит запись трафика."
 }

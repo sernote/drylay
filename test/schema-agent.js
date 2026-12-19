@@ -5,6 +5,7 @@
 // node of a private edition appears among the topics, and a renamed fork ships its skill under the new name.
 const assert = require('node:assert/strict');
 const { test, before, after } = require('node:test');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -58,6 +59,9 @@ test('schema --json answers briefly with the contract version, the build and eve
   assert.equal(top.editionId, edition.editionId);
   assert.equal(top.buildId, edition.buildId);
   assert.match(top.buildId, /^[0-9a-f]{64}$/);
+  const skillBytes = fs.readFileSync(path.join(official.pkg, SKILL));
+  const pkgVersion = JSON.parse(fs.readFileSync(path.join(official.pkg, 'package.json'), 'utf8')).version;
+  assert.deepEqual(top.skill, { version: pkgVersion, sha256: crypto.createHash('sha256').update(skillBytes).digest('hex') });
   const ids = top.operations.map((o) => o.id);
   assert.deepEqual(ids, ['run', 'compare', 'sweep', 'capacity', 'review', 'calibrate', 'backtest', 'share', 'schema', 'init', 'check', 'help', 'case.list', 'case.run', 'case.record', 'case.check', 'case.new', 'skill.install']);
   const capacity = top.operations.find((o) => o.id === 'capacity');
@@ -119,6 +123,34 @@ test('command.capacity describes its inputs, defaults, units, conditions, format
   assert.deepEqual(c.writes.map((w) => w.flag), ['-o', '--report-file']);
   // The run defaults of other commands keep five seeds.
   assert.equal(topic('command.run').flags.find((f) => f.flag === '--seeds').default, 5);
+});
+
+test('command conditions distinguish compare seed means from per-seed checks in capacity, sweep and review', () => {
+  for (const lang of ['en', 'ru']) {
+    const cmp = topic('command.compare', lang).conditions;
+    const cap = topic('command.capacity', lang).conditions;
+    const swp = topic('command.sweep', lang).conditions;
+    const rev = topic('command.review', lang).conditions;
+    assert.equal(cmp.evaluation, 'mean', lang);
+    assert.equal(cap.evaluation, 'every_seed', lang);
+    assert.equal(swp.evaluation, 'every_seed', lang);
+    assert.equal(rev.evaluation, 'every_seed', lang);
+    assert.equal(rev.scope, 'variant_b_required_loads', lang);
+    assert.equal('scope' in cap, false, lang);
+    if (lang === 'en') {
+      assert.match(cmp.note, /mean over seeds/i);
+      assert.doesNotMatch(cmp.note, /every seed/i);
+      assert.match(cap.note, /every seed/i);
+      assert.match(swp.note, /every seed/i);
+      assert.match(rev.note, /every seed.*required load/i);
+    } else {
+      assert.match(cmp.note, /среднее по seed/i);
+      assert.doesNotMatch(cmp.note, /на каждом seed/i);
+      assert.match(cap.note, /на каждом seed/i);
+      assert.match(swp.note, /на каждом seed/i);
+      assert.match(rev.note, /на каждом seed.*обязательной нагрузке/i);
+    }
+  }
 });
 
 test('the run topic declares the result fields an installed run answers with, per-node load and bottleneck included', () => {
@@ -322,6 +354,7 @@ test('the archive carries one brief skill, byte for byte, and runs a bundled cas
   assert.match(text, /^---\nname: drylay\ndescription: .+\n---\n/);
   assert.ok(text.split('\n').length <= 80, 'the skill stays brief; details come from schema topics');
   assert.match(text, /schema --json --topic/);
+  assert.match(text, /skill\.sha256/);
   // The installed command runs without a download; the first run names the scoped package, never an unscoped one.
   assert.match(text, /npx --no-install drylay schema --json/);
   assert.match(text, /npx @ser_no\/drylay /);
@@ -459,6 +492,10 @@ test('a renamed fork packs its skill under the new name and its CLI answers unde
   assert.equal(/\bdrylay\b/.test(text), false, 'the instruction calls the CLI by its new name only');
   const top = json(ask(fork.bin, ['schema', '--json']));
   assert.equal(top.editionId, 'fork-sim');
+  assert.deepEqual(top.skill, {
+    version: pkg.version,
+    sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(fork.pkg, '.claude/skills/fork-sim/SKILL.md'))).digest('hex'),
+  });
   const help = ask(fork.bin, ['help']);
   assert.match(help.stdout, /\n {2}fork-sim run <scenario> /, 'the help names the command of the fork');
   assert.equal(/\bdrylay\b|node cli\.js/.test(help.stdout), false, help.stdout);

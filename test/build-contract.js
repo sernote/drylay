@@ -108,6 +108,37 @@ test('the word require in comments, strings, templates and patterns is not an im
   assert.deepEqual(run(bundle('main.js', root)), ['I require a unit', 'require(name)', 'needs require(16) and require(x)', true, 2, 'I require a unit', 'x', 'y', 'z', 'w', true]);
 });
 
+test('bundling strips JS comments while preserving line numbers, ASI, token boundaries, strings, templates and regexes', (t) => {
+  const srcLines = [
+    '// leading comment UNIQUE_LINE_COMMENT',
+    '/* block comment',
+    '   UNIQUE_BLOCK_COMMENT */',
+    'function asi() { return /*\n  newline triggers ASI\n*/ 42; }',
+    'function asiUnicode() { return /*\u2028*/ 42; }',
+    'function inlineBlock() { return/*same-line*/42; }',
+    'const a = 2, b = 3, numStr = 1/*space before dot*/.toString();',
+    'const sum = a+/*not ++*/+b, diff = b-/*not --*/-a;',
+    "const s1 = '// keep single', s2 = \"/* keep double */\";",
+    'const tpl = `// keep tpl ${/* strip inner */ "/* inner */"} /* tail */`;',
+    'const re = /https?:\\/\\/[^/*]+/;',
+    'log.push(asi(), asiUnicode(), inlineBlock(), numStr, sum, diff, s1, s2, tpl, re.test("https://example.com"));',
+    '// trailing comment without newline UNIQUE_EOF_COMMENT',
+  ];
+  const root = tree(t, { 'main.js': srcLines.join('\r\n') });
+  const code = bundle('main.js', root);
+  assert.equal(code.includes('UNIQUE_LINE_COMMENT'), false, 'line comments are stripped');
+  assert.equal(code.includes('UNIQUE_BLOCK_COMMENT'), false, 'block comments are stripped');
+  assert.equal(code.includes('UNIQUE_EOF_COMMENT'), false, 'EOF line comments are stripped');
+  assert.equal(code.includes('strip inner'), false, 'comments inside template expressions are stripped');
+  assert.deepEqual(run(code), [null, null, 42, '1', 5, 5, '// keep single', '/* keep double */', '// keep tpl /* inner */ /* tail */', true]);
+  // Line count inside the bundled factory matches the source file line count (preserving stack traces).
+  const body = /"main\.js": \[\{\}, function \(require, module, exports\) \{\n([\s\S]*?)\n\}\]/.exec(code)[1];
+  assert.equal(body.split('\n').length, srcLines.join('\n').split(/\r\n|[\r\n\u2028\u2029]/).length, 'source line count is preserved');
+  // Invalid syntax after stripping fails the build at compile time rather than shipping broken JS.
+  const broken = tree(t, { 'main.js': 'const x = (;\n' });
+  assert.throws(() => bundle('main.js', broken), /main\.js: invalid JavaScript/);
+});
+
 // A spread is an operator, not a member access: ...require('./x.js') imports x.js, while a.require and a?.require
 // stay properties. The page must see the same values Node does.
 test('a spread require is an import and a member require is not, with the values Node gives', (t) => {

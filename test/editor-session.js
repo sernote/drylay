@@ -391,6 +391,50 @@ ok('a drag is a layout change unless it reorders the calls of a node the dragged
   assert.equal(g.nodes[2].y, 200, 'one undo step');
 });
 
+ok('dragToast notifies of call-order change for any basis and keeps the lowered-evidence notice for validated diagrams', () => {
+  const i18n = require('../i18n.js');
+  const prev = { document: globalThis.document, location: globalThis.location, history: globalThis.history };
+  globalThis.document = { querySelectorAll: () => [], documentElement: { lang: 'en' } };
+  globalThis.location = { href: 'https://drylay.tech/', protocol: 'https:' };
+  globalThis.history = { state: null };
+  const origLang = i18n.lang;
+  try {
+    const { dragToast } = require('../ui/graph-view.js');
+    assert.equal(dragToast({ reordered: false, lowered: false }), null, 'layout drag emits no toast');
+    for (const basis of ['assumed', 'calibrated']) {
+      const g = withDefaults({
+        dir: 'h', cfg: { thr: 75 }, basis,
+        nodes: [
+          { id: 'r', type: 'router', name: 'Router', x: 40, y: 140, p: { strategy: 'cascade' } },
+          { id: 'a', type: 'llm', name: 'A', x: 280, y: 30, p: {} },
+          { id: 'b', type: 'llm', name: 'B', x: 280, y: 250, p: {} },
+        ],
+        edges: [{ id: 'ra', from: 'r', to: 'a' }, { id: 'rb', from: 'r', to: 'b' }],
+      });
+      const session = createEditorSession(g, makeSim), before = session.snapshot();
+      g.nodes[2].y = 0;
+      const res = session.dragged(before);
+      assert.deepEqual(res, { reordered: true, lowered: false }, basis);
+      const notice = dragToast(res);
+      assert.equal(typeof notice, 'function', basis);
+      i18n.set('en');
+      assert.match(notice(), /Call order changed/);
+      assert.doesNotMatch(notice(), /assumed/);
+      i18n.set('ru');
+      assert.match(notice(), /Порядок вызовов изменился/);
+      assert.doesNotMatch(notice(), /условно/);
+    }
+    const both = dragToast({ reordered: true, lowered: true });
+    i18n.set('en');
+    assert.match(both(), /Call order changed.*assumed/);
+    i18n.set('ru');
+    assert.match(both(), /Порядок вызовов изменился.*условно/);
+  } finally {
+    i18n.set(origLang);
+    for (const [k, v] of Object.entries(prev)) if (v === undefined) delete globalThis[k]; else globalThis[k] = v;
+  }
+});
+
 ok('the baseline keeps the evidence level it was saved on', () => {
   const g = flow(); g.basis = 'validated';
   const session = createEditorSession(g, makeSim);

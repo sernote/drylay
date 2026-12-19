@@ -150,6 +150,14 @@ function liveText(n, r, t) {
 }
 
 const LOWERED = () => tr('Editing model parameters changed the evidence level to “assumed”.', 'Параметры модели ноды изменены вручную: основание чисел теперь «условно»');
+const REORDERED = () => tr('Call order changed. Position sets the order of outgoing calls.', 'Порядок вызовов изменился. Положение на схеме задаёт порядок исходящих вызовов.');
+const REORDERED_LOWERED = () => tr(
+  'Call order changed. Position sets the order of outgoing calls. Evidence level changed to “assumed”.',
+  'Порядок вызовов изменился. Положение на схеме задаёт порядок исходящих вызовов. Основание чисел теперь «условно».'
+);
+const dragToast = ({ reordered, lowered }) => (reordered
+  ? (lowered ? REORDERED_LOWERED : REORDERED)
+  : (lowered ? LOWERED : null));
 
 // ctx: session; selected() → {kind:'node'|'edge', id} | {kind:'stand'} | null; select(s); forget(): drop the selection
 // without redrawing; renderInspector(); renderLive(force); save(); toast(text, action, fn); undoUntil(step): undoes a
@@ -523,7 +531,12 @@ function createGraphView(ctx) {
     if (m.type === 'pan' && !m.moved) { if (linkFrom) setLink(null); else if (ctx.selected()) ctx.select(null); }
     if (m.type === 'drag' && m.moved) {
       // A move that reorders the calls of a router or a cascade is a model edit; any other move is layout.
-      if (session.dragged(m.before).lowered) ctx.toast(LOWERED);
+      const res = session.dragged(m.before), notice = dragToast(res);
+      if (notice) {
+        const step = session.lastStep;
+        if (res.reordered) ctx.toast(notice, () => tr('Undo', 'Отменить'), () => ctx.undoUntil(step));
+        else ctx.toast(notice);
+      }
       renderEdges(); ctx.renderLive(true); ctx.save();
     }
     if (m.type === 'link') {
@@ -642,4 +655,4 @@ function createGraphView(ctx) {
   };
 }
 
-module.exports = { createGraphView, W, nodeH, icon, caseNodeLabel };
+module.exports = { createGraphView, W, nodeH, icon, caseNodeLabel, dragToast };
